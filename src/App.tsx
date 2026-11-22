@@ -1,23 +1,33 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, Suspense, lazy } from 'react';
 import { SedeProvider } from './context/SedeContext';
 import { TasaCambioProvider } from './context/TasaCambioContext';
 import { ThemePaletteProvider } from './context/ThemePaletteContext';
 import { ClinicalHeader } from './components/layout/ClinicalHeader';
 import { BottomNavigation, TabId } from './components/layout/BottomNavigation';
-import { DashboardView } from './components/dashboard/DashboardView';
-import { BookingFlow } from './components/booking/BookingFlow';
-import { OdontogramView } from './components/odontogram/OdontogramView';
-import { AgendaView } from './components/agenda/AgendaView';
-import { BillingView } from './components/billing/BillingView';
-import { AppointmentCoordinationView } from './components/booking/AppointmentCoordinationView';
-import { VictoriaAssistantModal } from './components/booking/VictoriaAssistantModal';
-import { ControlDataView } from './components/data/ControlDataView';
-import { SuperAdminView } from './components/superadmin/SuperAdminView';
-import { LoginView } from './components/auth/LoginView';
-
 import { useDeviceLayout } from './hooks/useDeviceLayout';
 import { DesktopSidebar } from './components/layout/DesktopSidebar';
 import { DesktopTopBar } from './components/layout/DesktopTopBar';
+
+const DashboardView = lazy(() => import('./components/dashboard/DashboardView').then((m) => ({ default: m.DashboardView })));
+const BookingFlow = lazy(() => import('./components/booking/BookingFlow').then((m) => ({ default: m.BookingFlow })));
+const OdontogramView = lazy(() => import('./components/odontogram/OdontogramView').then((m) => ({ default: m.OdontogramView })));
+const AgendaView = lazy(() => import('./components/agenda/AgendaView').then((m) => ({ default: m.AgendaView })));
+const BillingView = lazy(() => import('./components/billing/BillingView').then((m) => ({ default: m.BillingView })));
+const AppointmentCoordinationView = lazy(() =>
+  import('./components/booking/AppointmentCoordinationView').then((m) => ({ default: m.AppointmentCoordinationView }))
+);
+const VictoriaAssistantModal = lazy(() =>
+  import('./components/booking/VictoriaAssistantModal').then((m) => ({ default: m.VictoriaAssistantModal }))
+);
+const ControlDataView = lazy(() => import('./components/data/ControlDataView').then((m) => ({ default: m.ControlDataView })));
+const SuperAdminView = lazy(() => import('./components/superadmin/SuperAdminView').then((m) => ({ default: m.SuperAdminView })));
+const LoginView = lazy(() => import('./components/auth/LoginView').then((m) => ({ default: m.LoginView })));
+
+const ViewFallback: React.FC = () => (
+  <div className="flex items-center justify-center py-16 text-sm text-slate-400">
+    Cargando módulo clínico...
+  </div>
+);
 
 const parseTabFromLocation = (): TabId => {
   if (typeof window === 'undefined') return 'dashboard';
@@ -68,10 +78,25 @@ export const AppContent: React.FC = () => {
     return () => window.removeEventListener('hashchange', handleHashChange);
   }, []);
 
+  const renderActiveView = () => (
+    <Suspense fallback={<ViewFallback />}>
+      {activeTab === 'dashboard' && <DashboardView onNavigateTab={setActiveTab} />}
+      {activeTab === 'coordinacion' && <AppointmentCoordinationView onNavigateTab={setActiveTab} />}
+      {activeTab === 'reserva' && <BookingFlow onBack={() => setActiveTab('dashboard')} onNavigateTab={setActiveTab} />}
+      {activeTab === 'odontograma' && <OdontogramView onNavigateTab={setActiveTab} />}
+      {activeTab === 'agenda' && <AgendaView onNavigateTab={setActiveTab} />}
+      {activeTab === 'cobros' && <BillingView />}
+      {activeTab === 'data' && <ControlDataView />}
+      {activeTab === 'superadmin' && <SuperAdminView onNavigateTab={setActiveTab} />}
+    </Suspense>
+  );
+
   if (activeTab === 'login') {
     return (
       <div className="min-h-screen bg-slate-900 font-sans antialiased">
-        <LoginView onNavigateTab={setActiveTab} />
+        <Suspense fallback={<ViewFallback />}>
+          <LoginView onNavigateTab={setActiveTab} />
+        </Suspense>
       </div>
     );
   }
@@ -87,19 +112,14 @@ export const AppContent: React.FC = () => {
           {activeTab !== 'reserva' && <DesktopTopBar onNavigateTab={setActiveTab} />}
           
           <main className="flex-1 w-full max-w-7xl mx-auto p-6">
-            {activeTab === 'dashboard' && <DashboardView onNavigateTab={setActiveTab} />}
-            {activeTab === 'coordinacion' && <AppointmentCoordinationView onNavigateTab={setActiveTab} />}
-            {activeTab === 'reserva' && <BookingFlow onBack={() => setActiveTab('dashboard')} onNavigateTab={setActiveTab} />}
-            {activeTab === 'odontograma' && <OdontogramView onNavigateTab={setActiveTab} />}
-            {activeTab === 'agenda' && <AgendaView onNavigateTab={setActiveTab} />}
-            {activeTab === 'cobros' && <BillingView />}
-            {activeTab === 'data' && <ControlDataView />}
-            {activeTab === 'superadmin' && <SuperAdminView onNavigateTab={setActiveTab} />}
+            {renderActiveView()}
           </main>
         </div>
 
         {/* Asistente Flotante Inteligente VictorIA */}
-        <VictoriaAssistantModal />
+        <Suspense fallback={null}>
+          <VictoriaAssistantModal />
+        </Suspense>
       </div>
     );
   }
@@ -115,18 +135,13 @@ export const AppContent: React.FC = () => {
           activeTab === 'reserva' ? 'pt-4' : 'pt-20'
         }`}
       >
-        {activeTab === 'dashboard' && <DashboardView onNavigateTab={setActiveTab} />}
-        {activeTab === 'coordinacion' && <AppointmentCoordinationView onNavigateTab={setActiveTab} />}
-        {activeTab === 'reserva' && <BookingFlow onBack={() => setActiveTab('dashboard')} onNavigateTab={setActiveTab} />}
-        {activeTab === 'odontograma' && <OdontogramView onNavigateTab={setActiveTab} />}
-        {activeTab === 'agenda' && <AgendaView onNavigateTab={setActiveTab} />}
-        {activeTab === 'cobros' && <BillingView />}
-        {activeTab === 'data' && <ControlDataView />}
-        {activeTab === 'superadmin' && <SuperAdminView onNavigateTab={setActiveTab} />}
+        {renderActiveView()}
       </main>
 
       {/* Asistente Flotante Inteligente VictorIA */}
-      <VictoriaAssistantModal />
+      <Suspense fallback={null}>
+        <VictoriaAssistantModal />
+      </Suspense>
 
       {/* Barra de Navegación Inferior Móvil (la vista #reserva no lleva pie de aplicaciones) */}
       {activeTab !== 'reserva' && (
