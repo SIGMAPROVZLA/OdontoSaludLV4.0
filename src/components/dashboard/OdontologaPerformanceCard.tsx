@@ -577,39 +577,64 @@ export const OdontologaPerformanceCard: React.FC<OdontologaPerformanceCardProps>
               </span>
             </div>
             <h2 className="font-display font-black text-lg sm:text-xl text-dental-deep-navy mt-1 tracking-tight">
-              Resumen de Rendimiento Clínico & Honorarios
+              Resumen de Productividad
             </h2>
           </div>
         </div>
 
-        {/* Resumen rápido de totales de la selección: Recaudación, Honorarios en Amarillo y Dividendos Netos en Verde */}
-        <div className="flex items-center gap-2 sm:gap-2.5 bg-surface-subtle-ice p-2 sm:p-2.5 rounded-2xl border border-border-subtle self-start xl:self-auto flex-wrap max-w-full">
-          <div className="px-2 text-center sm:text-left">
-            <span className="text-[9.5px] font-bold text-secondary uppercase block">Pacientes</span>
-            <span className="text-sm sm:text-base font-display font-black text-dental-deep-navy leading-none">
-              {totalPacientes}
+        {/* Resumen rápido consolidado: Pacientes + Facturación Total superpuesta con Barra Split Honorarios / Dividendos Netos (USD & Bs) */}
+        <div className="bg-surface-subtle-ice p-2.5 sm:p-3 rounded-2xl border border-border-subtle self-start xl:self-auto flex flex-col gap-2 min-w-0 w-full xl:w-auto xl:min-w-[430px]">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-2">
+              <span className="px-2 py-0.5 rounded-lg bg-white border border-border-subtle text-[10px] font-black text-dental-deep-navy">
+                👥 {totalPacientes} Pacientes
+              </span>
+              <span className="text-[11px] font-extrabold text-secondary uppercase tracking-wider">
+                Facturación:
+              </span>
+              <span className="text-sm sm:text-base font-display font-black text-primary leading-none">
+                ${totalRecaudadoUsd.toLocaleString()} <span className="text-[10px] font-bold">USD</span>
+              </span>
+            </div>
+            <span className="text-[10px] font-mono font-bold text-secondary">
+              ≈ Bs. {(totalRecaudadoUsd * tasaBcv).toLocaleString('es-VE', { maximumFractionDigits: 0 })}
             </span>
           </div>
-          <div className="h-6 w-px bg-border-subtle" />
-          <div className="px-2 text-center sm:text-left">
-            <span className="text-[9.5px] font-bold text-secondary uppercase block">Recaudación</span>
-            <span className="text-sm sm:text-base font-display font-black text-primary leading-none">
-              ${totalRecaudadoUsd.toLocaleString()} USD
-            </span>
-          </div>
-          <div className="h-6 w-px bg-border-subtle" />
-          <div className="px-2.5 py-1 rounded-xl bg-amber-100/90 border border-amber-300 text-center sm:text-left shadow-2xs">
-            <span className="text-[9.5px] font-black text-amber-900 uppercase block tracking-wider">Honorarios</span>
-            <span className="text-sm sm:text-base font-display font-black text-amber-700 leading-none">
-              ${totalHonorariosUsd.toLocaleString()} USD
-            </span>
-          </div>
-          <div className="px-2.5 py-1 rounded-xl bg-emerald-100/90 border border-emerald-300 text-center sm:text-left shadow-2xs">
-            <span className="text-[9.5px] font-black text-emerald-900 uppercase block tracking-wider">Dividendos Netos</span>
-            <span className="text-sm sm:text-base font-display font-black text-emerald-700 leading-none">
-              ${totalDividendosNetosUsd.toLocaleString()} USD
-            </span>
-          </div>
+
+          {(() => {
+            const pctHonGlobal = totalRecaudadoUsd > 0 ? Math.round((totalHonorariosUsd / totalRecaudadoUsd) * 100) : 45;
+            const pctNetoGlobal = Math.max(0, 100 - pctHonGlobal);
+            return (
+              <div className="flex flex-col gap-1.5">
+                <div className="w-full h-2 rounded-full bg-white border border-border-subtle overflow-hidden flex">
+                  <div
+                    className="h-full bg-amber-400 transition-all duration-500"
+                    style={{ width: `${pctHonGlobal}%` }}
+                    title={`Honorarios: ${pctHonGlobal}%`}
+                  />
+                  <div
+                    className="h-full bg-emerald-500 transition-all duration-500"
+                    style={{ width: `${pctNetoGlobal}%` }}
+                    title={`Dividendos Netos: ${pctNetoGlobal}%`}
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-1.5 text-[10.5px]">
+                  <div className="px-2 py-1 rounded-xl bg-amber-100/80 border border-amber-300/80 flex items-center justify-between gap-1">
+                    <span className="font-black text-amber-900 truncate">Hono ({pctHonGlobal}%)</span>
+                    <span className="font-display font-black text-amber-800 whitespace-nowrap">
+                      ${totalHonorariosUsd.toLocaleString()} · <span className="text-[9.5px] font-semibold">Bs. {(totalHonorariosUsd * tasaBcv).toLocaleString('es-VE', { maximumFractionDigits: 0 })}</span>
+                    </span>
+                  </div>
+                  <div className="px-2 py-1 rounded-xl bg-emerald-100/80 border border-emerald-300/80 flex items-center justify-between gap-1">
+                    <span className="font-black text-emerald-900 truncate">Netos ({pctNetoGlobal}%)</span>
+                    <span className="font-display font-black text-emerald-800 whitespace-nowrap">
+                      ${totalDividendosNetosUsd.toLocaleString()} · <span className="text-[9.5px] font-semibold">Bs. {(totalDividendosNetosUsd * tasaBcv).toLocaleString('es-VE', { maximumFractionDigits: 0 })}</span>
+                    </span>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
         </div>
       </div>
 
@@ -803,9 +828,9 @@ export const OdontologaPerformanceCard: React.FC<OdontologaPerformanceCardProps>
       </div>
 
       {/* ===================================================================
-          KPIS ANIMADOS EN FILAS POR ODONTÓLOGA
+          KPIS VISUALES Y COMPACTOS POR ODONTÓLOGA
          =================================================================== */}
-      <div className="space-y-3">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 items-start">
         {odontologasCalculadas.map((odo) => {
           const isExpanded = odontologaExpandidaId === odo.id;
 
@@ -814,7 +839,7 @@ export const OdontologaPerformanceCard: React.FC<OdontologaPerformanceCardProps>
               key={odo.id}
               className={`rounded-2xl border transition-all duration-300 relative overflow-hidden group ${
                 isExpanded
-                  ? 'bg-surface-clean-white border-primary shadow-md ring-2 ring-primary/20'
+                  ? 'lg:col-span-2 bg-surface-clean-white border-primary shadow-md ring-2 ring-primary/20'
                   : 'bg-surface-clean-white border-border-subtle hover:border-primary/40 hover:shadow-sm'
               }`}
             >
@@ -826,164 +851,204 @@ export const OdontologaPerformanceCard: React.FC<OdontologaPerformanceCardProps>
                 }}
               />
 
-              {/* Contenido Principal de la Fila (Fila Ejecutiva) */}
+              {/* Contenido Principal Compacto y Visual (Identidad + Indicadores Clínicos + Bloque Financiero Superpuesto USD/Bs) */}
               <div
-                className="p-3.5 sm:p-4.5 flex flex-col xl:flex-row xl:items-center justify-between gap-4 cursor-pointer"
+                className="p-3 sm:p-3.5 flex flex-col gap-2.5 cursor-pointer"
                 onClick={() => setOdontologaExpandidaId(isExpanded ? null : odo.id)}
               >
-                {/* 1. Identidad Facultativa & Especialidad */}
-                <div className="flex items-center gap-3.5 min-w-0 xl:w-72 shrink-0">
-                  <div className="relative shrink-0">
-                    {odo.fotoUrl ? (
-                      <img
-                        src={odo.fotoUrl}
-                        alt={odo.nombres}
-                        className="w-12 h-12 rounded-2xl object-cover shadow-sm ring-2 ring-primary/20"
-                      />
-                    ) : (
-                      <DeterministicIdenticon
-                        seed={odo.cedula}
-                        name={odo.nombres}
-                        size={48}
-                        className="rounded-2xl shadow-sm ring-2 ring-primary/20"
-                      />
-                    )}
-                    <span className="absolute -bottom-1 -right-1 w-3.5 h-3.5 rounded-full bg-status-success ring-2 ring-surface-clean-white flex items-center justify-center">
-                      <span className="w-1.5 h-1.5 rounded-full bg-surface-clean-white animate-ping" />
-                    </span>
+                {/* FILA SUPERIOR: Identidad + Pills Pacientes/Tratamientos + Donut Circular de Meta */}
+                <div className="flex items-start sm:items-center justify-between gap-2.5">
+                  <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                    <div className="relative shrink-0">
+                      {odo.fotoUrl ? (
+                        <img
+                          src={odo.fotoUrl}
+                          alt={odo.nombres}
+                          className="w-11 h-11 rounded-2xl object-cover shadow-sm ring-2 ring-primary/20"
+                        />
+                      ) : (
+                        <DeterministicIdenticon
+                          seed={odo.cedula}
+                          name={odo.nombres}
+                          size={44}
+                          className="rounded-2xl shadow-sm ring-2 ring-primary/20"
+                        />
+                      )}
+                      <span className="absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full bg-status-success ring-2 ring-surface-clean-white" />
+                    </div>
+
+                    <div className="min-w-0 flex-1">
+                      <h3 className="font-display font-black text-sm sm:text-[15px] text-dental-deep-navy truncate leading-tight">
+                        {odo.nombres}
+                      </h3>
+                      <p className="text-[11px] text-secondary truncate">{odo.especialidad}</p>
+                      <div className="flex items-center flex-wrap gap-1.5 mt-1">
+                        <span className="text-[9.5px] font-bold text-primary">{odo.cov}</span>
+                        <span className="text-[9.5px] text-secondary font-medium truncate">• {odo.sedeHabitual}</span>
+                      </div>
+                    </div>
                   </div>
 
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      <span className="font-display font-black text-sm sm:text-base text-dental-deep-navy truncate">
-                        {odo.nombres}
+                  {/* Contadores Clínicos Compactos + Anillo SVG de Meta + Botón Expandir */}
+                  <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+                    <div className="hidden xs:flex items-center gap-1.5">
+                      <span
+                        className="px-2 py-1 rounded-xl bg-surface-subtle-ice border border-border-subtle text-[10px] font-extrabold text-dental-deep-navy flex items-center gap-1"
+                        title={`Efectividad: ${odo.tasaPuntualidad}%`}
+                      >
+                        <span className="material-symbols-outlined text-[13px] text-primary">groups</span>
+                        <span>{odo.pacientes}/{odo.totalCitas}</span>
+                      </span>
+                      <span
+                        className="px-2 py-1 rounded-xl bg-surface-subtle-ice border border-border-subtle text-[10px] font-extrabold text-dental-deep-navy flex items-center gap-1"
+                        title={odo.procedimientos.join(', ')}
+                      >
+                        <span className="material-symbols-outlined text-[13px] text-sky-600">dentistry</span>
+                        <span>{odo.procedimientos.length}</span>
                       </span>
                     </div>
-                    <p className="text-xs text-secondary truncate">{odo.especialidad}</p>
-                    <div className="flex items-center gap-2 mt-0.5">
-                      <span className="text-[10px] font-bold text-primary">{odo.cov}</span>
-                      <span className="text-[10px] text-secondary font-medium">• {odo.sedeHabitual}</span>
-                    </div>
+
+                    {/* Indicador Circular SVG de Meta */}
+                    {(() => {
+                      const pctMeta = Math.min(100, Math.max(0, odo.porcentajeCumplimiento));
+                      const r = 15;
+                      const circ = 2 * Math.PI * r;
+                      const offset = circ - (pctMeta / 100) * circ;
+                      return (
+                        <div
+                          className="relative w-10 h-10 flex items-center justify-center shrink-0"
+                          title={`Cumplimiento de meta clínica: ${pctMeta}%`}
+                        >
+                          <svg className="w-10 h-10 -rotate-90" viewBox="0 0 38 38">
+                            <circle
+                              cx="19"
+                              cy="19"
+                              r={r}
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="3.5"
+                              className="text-surface-container"
+                            />
+                            <circle
+                              cx="19"
+                              cy="19"
+                              r={r}
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="3.5"
+                              strokeLinecap="round"
+                              strokeDasharray={circ}
+                              strokeDashoffset={offset}
+                              className="text-primary transition-all duration-500"
+                            />
+                          </svg>
+                          <span className="absolute text-[9px] font-black text-dental-deep-navy tabular-nums">
+                            {pctMeta}%
+                          </span>
+                        </div>
+                      );
+                    })()}
+
+                    <button
+                      type="button"
+                      className={`w-7 h-7 rounded-xl flex items-center justify-center transition-transform ${
+                        isExpanded
+                          ? 'bg-dental-deep-navy text-white rotate-180'
+                          : 'bg-surface-subtle-ice text-secondary hover:bg-surface-container'
+                      }`}
+                      title={isExpanded ? 'Contraer fila' : 'Ver detalle'}
+                    >
+                      <span className="material-symbols-outlined text-[17px]">expand_more</span>
+                    </button>
                   </div>
                 </div>
 
-                {/* 2. Grid de KPIs Animados por Odontóloga: Pacientes, Tratamientos, Facturación, Honorarios (Amarillo) y Dividendos Netos (Verde) */}
+                {/* Pills móviles cuando ancho < 480px */}
+                <div className="flex xs:hidden items-center gap-1.5 text-[10px]">
+                  <span className="px-2 py-0.5 rounded-lg bg-surface-subtle-ice border border-border-subtle font-bold text-dental-deep-navy">
+                    👥 {odo.pacientes}/{odo.totalCitas} pac. ({odo.tasaPuntualidad}%)
+                  </span>
+                  <span className="px-2 py-0.5 rounded-lg bg-surface-subtle-ice border border-border-subtle font-bold text-dental-deep-navy truncate">
+                    🦷 {odo.procedimientos.length} trat. • {odo.procedimientos[0] || 'En curso'}
+                  </span>
+                </div>
+
+                {/* FILA INFERIOR: TARJETA FINANCIERA SUPERPUESTA (Facturación 100% = Honorarios + Dividendos Netos en USD & Bs.) */}
                 {(() => {
                   const dividendoNetoUsd = Math.max(0, odo.recaudadoUsd - odo.honorariosUsd);
                   const dividendoNetoBs = dividendoNetoUsd * tasaBcv;
+                  const pctHono = odo.recaudadoUsd > 0 ? Math.round((odo.honorariosUsd / odo.recaudadoUsd) * 100) : odo.porcentajeHonorario;
+                  const pctNeto = Math.max(0, 100 - pctHono);
 
                   return (
-                    <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5 gap-2 sm:gap-2.5 flex-1">
-                      {/* KPI 1: Pacientes Atendidos */}
-                      <div className="p-2.5 rounded-xl bg-surface-subtle-ice border border-border-subtle/80 flex flex-col justify-between">
-                        <span className="text-[10px] font-extrabold uppercase tracking-wider text-secondary flex items-center justify-between">
-                          <span>Pacientes</span>
-                          <span className="material-symbols-outlined text-[14px] text-primary">groups</span>
-                        </span>
-                        <div className="mt-1">
-                          <span className="text-base sm:text-lg font-display font-black text-dental-deep-navy leading-none">
-                            {odo.pacientes} <span className="text-xs font-normal text-secondary">/ {odo.totalCitas}</span>
+                    <div className="rounded-2xl bg-surface-subtle-ice/90 border border-border-subtle p-2.5 sm:p-3 flex flex-col gap-2">
+                      {/* Cabecera superpuesta: Facturación Total (Divisas + Bolívares) */}
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <div className="flex items-center gap-1.5">
+                          <span className="w-5 h-5 rounded-md bg-primary/10 text-primary flex items-center justify-center shrink-0">
+                            <span className="material-symbols-outlined text-[14px]">payments</span>
                           </span>
-                          <span className="text-[9.5px] font-bold text-status-success block mt-0.5">
-                            {odo.tasaPuntualidad}% Efectividad
+                          <span className="text-[10px] font-black uppercase tracking-wider text-secondary">
+                            Facturación Total
                           </span>
-                        </div>
-                      </div>
-
-                      {/* KPI 2: Procedimientos Realizados */}
-                      <div className="p-2.5 rounded-xl bg-surface-subtle-ice border border-border-subtle/80 flex flex-col justify-between">
-                        <span className="text-[10px] font-extrabold uppercase tracking-wider text-secondary flex items-center justify-between">
-                          <span>Tratamientos</span>
-                          <span className="material-symbols-outlined text-[14px] text-sky-600">dentistry</span>
-                        </span>
-                        <div className="mt-1">
-                          <span className="text-base sm:text-lg font-display font-black text-dental-deep-navy leading-none">
-                            {odo.procedimientos.length}
-                          </span>
-                          <span className="text-[9.5px] text-secondary truncate block mt-0.5">
-                            {odo.procedimientos[0] || 'En curso'}
+                          <span className="text-sm sm:text-base font-display font-black text-primary leading-none tabular-nums">
+                            ${odo.recaudadoUsd.toLocaleString()} <span className="text-[9.5px] font-bold">USD</span>
                           </span>
                         </div>
+                        <span className="text-[10.5px] font-mono font-extrabold text-dental-deep-navy bg-white px-2 py-0.5 rounded-lg border border-border-subtle/80 tabular-nums">
+                          ≈ Bs. {odo.recaudadoBs.toLocaleString('es-VE', { maximumFractionDigits: 0 })}
+                        </span>
                       </div>
 
-                      {/* KPI 3: Recaudación Facturada (USD / Bs) */}
-                      <div className="p-2.5 rounded-xl bg-surface-subtle-ice border border-border-subtle/80 flex flex-col justify-between">
-                        <span className="text-[10px] font-extrabold uppercase tracking-wider text-secondary flex items-center justify-between">
-                          <span>Facturación</span>
-                          <span className="material-symbols-outlined text-[14px] text-primary">payments</span>
-                        </span>
-                        <div className="mt-1">
-                          <span className="text-base sm:text-lg font-display font-black text-primary leading-none">
-                            ${odo.recaudadoUsd} <span className="text-[10px] font-bold">USD</span>
-                          </span>
-                          <span className="text-[9.5px] font-semibold text-secondary truncate block mt-0.5">
-                            ≈ Bs. {odo.recaudadoBs.toLocaleString('es-VE', { maximumFractionDigits: 0 })}
+                      {/* Barra Segmentada Proporcional Superpuesta (Honorarios Ámbar + Dividendos Netos Esmeralda) */}
+                      <div className="relative w-full h-2.5 rounded-full bg-white border border-border-subtle overflow-hidden flex shadow-2xs">
+                        <div
+                          className="h-full bg-gradient-to-r from-amber-400 to-amber-500 transition-all duration-500"
+                          style={{ width: `${pctHono}%` }}
+                          title={`Honorarios (${pctHono}%): $${odo.honorariosUsd.toFixed(0)} USD`}
+                        />
+                        <div
+                          className="h-full bg-gradient-to-r from-emerald-500 to-teal-500 transition-all duration-500"
+                          style={{ width: `${pctNeto}%` }}
+                          title={`Dividendos Netos (${pctNeto}%): $${dividendoNetoUsd.toFixed(0)} USD`}
+                        />
+                      </div>
+
+                      {/* Sub-desglose compacto lado a lado: Honorarios (USD/Bs) + Dividendos Netos (USD/Bs) */}
+                      <div className="grid grid-cols-2 gap-2">
+                        <div className="px-2.5 py-1.5 rounded-xl bg-amber-50/90 border border-amber-200/90 flex items-center justify-between gap-1.5 min-w-0">
+                          <div className="min-w-0">
+                            <span className="text-[9.5px] font-black uppercase tracking-wider text-amber-900 flex items-center gap-1 truncate">
+                              <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
+                              Honorarios ({pctHono}%)
+                            </span>
+                            <span className="text-[10px] font-bold text-amber-800 font-mono truncate block">
+                              Bs. {odo.honorariosBs.toLocaleString('es-VE', { maximumFractionDigits: 0 })}
+                            </span>
+                          </div>
+                          <span className="text-sm sm:text-base font-display font-black text-amber-700 leading-none shrink-0 tabular-nums">
+                            ${odo.honorariosUsd.toFixed(0)}
                           </span>
                         </div>
-                      </div>
 
-                      {/* KPI 4: Honorarios Médicos (En Amarillo) */}
-                      <div className="p-2.5 rounded-xl bg-amber-50/80 border border-amber-200/90 flex flex-col justify-between">
-                        <span className="text-[10px] font-black uppercase tracking-wider text-amber-900 flex items-center justify-between">
-                          <span>Honorarios ({odo.porcentajeHonorario}%)</span>
-                          <span className="material-symbols-outlined text-[14px] text-amber-600">account_balance_wallet</span>
-                        </span>
-                        <div className="mt-1">
-                          <span className="text-base sm:text-lg font-display font-black text-amber-600 leading-none">
-                            ${odo.honorariosUsd.toFixed(0)} <span className="text-[10px] font-bold">USD</span>
-                          </span>
-                          <span className="text-[9.5px] font-bold text-amber-700 truncate block mt-0.5">
-                            Bs. {odo.honorariosBs.toLocaleString('es-VE', { maximumFractionDigits: 0 })}
-                          </span>
-                        </div>
-                      </div>
-
-                      {/* KPI 5: Dividendos Netos Clínica (En Verde) */}
-                      <div className="p-2.5 rounded-xl bg-emerald-50/80 border border-emerald-200/90 flex flex-col justify-between">
-                        <span className="text-[10px] font-black uppercase tracking-wider text-emerald-900 flex items-center justify-between">
-                          <span>Dividendos Netos</span>
-                          <span className="material-symbols-outlined text-[14px] text-emerald-700">trending_up</span>
-                        </span>
-                        <div className="mt-1">
-                          <span className="text-base sm:text-lg font-display font-black text-emerald-600 leading-none">
-                            ${dividendoNetoUsd.toFixed(0)} <span className="text-[10px] font-bold">USD</span>
-                          </span>
-                          <span className="text-[9.5px] font-bold text-emerald-700 truncate block mt-0.5">
-                            Bs. {dividendoNetoBs.toLocaleString('es-VE', { maximumFractionDigits: 0 })}
+                        <div className="px-2.5 py-1.5 rounded-xl bg-emerald-50/90 border border-emerald-200/90 flex items-center justify-between gap-1.5 min-w-0">
+                          <div className="min-w-0">
+                            <span className="text-[9.5px] font-black uppercase tracking-wider text-emerald-900 flex items-center gap-1 truncate">
+                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
+                              Dividendos ({pctNeto}%)
+                            </span>
+                            <span className="text-[10px] font-bold text-emerald-800 font-mono truncate block">
+                              Bs. {dividendoNetoBs.toLocaleString('es-VE', { maximumFractionDigits: 0 })}
+                            </span>
+                          </div>
+                          <span className="text-sm sm:text-base font-display font-black text-emerald-700 leading-none shrink-0 tabular-nums">
+                            ${dividendoNetoUsd.toFixed(0)}
                           </span>
                         </div>
                       </div>
                     </div>
                   );
                 })()}
-
-                {/* 3. Rendimiento contra Meta & Botón de Expansión */}
-                <div className="flex items-center gap-3 xl:w-56 justify-between xl:justify-end shrink-0 pt-2 xl:pt-0 border-t xl:border-t-0 border-border-subtle/60">
-                  <div className="flex-1 xl:max-w-[130px]">
-                    <div className="flex items-center justify-between text-[11px] font-bold text-dental-deep-navy mb-1">
-                      <span>Meta:</span>
-                      <span className="text-primary font-black">{odo.porcentajeCumplimiento}%</span>
-                    </div>
-                    <div className="w-full bg-surface-container h-2 rounded-full overflow-hidden">
-                      <div
-                        className="bg-gradient-to-r from-primary to-vibrant-cyan h-full rounded-full transition-all duration-500"
-                        style={{ width: `${odo.porcentajeCumplimiento}%` }}
-                      />
-                    </div>
-                  </div>
-
-                  <button
-                    type="button"
-                    className={`w-8 h-8 rounded-xl flex items-center justify-center transition-all ${
-                      isExpanded
-                        ? 'bg-dental-deep-navy text-white rotate-180'
-                        : 'bg-surface-subtle-ice text-secondary hover:bg-surface-container'
-                    }`}
-                    title={isExpanded ? 'Contraer fila' : 'Ver detalle'}
-                  >
-                    <span className="material-symbols-outlined text-[18px]">expand_more</span>
-                  </button>
-                </div>
               </div>
 
               {/* ===============================================================

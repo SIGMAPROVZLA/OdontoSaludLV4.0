@@ -174,12 +174,14 @@ export const AppContent: React.FC = () => {
   if (isDesktop) {
     return (
       <div className="h-screen bg-surface flex font-sans text-on-surface antialiased overflow-hidden relative">
-        {/* Barra Lateral Clínica (compacta en tablet 1024px, expandida en 1280px+) */}
-        <DesktopSidebar
-          activeTab={activeTab}
-          onTabChange={setActiveTab}
-          permisosModulos={authUser?.rol === 'superadmin' || authUser?.rol === 'directora_clinica' ? undefined : authUser?.permisosModulos}
-        />
+        {/* Barra Lateral Clínica (oculta en portal público #reserva) */}
+        {activeTab !== 'reserva' && (
+          <DesktopSidebar
+            activeTab={activeTab}
+            onTabChange={setActiveTab}
+            permisosModulos={authUser?.rol === 'superadmin' || authUser?.rol === 'directora_clinica' ? undefined : authUser?.permisosModulos}
+          />
+        )}
 
         {/* Contenedor Principal de Escritorio */}
         <div id="desktop-main-scroll" className="flex-1 min-w-0 flex flex-col h-full overflow-y-auto overflow-x-hidden relative z-10 bg-surface scrollbar-thin">
@@ -190,10 +192,12 @@ export const AppContent: React.FC = () => {
           </main>
         </div>
 
-        {/* Asistente Flotante Inteligente VictorIA */}
-        <Suspense fallback={null}>
-          <VictoriaAssistantModal />
-        </Suspense>
+        {/* Asistente Flotante Inteligente VictorIA (solo vista clínica autenticada) */}
+        {activeTab !== 'reserva' && (
+          <Suspense fallback={null}>
+            <VictoriaAssistantModal />
+          </Suspense>
+        )}
       </div>
     );
   }
@@ -212,10 +216,12 @@ export const AppContent: React.FC = () => {
         {renderActiveView()}
       </main>
 
-      {/* Asistente Flotante Inteligente VictorIA */}
-      <Suspense fallback={null}>
-        <VictoriaAssistantModal />
-      </Suspense>
+      {/* Asistente Flotante Inteligente VictorIA (solo vista clínica autenticada) */}
+      {activeTab !== 'reserva' && (
+        <Suspense fallback={null}>
+          <VictoriaAssistantModal />
+        </Suspense>
+      )}
 
       {/* Barra de Navegación Inferior Móvil (la vista #reserva no lleva pie de aplicaciones) */}
       {activeTab !== 'reserva' && (

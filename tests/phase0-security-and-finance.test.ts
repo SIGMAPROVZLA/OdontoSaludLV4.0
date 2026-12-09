@@ -1,6 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import app, { signAuthJwt, type AuthTokenPayload, type Bindings } from '../src/server/index';
+import app, {
+  enmascararNombrePaciente,
+  enmascararTelefonoPaciente,
+  signAuthJwt,
+  type AuthTokenPayload,
+  type Bindings,
+} from '../src/server/index';
 import { ApiClient } from '../src/services/api';
+import { generateQrMatrix, qrMatrixToSvgPath } from '../src/utils/qrSvg';
+import { buildPublicBookingUrl, isLocalOrLanHost } from '../src/utils/publicPortalUrl';
 
 type PreparedCall = {
   sql: string;
@@ -640,5 +648,162 @@ describe('Fase 0: Seguridad Edge, RBAC, CORS, R2 y Blindaje Financiero', () => {
     const auditInserts = calls.filter((c) => c.sql.includes('INSERT INTO auditoria_acciones'));
     expect(auditInserts.some((c) => c.params.includes('OCR_DESVIACION_CAPA1'))).toBe(true);
     expect(auditInserts.some((c) => c.params.includes('OCR_AUDITORIA_SILENCIOSA_DISCREPANCIA'))).toBe(true);
+  });
+
+  it('Portal público #reserva: enmascara PII anónima, bloquea honeypot, frena spam GET y valida QR local/subdominio', async () => {
+    const { env, calls } = createMockEnv({
+      dbHandler: (sql) => {
+        if (sql.includes('FROM pacientes p') && sql.includes('LEFT JOIN registro_pacientes_reserva')) {
+          return {
+            first: {
+              id: 'pac-16762319',
+              nombres: 'Raymond Gilbonio',
+              cedula: 'V-16.762.319',
+              telefono: '04126841381',
+              email: 'raymond@odontosaludlv.com',
+              sexo: 'Masculino',
+              fecha_nacimiento: '1982-10-15',
+              condicion_medica_id: 'ninguna',
+              motivo: 'Evaluación',
+              fecha_cita: '2026-12-10',
+              hora_inicio: '09:00 AM',
+              doctor_nombre: 'Dra. María Alejandra Domínguez',
+              sede_id: 'victoria',
+              estado: 'confirmada',
+            },
+          };
+        }
+        if (sql.includes('SELECT id FROM pacientes')) {
+          return { first: { id: 'pac-16762319' } };
+        }
+        if (sql.includes('SELECT id, nombres, apellidos')) {
+          return { first: { id: 'pac-16762319', nombres: 'Raymond', apellidos: 'Gilbonio', telefono: '04126841381' } };
+        }
+        if (sql.includes('COUNT(*) AS total FROM citas')) {
+          return { first: { total: 3 } };
+        }
+        return { first: null, all: [] };
+      },
+    });
+
+    // 1) Helpers de enmascaramiento y subdominio canónico
+    expect(enmascararNombrePaciente('Raymond Gilbonio')).toBe('Ra**** Gi****');
+    expect(enmascararTelefonoPaciente('04126841381')).toBe('0412-***-1381');
+    expect(isLocalOrLanHost('192.168.31.78')).toBe(true);
+    expect(isLocalOrLanHost('citas.odontosaludlv.com')).toBe(false);
+    expect(buildPublicBookingUrl({ sede: 'victoria', src: 'wa' })).toBe(
+      'https://citas.odontosaludlv.com/#reserva?sede=victoria&src=wa'
+    );
+
+    // 2) QR SVG local sin dependencias externas (URL + payload completo UTF-8)
+    const matrixUrl = generateQrMatrix('https://citas.odontosaludlv.com/#reserva?sede=victoria&src=wa');
+    expect(matrixUrl.length).toBeGreaterThanOrEqual(25);
+    expect(matrixUrl[0][0]).toBe(true);
+    expect(matrixUrl[0][matrixUrl.length - 1]).toBe(true);
+    expect(matrixUrl[matrixUrl.length - 1][0]).toBe(true);
+
+    const matrixVoucher = generateQrMatrix(
+      'ODONTOSALUD-CITA|COD:ODL-4812|PAC:María Alejandra Domínguez|CED:V-16762319|FEC:2026-12-10|HORA:09:00 AM|DR:Dra. Domínguez|SEDE:victoria'
+    );
+    expect(qrMatrixToSvgPath(matrixVoucher)).toContain('M0,0h1v1h-1z');
+
+    // 3) CORS permite subdominio oficial citas.odontosaludlv.com y landing odontosaludlv.com
+    const corsRes = await app.request(
+      '/api/public/reserva-catalogo',
+      { method: 'GET', headers: { Origin: 'https://citas.odontosaludlv.com' } },
+      env
+    );
+    expect(corsRes.headers.get('access-control-allow-origin')).toBe('https://citas.odontosaludlv.com');
+
+    // 4) Consulta anónima de cédula retorna PII enmascarada; autenticada retorna completa
+    const rAnon = await app.request('/api/pacientes/cedula/16762319', { method: 'GET' }, env);
+    expect(rAnon.status).toBe(200);
+    const anonJson = (await rAnon.json()) as { masked?: boolean; nombres: string; telefono: string };
+    expect(anonJson.masked).toBe(true);
+    expect(anonJson.nombres).toBe('Ra**** Gi****');
+    expect(anonJson.telefono).toBe('0412-***-1381');
+
+    const staffToken = await signAuthJwt(
+      {
+        sub: 'usr-rec-1',
+        jti: 'jti-rec-1',
+        nombres: 'Recepción Principal',
+        cedula: 'V-19.000.001',
+        email: 'recepcion@odontosaludlv.com',
+        rol: 'recepcion',
+        sedeAsignada: 'victoria',
+        permisosModulos: ['dashboard', 'coordinacion', 'agenda'],
+      },
+      env
+    );
+    const rStaff = await app.request(
+      '/api/pacientes/cedula/16762319',
+      { method: 'GET', headers: { Authorization: `Bearer ${staffToken}` } },
+      env
+    );
+    expect(rStaff.status).toBe(200);
+    const staffJson = (await rStaff.json()) as { masked?: boolean; nombres: string; telefono: string };
+    expect(staffJson.masked).toBeUndefined();
+    expect(staffJson.nombres).toBe('Raymond Gilbonio');
+    expect(staffJson.telefono).toBe('04126841381');
+
+    // 5) Honeypot anti-bot rechaza envío sin necesidad de CAPTCHA visible
+    const rBot = await app.request(
+      '/api/public/pacientes/autoregistro',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          nombres: 'Bot Prueba',
+          cedula: 'V-99999999',
+          _hpWebsite: 'https://spam-bot.invalid',
+        }),
+      },
+      env
+    );
+    expect(rBot.status).toBe(400);
+
+    // 6) Autoregistro anónimo NO sobrescribe paciente existente
+    const rNoOverwrite = await app.request(
+      '/api/public/pacientes/autoregistro',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          nombres: 'Atacante Externo',
+          cedula: 'V-16.762.319',
+          telefono: '0414-9999999',
+        }),
+      },
+      env
+    );
+    expect(rNoOverwrite.status).toBe(200);
+    const autoregUpdates = calls.filter((c) => c.sql.includes('INSERT INTO pacientes'));
+    expect(autoregUpdates.length).toBe(0);
+
+    // 7) Tope de 3 citas pendientes anónimas para mismo paciente
+    const rSpamCitas = await app.request(
+      '/api/citas',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          pacienteNombre: 'Raymond Gilbonio',
+          pacienteCedula: 'V-16.762.319',
+          fechaCita: '2026-12-12',
+          horaInicio: '10:00 AM',
+        }),
+      },
+      env
+    );
+    expect(rSpamCitas.status).toBe(429);
+
+    // 8) Rate limit en GET /api/pacientes/cedula/* tras 20 hits/min
+    let lastStatus = 200;
+    for (let i = 0; i < 20; i++) {
+      const res = await app.request('/api/pacientes/cedula/16762319', { method: 'GET' }, env);
+      lastStatus = res.status;
+    }
+    expect(lastStatus).toBe(429);
   });
 });

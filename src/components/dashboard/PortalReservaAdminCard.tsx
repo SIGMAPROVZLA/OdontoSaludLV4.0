@@ -1,16 +1,20 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { useSede, SEDES_DISPONIBLES } from '../../context/SedeContext';
+import { useSede } from '../../context/SedeContext';
 import { SedeId } from '../../types/clinical';
+import { buildPublicBookingUrl, isLocalOrLanHost } from '../../utils/publicPortalUrl';
+import { QrCodeSvg } from '../common/QrCodeSvg';
 
 interface PortalReservaAdminCardProps {
   className?: string;
 }
 
 export const PortalReservaAdminCard: React.FC<PortalReservaAdminCardProps> = ({ className = '' }) => {
-  const { sedeActiva, sedeId } = useSede();
+  const { sedeId } = useSede();
+  const isLocalHost = useMemo(() => isLocalOrLanHost(), []);
 
   // Sede objetivo seleccionada para la difusión del portal
   const [targetSede, setTargetSede] = useState<SedeId | 'todas'>((sedeId as SedeId) || 'victoria');
+  const [usarEnlaceLocal, setUsarEnlaceLocal] = useState<boolean>(false);
 
   // Control de visibilidad del visualizador del Código QR
   const [mostrarQrGrande, setMostrarQrGrande] = useState<boolean>(false);
@@ -19,19 +23,14 @@ export const PortalReservaAdminCard: React.FC<PortalReservaAdminCardProps> = ({ 
   const [copiadoTexto, setCopiadoTexto] = useState<boolean>(false);
   const [copiadoEnlace, setCopiadoEnlace] = useState<boolean>(false);
 
-  // URL del portal de reserva calculada dinámicamente según el host y la sede seleccionada
+  // URL canónica del subdominio público de citas (evita enviar localhost por WhatsApp/QR por error)
   const urlReserva = useMemo(() => {
-    if (typeof window === 'undefined') return 'https://odontosaludlv.com/#reserva';
-    const origin = window.location.origin || 'http://localhost:3000';
-    const pathname = window.location.pathname || '/';
-    const baseUrl = `${origin}${pathname}#reserva`;
-    const params = new URLSearchParams();
-    if (targetSede !== 'todas') {
-      params.set('sede', targetSede);
-    }
-    params.set('src', 'wa');
-    return `${baseUrl}?${params.toString()}`;
-  }, [targetSede]);
+    return buildPublicBookingUrl({
+      sede: targetSede,
+      src: usarEnlaceLocal ? 'lan' : 'wa',
+      useCurrentOrigin: usarEnlaceLocal,
+    });
+  }, [targetSede, usarEnlaceLocal]);
 
   // Plantilla predeterminada según la sede
   const getPlantillaPredeterminada = (sede: SedeId | 'todas', url: string): string => {
@@ -92,11 +91,6 @@ export const PortalReservaAdminCard: React.FC<PortalReservaAdminCardProps> = ({ 
     const textoCodificado = encodeURIComponent(mensajePersonalizado);
     window.open(`https://api.whatsapp.com/send?text=${textoCodificado}`, '_blank');
   };
-
-  // Generador de imagen QR nítida en cliente
-  const qrImageUrl = `https://api.qrserver.com/v1/create-qr-code/?size=240x240&data=${encodeURIComponent(
-    urlReserva
-  )}&margin=6`;
 
   return (
     <section
@@ -193,22 +187,38 @@ export const PortalReservaAdminCard: React.FC<PortalReservaAdminCardProps> = ({ 
         />
 
         {/* Barra de enlace directo y copiado rápido */}
-        <div className="flex items-center justify-between gap-2 pt-1 text-[10px] text-secondary">
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[10px] text-secondary">
           <span className="truncate font-mono text-[9.5px] text-secondary/80 select-all">
             {urlReserva}
           </span>
-          <button
-            type="button"
-            onClick={handleCopiarEnlace}
-            className="text-[9.5px] font-bold text-primary hover:underline shrink-0 flex items-center gap-0.5 cursor-pointer"
-          >
-            <span className="material-symbols-outlined text-[12px]">link</span>
-            <span>{copiadoEnlace ? '¡Enlace copiado!' : 'Copiar sólo enlace'}</span>
-          </button>
+          <div className="flex items-center gap-2.5 shrink-0">
+            {isLocalHost && (
+              <button
+                type="button"
+                onClick={() => setUsarEnlaceLocal((prev) => !prev)}
+                className={`px-2 py-0.5 rounded-md border text-[9px] font-bold transition-colors cursor-pointer ${
+                  usarEnlaceLocal
+                    ? 'bg-amber-50 border-amber-300 text-amber-800'
+                    : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                }`}
+                title="Alternar entre subdominio oficial de producción y host local para pruebas en tablet"
+              >
+                {usarEnlaceLocal ? 'Modo Pruebas LAN' : 'Subdominio Oficial'}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={handleCopiarEnlace}
+              className="text-[9.5px] font-bold text-primary hover:underline flex items-center gap-0.5 cursor-pointer"
+            >
+              <span className="material-symbols-outlined text-[12px]">link</span>
+              <span>{copiadoEnlace ? '¡Enlace copiado!' : 'Copiar sólo enlace'}</span>
+            </button>
+          </div>
         </div>
       </div>
 
-      {/* Visualizador Desplegable del Código QR Oficial */}
+      {/* Visualizador Desplegable del Código QR Oficial (100% SVG Local) */}
       {mostrarQrGrande && (
         <div className="w-full bg-white rounded-2xl border-2 border-dashed border-emerald-400/80 p-3.5 flex flex-col items-center gap-2.5 animate-in fade-in zoom-in-95 duration-200">
           <div className="flex items-center justify-between w-full px-1 border-b border-border-subtle/60 pb-1">
@@ -222,10 +232,11 @@ export const PortalReservaAdminCard: React.FC<PortalReservaAdminCardProps> = ({ 
           </div>
 
           <div className="p-2.5 bg-white rounded-2xl border border-border-subtle shadow-xs">
-            <img
-              src={qrImageUrl}
-              alt="Código QR de Reserva OdontoSalud"
-              className="w-44 h-44 object-contain"
+            <QrCodeSvg
+              value={urlReserva}
+              size={176}
+              className="w-44 h-44"
+              ariaLabel="Código QR de Reserva OdontoSalud"
             />
           </div>
 

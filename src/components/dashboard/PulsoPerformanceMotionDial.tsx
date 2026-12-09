@@ -81,7 +81,7 @@ export const PulsoPerformanceMotionDial: React.FC<PulsoPerformanceMotionDialProp
     <div
       onClick={onOpenPerformance}
       className="bg-surface-clean-white rounded-2xl p-3 sm:p-3.5 shadow-sm border border-border-subtle hover:border-primary/50 transition-all cursor-pointer group"
-      title="Toca para ir al desglose de Rendimiento Clínico & Honorarios"
+      title="Toca para ir al Resumen de Productividad"
     >
       {/* Cabecera Compacta del Ranking */}
       <div className="flex items-center justify-between gap-2 mb-2.5 pb-2 border-b border-border-subtle/50">

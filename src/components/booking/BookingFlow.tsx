@@ -23,7 +23,9 @@ import {
   normalizarFechaCitaIso,
   normalizarFechaInput,
 } from '../../utils/dateNormalization';
-import { getAuthToken } from '../../utils/userSession';
+import { getActiveSessionUser, getAuthToken } from '../../utils/userSession';
+import { buildPublicBookingUrl, parseBookingDeepLink } from '../../utils/publicPortalUrl';
+import { QrCodeSvg } from '../common/QrCodeSvg';
 
 interface DoctorOption {
   id: string;
@@ -245,6 +247,10 @@ const cleanAvatar = (rawAvatar?: string, nombre: string = '', box: number = 1): 
 
 export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab }) => {
   const { sedeActiva, sedeId, cambiarSede } = useSede();
+  const isStaffSession = Boolean(getAuthToken() && getActiveSessionUser());
+  const deepLink = useMemo(() => parseBookingDeepLink(), []);
+  const [hpWebsite, setHpWebsite] = useState<string>('');
+  const formStartedAtRef = useRef<number>(Date.now());
 
   // Referencias para desplazamiento suave a la posición inicial de cada tarjeta
   const sedeCardRef = useRef<HTMLDivElement>(null);
@@ -291,7 +297,9 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
 
   const copiarResumenCita = async () => {
     const sedeFinal = selectedSedeId ? SEDES_DISPONIBLES[selectedSedeId] : sedeActiva;
-    const origin = typeof window !== 'undefined' ? window.location.origin : 'https://odontosaludlv.com';
+    const portalUrl = buildPublicBookingUrl({
+      sede: (selectedSedeId || sedeId || 'victoria') as SedeId,
+    });
     const resumenTexto =
       `🦷 *COMPROBANTE DE CITA ODONTOLÓGICA - ${sedeFinal.nombre.toUpperCase()}*\n\n` +
       `📋 *Código de Turno:* ${codigoConfirmacion}\n` +
@@ -301,7 +309,7 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
       `👨‍⚕️ *Facultativo:* ${selectedDoctor ? selectedDoctor.nombre : 'Por asignar'} (Box 0${selectedDoctor ? selectedDoctor.box : 1})\n` +
       `📍 *Sede:* ${sedeFinal.nombre} - ${sedeFinal.direccion}\n` +
       `⏰ *Recepción:* Presentarse 10 minutos antes con cédula de identidad.\n` +
-      `🌐 *Portal:* ${origin}/#reserva`;
+      `🌐 *Portal:* ${portalUrl}`;
 
     try {
       await navigator.clipboard.writeText(resumenTexto);
@@ -407,8 +415,8 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
     };
   }, []);
 
-  // 2. Estado Inicial Cero (Campos Vacíos en Posición Inicial Cero)
-  const [selectedSedeId, setSelectedSedeId] = useState<SedeId | null>(null);
+  // 2. Estado Inicial (aplica atajos URL ?sede= y ?trat= si vienen del QR o Landing)
+  const [selectedSedeId, setSelectedSedeId] = useState<SedeId | null>(() => deepLink.sede ?? null);
   const [selectedDoctor, setSelectedDoctor] = useState<DoctorOption | null>(null);
   const [treatment, setTreatment] = useState<string>('');
   const [treatmentDesc, setTreatmentDesc] = useState<string>('');
@@ -584,32 +592,39 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
       setCedulaNumero(rawCedula.trim() || authCedulaInput.trim());
     }
 
-    setNombres(pacienteEncontrado.nombres || '');
-    setTelefono(pacienteEncontrado.telefono || '');
-    setEmail(pacienteEncontrado.email || '');
-    setSexo((pacienteEncontrado.sexo as any) || 'Femenino');
-    setFechaNacimiento(normalizarFechaInput(pacienteEncontrado.fechaNacimiento));
+    const isMaskedLookup = Boolean((pacienteEncontrado as any)?.masked);
+    if (isMaskedLookup) {
+      // En consultas anónimas la API devuelve iniciales/teléfono enmascarados: el paciente confirma sus datos limpios en el paso final
+      setNombres('');
+      setTelefono('');
+      setEmail('');
+      setSexo('Femenino');
+      setFechaNacimiento('');
+      setFotoSelfie('');
+    } else {
+      setNombres(pacienteEncontrado.nombres || '');
+      setTelefono(pacienteEncontrado.telefono || '');
+      setEmail(pacienteEncontrado.email || '');
+      setSexo((pacienteEncontrado.sexo as any) || 'Femenino');
+      setFechaNacimiento(normalizarFechaInput(pacienteEncontrado.fechaNacimiento));
 
-    // Precargar motivo clínico previo o predeterminado
-    if (pacienteEncontrado.motivo) {
-      setMotivo(pacienteEncontrado.motivo);
+      if (pacienteEncontrado.motivo) {
+        setMotivo(pacienteEncontrado.motivo);
+      }
+      if ((pacienteEncontrado as any).condicionMedicaId) {
+        setSelectedCondicionId((pacienteEncontrado as any).condicionMedicaId);
+      }
+
+      const savedAvatar =
+        pacienteEncontrado.avatarUrl ||
+        localStorage.getItem(`paciente_avatar_${rawCedula}`) ||
+        localStorage.getItem(`paciente_avatar_${authCedulaTipo}-${authCedulaInput.trim()}`) ||
+        '';
+      setFotoSelfie(savedAvatar || '');
     }
-
-    // Precargar patología o anamnesis si está registrada en el expediente clínico
-    if ((pacienteEncontrado as any).condicionMedicaId) {
-      setSelectedCondicionId((pacienteEncontrado as any).condicionMedicaId);
-    }
-
-    // Cargar foto selfie o avatar si ya está registrada en el expediente o en caché local
-    const savedAvatar =
-      pacienteEncontrado.avatarUrl ||
-      localStorage.getItem(`paciente_avatar_${rawCedula}`) ||
-      localStorage.getItem(`paciente_avatar_${authCedulaTipo}-${authCedulaInput.trim()}`) ||
-      '';
-    setFotoSelfie(savedAvatar || '');
 
     setShowAuthModal(false);
-    setOpenStep('sede');
+    setOpenStep(deepLink.sede ? 'doctor' : 'sede');
   };
 
   const handleContinuarPacienteNuevo = async () => {
@@ -659,14 +674,18 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
       if (getAuthToken()) {
         await ApiClient.guardarPaciente(nuevoPac);
       } else {
-        await ApiClient.autoregistrarPaciente(nuevoPac);
+        await ApiClient.autoregistrarPaciente({
+          ...nuevoPac,
+          _hpWebsite: hpWebsite,
+          _formStartedAt: formStartedAtRef.current,
+        });
       }
     } catch {
       // ignore
     }
 
     setShowAuthModal(false);
-    setOpenStep('sede');
+    setOpenStep(deepLink.sede ? 'doctor' : 'sede');
   };
 
   // Handler para captar y comprimir la foto selfie del paciente con HTML5 Canvas en cliente
@@ -764,7 +783,11 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
       if (getAuthToken()) {
         await ApiClient.guardarPaciente(pacientePayload);
       } else {
-        await ApiClient.autoregistrarPaciente(pacientePayload);
+        await ApiClient.autoregistrarPaciente({
+          ...pacientePayload,
+          _hpWebsite: hpWebsite,
+          _formStartedAt: formStartedAtRef.current,
+        });
       }
     } catch (err) {
       console.warn('Error sincronizando paciente con D1:', err);
@@ -877,6 +900,19 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
       icon: 'masks',
     },
   ];
+
+  // Prefijar tratamiento desde deep-link (?trat=evaluacion|limpieza|...) si viene del QR o landing
+  useEffect(() => {
+    if (!deepLink.trat || treatment) return;
+    const needle = deepLink.trat.toLowerCase();
+    const matched = treatments.find(
+      (t) => t.id.toLowerCase() === needle || t.nombre.toLowerCase().includes(needle)
+    );
+    if (matched) {
+      setTreatment(matched.nombre);
+      setTreatmentDesc(matched.desc);
+    }
+  }, [deepLink.trat]);
 
   // Vista y Navegación de Fecha (Semanal de 6 días o Mensual con navegación de meses)
   const [dateViewMode, setDateViewMode] = useState<'semanal' | 'mensual'>('semanal');
@@ -1244,12 +1280,12 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
     // Persistir integralmente en D1 y estado local (sexo, fecha nacimiento, email, condición médica)
     await persistirDatosPaciente();
 
+    const origenTag = deepLink.src ? ` • Vía ${deepLink.src.toUpperCase()}` : '';
     const motivoCompleto = condicionSeleccionada
-      ? `${treatment} • Anamnesis: [${condicionSeleccionada.codigoCie}] ${condicionSeleccionada.nombre} • Motivo: ${motivo || 'Evaluación'}`
-      : `${treatment} • Motivo: ${motivo || 'Evaluación inicial'}`;
+      ? `${treatment} • Anamnesis: [${condicionSeleccionada.codigoCie}] ${condicionSeleccionada.nombre} • Motivo: ${motivo || 'Evaluación'}${origenTag}`
+      : `${treatment} • Motivo: ${motivo || 'Evaluación inicial'}${origenTag}`;
 
     const targetSede = selectedSedeId || sedeId;
-    const sedeFinal = selectedSedeId ? SEDES_DISPONIBLES[selectedSedeId] : sedeActiva;
 
     const citaIdGenerada = `cita-${Date.now()}`;
     const payloadCita: Cita = {
@@ -1276,7 +1312,11 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
     };
 
     try {
-      const apiRes = await ApiClient.crearCita(targetSede, payloadCita);
+      const apiRes = await ApiClient.crearCita(targetSede, {
+        ...payloadCita,
+        _hpWebsite: hpWebsite,
+        _formStartedAt: formStartedAtRef.current,
+      });
       if (apiRes && apiRes.success === false) {
         alert(apiRes.error || 'El horario o sillón seleccionado ya fue ocupado. Por favor elige otro bloque.');
         setSelectedSlot('');
@@ -1392,7 +1432,18 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
   ]);
 
   return (
-    <div className="flex flex-col gap-4 pb-44">
+    <div className="flex flex-col gap-4 pb-44 relative">
+      {/* Campo trampa anti-bot invisible para usuarios reales y lectores de pantalla (sin CAPTCHA) */}
+      <input
+        type="text"
+        name="website"
+        aria-hidden="true"
+        tabIndex={-1}
+        autoComplete="off"
+        value={hpWebsite}
+        onChange={(e) => setHpWebsite(e.target.value)}
+        style={{ position: 'absolute', left: '-9999px', width: 1, height: 1, opacity: 0, pointerEvents: 'none' }}
+      />
       {/* =====================================================================
           VENTANA EMERGENTE (MODAL) DE LOGIN Y VALIDACIÓN DE CÉDULA
          ===================================================================== */}
@@ -1519,70 +1570,89 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
                       ¡Bienvenido(a), {pacienteEncontrado.nombres}!
                     </h3>
 
-                    <div className="mt-2.5 pt-2 border-t border-border-subtle/70 space-y-2 text-xs">
-                      <div className="flex items-start gap-2.5 pb-1.5 border-b border-border-subtle/40">
-                        <span className="material-symbols-outlined text-[16px] text-primary shrink-0 mt-0.5">event</span>
-                        <div className="min-w-0 flex-1">
-                          <span className="text-[10px] font-bold uppercase tracking-wider text-secondary block">Última Cita Registrada</span>
-                          <span className="font-bold text-dental-deep-navy block">
-                            {pacienteEncontrado.fechaCita || 'Reciente'} {pacienteEncontrado.horaInicio ? `• ${pacienteEncontrado.horaInicio}` : ''}
-                          </span>
-                        </div>
-                      </div>
-
-                      <div className="flex items-start gap-2.5 pb-1.5 border-b border-border-subtle/40">
-                        <span className="material-symbols-outlined text-[16px] text-primary shrink-0 mt-0.5">stethoscope</span>
-                        <div className="min-w-0 flex-1">
-                          <span className="text-[10px] font-bold uppercase tracking-wider text-secondary block">Doctor Tratante</span>
-                          <span className="font-bold text-dental-deep-navy block">
-                            {pacienteEncontrado.doctorNombre || 'Dra. María Alejandra Domínguez'}
-                          </span>
-                        </div>
-                      </div>
-
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-0.5">
+                    {(pacienteEncontrado as any).masked ? (
+                      <div className="mt-2.5 pt-2 border-t border-border-subtle/70 space-y-2 text-xs">
                         <div className="flex items-start gap-2">
-                          <span className="material-symbols-outlined text-[16px] text-primary shrink-0 mt-0.5">clinical_notes</span>
+                          <span className="material-symbols-outlined text-[16px] text-primary shrink-0 mt-0.5">shield_lock</span>
                           <div className="min-w-0 flex-1">
-                            <span className="text-[10px] font-bold uppercase tracking-wider text-secondary block">Motivo Previo</span>
-                            <span className="font-bold text-dental-deep-navy block truncate">
-                              {pacienteEncontrado.motivo || 'Evaluación Integral'}
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-secondary block">
+                              Identidad Protegida (Portal Público)
+                            </span>
+                            <span className="font-semibold text-dental-deep-navy block">
+                              Cédula verificada ({pacienteEncontrado.cedula}) • Teléfono {pacienteEncontrado.telefono}
+                            </span>
+                            <span className="text-[11px] text-secondary block mt-0.5">
+                              Por privacidad, confirmarás tu nombre y WhatsApp completos al finalizar la reserva.
                             </span>
                           </div>
                         </div>
-                        <div className="flex items-start gap-2">
-                          <span className="material-symbols-outlined text-[16px] text-primary shrink-0 mt-0.5">call</span>
+                      </div>
+                    ) : (
+                      <div className="mt-2.5 pt-2 border-t border-border-subtle/70 space-y-2 text-xs">
+                        <div className="flex items-start gap-2.5 pb-1.5 border-b border-border-subtle/40">
+                          <span className="material-symbols-outlined text-[16px] text-primary shrink-0 mt-0.5">event</span>
                           <div className="min-w-0 flex-1">
-                            <span className="text-[10px] font-bold uppercase tracking-wider text-secondary block">Teléfono Registrado</span>
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-secondary block">Última Cita Registrada</span>
                             <span className="font-bold text-dental-deep-navy block">
-                              {pacienteEncontrado.telefono}
+                              {pacienteEncontrado.fechaCita || 'Reciente'} {pacienteEncontrado.horaInicio ? `• ${pacienteEncontrado.horaInicio}` : ''}
                             </span>
                           </div>
                         </div>
-                      </div>
 
-                      {/* Datos demográficos y clínicos consultados */}
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 border-t border-border-subtle/50 text-xs">
-                        <div className="flex items-start gap-2">
-                          <span className="material-symbols-outlined text-[16px] text-primary shrink-0 mt-0.5">wc</span>
+                        <div className="flex items-start gap-2.5 pb-1.5 border-b border-border-subtle/40">
+                          <span className="material-symbols-outlined text-[16px] text-primary shrink-0 mt-0.5">stethoscope</span>
                           <div className="min-w-0 flex-1">
-                            <span className="text-[10px] font-bold uppercase tracking-wider text-secondary block">Sexo / Nacimiento</span>
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-secondary block">Doctor Tratante</span>
                             <span className="font-bold text-dental-deep-navy block">
-                              {pacienteEncontrado.sexo || 'No especificado'} {pacienteEncontrado.fechaNacimiento ? `• ${pacienteEncontrado.fechaNacimiento}` : ''}
+                              {pacienteEncontrado.doctorNombre || 'Dra. María Alejandra Domínguez'}
                             </span>
                           </div>
                         </div>
-                        <div className="flex items-start gap-2">
-                          <span className="material-symbols-outlined text-[16px] text-primary shrink-0 mt-0.5">mail</span>
-                          <div className="min-w-0 flex-1">
-                            <span className="text-[10px] font-bold uppercase tracking-wider text-secondary block">Correo Registrado</span>
-                            <span className="font-bold text-dental-deep-navy truncate block">
-                              {pacienteEncontrado.email || 'No registrado'}
-                            </span>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-0.5">
+                          <div className="flex items-start gap-2">
+                            <span className="material-symbols-outlined text-[16px] text-primary shrink-0 mt-0.5">clinical_notes</span>
+                            <div className="min-w-0 flex-1">
+                              <span className="text-[10px] font-bold uppercase tracking-wider text-secondary block">Motivo Previo</span>
+                              <span className="font-bold text-dental-deep-navy block truncate">
+                                {pacienteEncontrado.motivo || 'Evaluación Integral'}
+                              </span>
+                            </div>
+                          </div>
+                          <div className="flex items-start gap-2">
+                            <span className="material-symbols-outlined text-[16px] text-primary shrink-0 mt-0.5">call</span>
+                            <div className="min-w-0 flex-1">
+                              <span className="text-[10px] font-bold uppercase tracking-wider text-secondary block">Teléfono Registrado</span>
+                              <span className="font-bold text-dental-deep-navy block">
+                                {pacienteEncontrado.telefono}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Datos demográficos y clínicos consultados */}
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 border-t border-border-subtle/50 text-xs">
+                          <div className="flex items-start gap-2">
+                            <span className="material-symbols-outlined text-[16px] text-primary shrink-0 mt-0.5">wc</span>
+                            <div className="min-w-0 flex-1">
+                              <span className="text-[10px] font-bold uppercase tracking-wider text-secondary block">Sexo / Nacimiento</span>
+                              <span className="font-bold text-dental-deep-navy block">
+                                {pacienteEncontrado.sexo || 'No especificado'} {pacienteEncontrado.fechaNacimiento ? `• ${pacienteEncontrado.fechaNacimiento}` : ''}
+                              </span>
+                            </div>
+                          </div>
+                          <div className="flex items-start gap-2">
+                            <span className="material-symbols-outlined text-[16px] text-primary shrink-0 mt-0.5">mail</span>
+                            <div className="min-w-0 flex-1">
+                              <span className="text-[10px] font-bold uppercase tracking-wider text-secondary block">Correo Registrado</span>
+                              <span className="font-bold text-dental-deep-navy truncate block">
+                                {pacienteEncontrado.email || 'No registrado'}
+                              </span>
+                            </div>
                           </div>
                         </div>
                       </div>
-                    </div>
+                    )}
                   </div>
 
                   <button
@@ -1821,14 +1891,13 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
                 <span className="text-[10px] font-mono font-bold text-primary">Recepción OdontoSalud</span>
               </div>
 
-              {/* Imagen QR Dinámica con Datos Completos de la Cita */}
+              {/* Imagen QR SVG 100% Local (sin envío de PII clínica a terceros) */}
               <div className="p-2.5 bg-white rounded-2xl border border-border-subtle shadow-xs">
-                <img
-                  src={`https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(
-                    `ODONTOSALUD-CITA|COD:${codigoConfirmacion}|PAC:${nombres}|CED:${cedulaTipo}-${cedulaNumero}|FEC:${selectedDate}|HORA:${selectedSlot}|DR:${selectedDoctor?.nombre || 'General'}|SEDE:${selectedSedeId || sedeId}`
-                  )}&margin=4`}
-                  alt="Código QR de Verificación de Cita"
-                  className="w-36 h-36 sm:w-40 sm:h-40 object-contain"
+                <QrCodeSvg
+                  value={`ODONTOSALUD-CITA|COD:${codigoConfirmacion}|PAC:${nombres}|CED:${cedulaTipo}-${cedulaNumero}|FEC:${selectedDate}|HORA:${selectedSlot}|DR:${selectedDoctor?.nombre || 'General'}|SEDE:${selectedSedeId || sedeId}`}
+                  size={160}
+                  className="w-36 h-36 sm:w-40 sm:h-40"
+                  ariaLabel="Código QR de Verificación de Cita"
                 />
               </div>
 
@@ -1899,16 +1968,24 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
                   type="button"
                   onClick={() => {
                     setBookingConfirmed(false);
-                    if (onNavigateTab) {
+                    if (isStaffSession && onNavigateTab) {
                       onNavigateTab('dashboard');
-                    } else if (onBack) {
+                    } else if (isStaffSession && onBack) {
                       onBack();
+                    } else {
+                      setSelectedSedeId(deepLink.sede ?? null);
+                      setSelectedDoctor(null);
+                      setSelectedDate('');
+                      setSelectedSlot('');
+                      setOpenStep(deepLink.sede ? 'doctor' : 'sede');
                     }
                   }}
                   className="w-full py-2.5 px-3 rounded-xl bg-surface-subtle-ice hover:bg-surface-container text-dental-deep-navy font-bold text-xs transition-all active:scale-95 flex items-center justify-center gap-1.5 cursor-pointer border border-border-subtle shadow-2xs"
                 >
-                  <span className="material-symbols-outlined text-[16px]">close</span>
-                  <span>Cerrar</span>
+                  <span className="material-symbols-outlined text-[16px]">
+                    {isStaffSession ? 'close' : 'check_circle'}
+                  </span>
+                  <span>{isStaffSession ? 'Cerrar' : 'Finalizar'}</span>
                 </button>
               </div>
             </div>
@@ -1923,18 +2000,20 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
         <div className="pointer-events-none absolute inset-x-0 top-0 h-1.5 bg-gradient-to-r from-primary via-dental-deep-navy to-status-success" />
 
         <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
-          {/* Botón Atrás Profesional y Ergonómico */}
-          <button
-            type="button"
-            onClick={retrocederPaso}
-            className="flex items-center gap-1.5 px-3 py-2 rounded-2xl bg-surface-subtle-ice hover:bg-surface-container border border-border-subtle text-xs font-bold text-dental-deep-navy transition-all active:scale-95 shrink-0 shadow-2xs group cursor-pointer"
-            title={openStep === 'sede' ? 'Volver al Inicio' : 'Volver al paso anterior'}
-          >
-            <span className="material-symbols-outlined text-[18px] text-primary group-hover:-translate-x-0.5 transition-transform">
-              arrow_back
-            </span>
-            <span className="hidden sm:inline">{getTextoRetroceso()}</span>
-          </button>
+          {/* Botón Atrás (solo visible dentro de pasos internos, o en paso 1 para personal autenticado) */}
+          {(openStep !== 'sede' || isStaffSession) && (
+            <button
+              type="button"
+              onClick={retrocederPaso}
+              className="flex items-center gap-1.5 px-3 py-2 rounded-2xl bg-surface-subtle-ice hover:bg-surface-container border border-border-subtle text-xs font-bold text-dental-deep-navy transition-all active:scale-95 shrink-0 shadow-2xs group cursor-pointer"
+              title={openStep === 'sede' ? 'Volver al Inicio' : 'Volver al paso anterior'}
+            >
+              <span className="material-symbols-outlined text-[18px] text-primary group-hover:-translate-x-0.5 transition-transform">
+                arrow_back
+              </span>
+              <span className="hidden sm:inline">{getTextoRetroceso()}</span>
+            </button>
+          )}
 
           <img
             src="/brand/logo-odontosalud-vertical.png"

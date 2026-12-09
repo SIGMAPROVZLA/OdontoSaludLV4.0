@@ -56,11 +56,68 @@ function isAllowedCorsOrigin(origin: string, env?: Bindings): boolean {
   if (/^https:\/\/[a-z0-9-]+\.pages\.dev$/i.test(origin)) {
     return true;
   }
+  if (/^https:\/\/([a-z0-9-]+\.)?odontosaludlv\.com$/i.test(origin)) {
+    return true;
+  }
   const extra = (env?.ALLOWED_ORIGINS || '')
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean);
   return extra.includes(origin);
+}
+
+export function enmascararNombrePaciente(fullName: string): string {
+  const words = String(fullName || '')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (words.length === 0) return 'Paciente Verificado';
+  return words
+    .map((w) => (w.length <= 2 ? `${w[0] || '*'}***` : `${w.slice(0, 2)}****`))
+    .join(' ');
+}
+
+export function enmascararTelefonoPaciente(tel: string): string {
+  const digits = String(tel || '').replace(/\D/g, '');
+  if (digits.length < 7) return '***-****';
+  const prefix = digits.startsWith('58') ? `+58 ${digits.slice(2, 5)}` : digits.slice(0, 4);
+  return `${prefix}-***-${digits.slice(-4)}`;
+}
+
+function validarAntiBotPublico(
+  body: Record<string, unknown> | null | undefined,
+  authUser?: AuthTokenPayload
+): { ok: true } | { ok: false; status: 400 | 429; error: string } {
+  if (authUser) return { ok: true };
+  const hp = typeof body?._hpWebsite === 'string' ? body._hpWebsite.trim() : typeof body?.website === 'string' ? body.website.trim() : '';
+  if (hp.length > 0) {
+    return { ok: false, status: 400, error: 'Solicitud rechazada por validación anti-bot.' };
+  }
+  const startedAt = Number(body?._formStartedAt || 0);
+  if (startedAt > 0 && Date.now() - startedAt < 1200) {
+    return {
+      ok: false,
+      status: 429,
+      error: 'Por favor tómate un segundo para verificar tus datos antes de enviar.',
+    };
+  }
+  return { ok: true };
+}
+
+async function checkKvRateLimit(
+  cache: KVNamespace | undefined,
+  key: string,
+  maxHits: number
+): Promise<boolean> {
+  if (!cache) return true;
+  try {
+    const currentHits = Number((await cache.get(key)) || '0');
+    if (currentHits >= maxHits) return false;
+    await cache.put(key, String(currentHits + 1), { expirationTtl: 65 });
+  } catch {
+    // Continuar sin bloquear si KV local está en modo efímero
+  }
+  return true;
 }
 
 // Middleware CORS con lista blanca explícita (OWASP A05)
@@ -80,21 +137,50 @@ app.use('/api/*', async (c, next) => {
   const sedeHeader = c.req.header('x-sede-id') || 'victoria';
   c.set('sedeId', sedeHeader);
 
-  // Rate Limiting ligero en Cloudflare KV para mutaciones críticas (AGENTS.md §1)
-  if (c.env.CACHE && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(c.req.method)) {
-    try {
-      const clientIp = c.req.header('cf-connecting-ip') || c.req.header('x-forwarded-for') || '127.0.0.1';
-      const rlKey = `rate_limit:${clientIp}:${Math.floor(Date.now() / 60000)}`;
-      const currentHits = Number((await c.env.CACHE.get(rlKey)) || '0');
-      if (currentHits > 180) {
+  const clientIp = c.req.header('cf-connecting-ip') || c.req.header('x-forwarded-for') || '127.0.0.1';
+  const minuteBucket = Math.floor(Date.now() / 60000);
+  const path = c.req.path;
+  const hasBearer = (c.req.header('authorization') || '').startsWith('Bearer ');
+
+  // Rate Limiting granular en KV para consultas públicas (anti-enumeración de cédulas)
+  if (c.req.method === 'GET' && path.startsWith('/api/pacientes/cedula/')) {
+    const allowed = await checkKvRateLimit(c.env.CACHE, `rl_pub_ced:${clientIp}:${minuteBucket}`, 20);
+    if (!allowed) {
+      return c.json(
+        { success: false, error: 'Demasiadas consultas de cédula en 1 minuto. Intente nuevamente.' },
+        429
+      );
+    }
+  } else if (c.req.method === 'GET' && path.startsWith('/api/public/')) {
+    const allowed = await checkKvRateLimit(c.env.CACHE, `rl_pub_cat:${clientIp}:${minuteBucket}`, 60);
+    if (!allowed) {
+      return c.json(
+        { success: false, error: 'Límite temporal de consultas públicas excedido. Intente en 60 segundos.' },
+        429
+      );
+    }
+  }
+
+  // Rate Limiting general para mutaciones y estricto para altas públicas anónimas (AGENTS.md §1)
+  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(c.req.method)) {
+    const allowedGlobal = await checkKvRateLimit(c.env.CACHE, `rate_limit:${clientIp}:${minuteBucket}`, 181);
+    if (!allowedGlobal) {
+      return c.json(
+        { success: false, error: 'Límite de tasa excedido en el borde (Rate Limit KV). Intente en 60 segundos.' },
+        429
+      );
+    }
+
+    const isPublicBookingWrite =
+      path === '/api/public/pacientes/autoregistro' || (path === '/api/citas' && !hasBearer);
+    if (isPublicBookingWrite) {
+      const allowedPublic = await checkKvRateLimit(c.env.CACHE, `rl_pub_write:${clientIp}:${minuteBucket}`, 10);
+      if (!allowedPublic) {
         return c.json(
-          { success: false, error: 'Límite de tasa excedido en el borde (Rate Limit KV). Intente en 60 segundos.' },
+          { success: false, error: 'Demasiadas solicitudes de reserva desde esta red (Rate Limit KV). Intente en 60 segundos.' },
           429
         );
       }
-      await c.env.CACHE.put(rlKey, String(currentHits + 1), { expirationTtl: 65 });
-    } catch {
-      // Continuar sin bloquear si KV local está en modo efímero
     }
   }
 
@@ -846,9 +932,17 @@ app.post('/api/citas', async (c) => {
   const authUser = c.get('authUser');
   const body = await c.req.json();
 
+  const botCheck = validarAntiBotPublico(body, authUser);
+  if (!botCheck.ok) {
+    return c.json({ success: false, error: botCheck.error }, botCheck.status);
+  }
+
   // 1. Normalización estricta de cédula y resolución de paciente canónico
   const rawCedula = body.pacienteCedula || '';
   const { canonical: cedulaCanonica, cleanDigits } = formatearCedulaVenezolana(rawCedula);
+  if (!authUser && cleanDigits.length < 5) {
+    return c.json({ success: false, error: 'Cédula de identidad inválida para reserva pública.' }, 400);
+  }
 
   let pacienteId = body.pacienteId;
 
@@ -865,28 +959,30 @@ app.post('/api/citas', async (c) => {
 
   if (pacienteExistente) {
     pacienteId = pacienteExistente.id;
-    // Actualizar datos del paciente existente sin duplicar registro
-    await db
-      .prepare(
-        `UPDATE pacientes SET 
-          cedula = ?,
-          telefono = COALESCE(NULLIF(?, ''), telefono),
-          email = COALESCE(NULLIF(?, ''), email),
-          sexo = COALESCE(NULLIF(?, ''), sexo),
-          fecha_nacimiento = COALESCE(NULLIF(?, ''), fecha_nacimiento),
-          condicion_medica_id = COALESCE(NULLIF(?, ''), condicion_medica_id)
-        WHERE id = ?`
-      )
-      .bind(
-        cedulaCanonica,
-        body.pacienteTelefono || '',
-        body.pacienteEmail || '',
-        body.pacienteSexo || '',
-        body.pacienteFechaNacimiento || '',
-        body.pacienteCondicionMedicaId || '',
-        pacienteId
-      )
-      .run();
+    // Solo personal autenticado actualiza directamente la ficha maestra del paciente existente
+    if (authUser) {
+      await db
+        .prepare(
+          `UPDATE pacientes SET 
+            cedula = ?,
+            telefono = COALESCE(NULLIF(?, ''), telefono),
+            email = COALESCE(NULLIF(?, ''), email),
+            sexo = COALESCE(NULLIF(?, ''), sexo),
+            fecha_nacimiento = COALESCE(NULLIF(?, ''), fecha_nacimiento),
+            condicion_medica_id = COALESCE(NULLIF(?, ''), condicion_medica_id)
+          WHERE id = ?`
+        )
+        .bind(
+          cedulaCanonica,
+          body.pacienteTelefono || '',
+          body.pacienteEmail || '',
+          body.pacienteSexo || '',
+          body.pacienteFechaNacimiento || '',
+          body.pacienteCondicionMedicaId || '',
+          pacienteId
+        )
+        .run();
+    }
   } else if (cleanDigits && body.pacienteNombre) {
     // Si es un paciente completamente nuevo, crearlo con ID único
     pacienteId = pacienteId || `pac-${Date.now()}`;
@@ -915,6 +1011,25 @@ app.post('/api/citas', async (c) => {
     pacienteId = pacienteId || `pac-${Date.now()}`;
   }
 
+  // Evitar spam de múltiples citas pendientes simultáneas en portal anónimo
+  if (!authUser) {
+    const pendingCountRow: any = await db
+      .prepare(`SELECT COUNT(*) AS total FROM citas WHERE paciente_id = ? AND estado = 'pendiente'`)
+      .bind(pacienteId)
+      .first();
+    if (Number(pendingCountRow?.total || 0) >= 3) {
+      return c.json(
+        {
+          success: false,
+          code: 'MAX_PENDING_BOOKINGS',
+          error:
+            'Ya cuentas con 3 solicitudes de cita pendientes por confirmar. Por favor comunícate por WhatsApp con recepción.',
+        },
+        429
+      );
+    }
+  }
+
   // Sincronizar también con registro_pacientes_reserva de forma controlada
   try {
     await db
@@ -922,12 +1037,11 @@ app.post('/api/citas', async (c) => {
         `INSERT INTO registro_pacientes_reserva (id, nombres, cedula, telefono, email, sexo, fecha_nacimiento, condicion_medica_id, motivo, fecha_cita, hora_inicio, doctor_nombre, sede_id, estado, es_urgencia)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pendiente', ?)
          ON CONFLICT(id) DO UPDATE SET
-           cedula = excluded.cedula,
-           telefono = COALESCE(NULLIF(excluded.telefono, ''), registro_pacientes_reserva.telefono),
-           email = COALESCE(NULLIF(excluded.email, ''), registro_pacientes_reserva.email),
-           sexo = COALESCE(NULLIF(excluded.sexo, ''), registro_pacientes_reserva.sexo),
-           fecha_nacimiento = COALESCE(NULLIF(excluded.fecha_nacimiento, ''), registro_pacientes_reserva.fecha_nacimiento),
-           condicion_medica_id = COALESCE(NULLIF(excluded.condicion_medica_id, ''), registro_pacientes_reserva.condicion_medica_id)`
+           motivo = excluded.motivo,
+           fecha_cita = excluded.fecha_cita,
+           hora_inicio = excluded.hora_inicio,
+           doctor_nombre = excluded.doctor_nombre,
+           sede_id = excluded.sede_id`
       )
       .bind(
         pacienteId,
@@ -1174,9 +1288,10 @@ app.get('/api/pacientes/cedula/:cedula', async (c) => {
   if (!c.get('authUser')) {
     return c.json({
       id: row.id,
-      nombres: row.nombres,
+      masked: true,
+      nombres: enmascararNombrePaciente(row.nombres || 'Paciente'),
       cedula: row.cedula,
-      telefono: row.telefono,
+      telefono: enmascararTelefonoPaciente(row.telefono || ''),
       sedeId: row.sede_id,
     });
   }
@@ -2692,6 +2807,7 @@ async function _initControlDataTablesInternal(db: D1Database) {
   try { await db.prepare("ALTER TABLE pacientes ADD COLUMN email TEXT").run(); } catch (_) {}
   try { await db.prepare("ALTER TABLE staff_odontologos ADD COLUMN avatar TEXT").run(); } catch (_) {}
   try { await db.prepare("ALTER TABLE staff_higienistas ADD COLUMN avatar TEXT").run(); } catch (_) {}
+  try { await db.prepare("ALTER TABLE staff_higienistas ADD COLUMN email TEXT").run(); } catch (_) {}
 
   try { await db.prepare("ALTER TABLE registro_pacientes_reserva ADD COLUMN sexo TEXT DEFAULT 'Femenino'").run(); } catch (_) {}
   try { await db.prepare("ALTER TABLE registro_pacientes_reserva ADD COLUMN fecha_nacimiento TEXT").run(); } catch (_) {}
@@ -3809,11 +3925,22 @@ app.get('/api/public/reserva-catalogo', async (c) => {
 app.post('/api/public/pacientes/autoregistro', async (c) => {
   const db = c.env.DB;
   await ensureControlDataTables(db);
+  const authUser = c.get('authUser');
   const b = await c.req.json();
-  if (!b?.nombres || !b?.cedula) {
+
+  const botCheck = validarAntiBotPublico(b, authUser);
+  if (!botCheck.ok) {
+    return c.json({ success: false, error: botCheck.error }, botCheck.status);
+  }
+
+  if (!b?.nombres || !b?.cedula || String(b.nombres).trim().length < 2) {
     return c.json({ success: false, error: 'nombres y cedula son obligatorios' }, 400);
   }
   const { canonical: cedulaCanonica, cleanDigits } = formatearCedulaVenezolana(b.cedula);
+  if (cleanDigits.length < 5) {
+    return c.json({ success: false, error: 'Cédula de identidad inválida' }, 400);
+  }
+
   const existing: any = await db
     .prepare(
       `SELECT id FROM pacientes
@@ -3822,6 +3949,10 @@ app.post('/api/public/pacientes/autoregistro', async (c) => {
     )
     .bind(cleanDigits)
     .first();
+
+  if (existing && !authUser) {
+    return c.json({ success: true, id: existing.id, cedula: cedulaCanonica, existing: true });
+  }
 
   const id = existing ? existing.id : b.id || `pac-${Date.now()}`;
   const parts = String(b.nombres).trim().split(' ');
@@ -3849,7 +3980,7 @@ app.post('/api/public/pacientes/autoregistro', async (c) => {
     )
     .run();
 
-  return c.json({ success: true, id, cedula: cedulaCanonica });
+  return c.json({ success: true, id, cedula: cedulaCanonica, existing: Boolean(existing) });
 });
 
 // Endpoints de Configuración Maestra de Sedes (Fuente de la Verdad OdontoSalud)
@@ -4056,8 +4187,9 @@ app.get('/api/control-data', async (c) => {
       registroMpps: r.registro_mpps,
       areaEspecialidad: r.area_especialidad,
       telefono: r.telefono,
+      email: r.email || '',
       sedeId: r.sede_id,
-      boxApoyo: Number(r.box_apoyo),
+      boxApoyo: r.box_apoyo !== undefined && r.box_apoyo !== null ? Number(r.box_apoyo) : 1,
       doctorAsignado: r.doctor_asignado,
       turno: r.turno,
       estado: r.estado,
@@ -4219,17 +4351,23 @@ app.post('/api/control-data/higienistas', async (c) => {
 
   const finalId = higExistente ? higExistente.id : id;
 
+  const boxApoyoNum =
+    b.boxApoyo !== undefined && b.boxApoyo !== null && !isNaN(Number(b.boxApoyo))
+      ? Number(b.boxApoyo)
+      : 1;
+
   await db
     .prepare(
       `INSERT INTO staff_higienistas (
-        id, nombres, cedula, registro_mpps, area_especialidad, telefono, sede_id, box_apoyo, doctor_asignado, turno, estado, avatar, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+        id, nombres, cedula, registro_mpps, area_especialidad, telefono, email, sede_id, box_apoyo, doctor_asignado, turno, estado, avatar, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
       ON CONFLICT(id) DO UPDATE SET
         nombres = excluded.nombres,
         cedula = excluded.cedula,
         registro_mpps = excluded.registro_mpps,
         area_especialidad = excluded.area_especialidad,
         telefono = excluded.telefono,
+        email = excluded.email,
         sede_id = excluded.sede_id,
         box_apoyo = excluded.box_apoyo,
         doctor_asignado = excluded.doctor_asignado,
@@ -4245,9 +4383,10 @@ app.post('/api/control-data/higienistas', async (c) => {
       b.registroMpps || '',
       b.areaEspecialidad || 'Asistencia Clínica & Bioseguridad',
       b.telefono || '',
+      b.email || '',
       b.sedeId || 'victoria',
-      b.boxApoyo || 1,
-      b.doctorAsignado || 'Dra. María Alejandra Domínguez',
+      boxApoyoNum,
+      b.doctorAsignado || 'Todos los Odontólogos',
       b.turno || 'Completo',
       b.estado || 'activo',
       b.avatar || null

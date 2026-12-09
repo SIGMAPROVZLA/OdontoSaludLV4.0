@@ -277,6 +277,7 @@ export interface HigienistaItem {
   registroMpps: string;
   areaEspecialidad: string;
   telefono: string;
+  email?: string;
   sedeId: SedeId | 'ambas';
   boxApoyo: number;
   doctorAsignado: string;

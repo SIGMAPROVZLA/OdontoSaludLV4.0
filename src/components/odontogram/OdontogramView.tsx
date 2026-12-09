@@ -1159,6 +1159,7 @@ export const OdontogramView: React.FC<OdontogramViewProps> = ({ onNavigateTab })
               onChange={(e) => setAsistenteSeleccionadoId(e.target.value)}
               className="w-full h-11 pl-3.5 pr-10 rounded-xl bg-surface-subtle-ice border border-border-subtle text-xs font-bold text-dental-deep-navy focus:bg-white focus:outline-none focus:ring-2 focus:ring-primary shadow-xs appearance-none cursor-pointer"
             >
+              <option value="sin_asistente">Sin Asistente (Atención Autónoma)</option>
               {staffHigienistas.map((h) => (
                 <option key={h.id} value={h.id}>
                   {h.nombres}
@@ -1172,7 +1173,20 @@ export const OdontogramView: React.FC<OdontogramViewProps> = ({ onNavigateTab })
 
           {/* Ficha Informativa del Asistente Seleccionado */}
           {(() => {
-            const hSel = staffHigienistas.find((h) => h.id === asistenteSeleccionadoId) || staffHigienistas[0];
+            if (asistenteSeleccionadoId === 'sin_asistente') {
+              return (
+                <div className="p-2.5 rounded-xl bg-surface-subtle-ice border border-border-subtle flex items-center justify-between gap-2 text-xs flex-wrap">
+                  <div className="flex items-center gap-2">
+                    <span className="material-symbols-outlined text-secondary text-[18px]">person</span>
+                    <span className="font-bold text-dental-deep-navy">Sin Asistente Asignado</span>
+                  </div>
+                  <span className="text-[11px] text-secondary font-medium">
+                    Atención realizada directamente por el odontólogo tratante
+                  </span>
+                </div>
+              );
+            }
+            const hSel = staffHigienistas.find((h) => h.id === asistenteSeleccionadoId);
             if (!hSel) return null;
             return (
               <div className="p-2.5 rounded-xl bg-indigo-50/50 border border-indigo-100 flex items-center justify-between gap-2 text-xs flex-wrap">
@@ -1812,101 +1826,44 @@ export const OdontogramView: React.FC<OdontogramViewProps> = ({ onNavigateTab })
       </section>
 
       {/* =========================================================================
-          7. TARJETA: CONCLUSIÓN DE CONSULTA & GUARDADO FORENSE D1 (CIERRE FORMULARIO)
+          7. BOTÓN DESACOPLADO: GUARDAR CONSULTA (LANZA VENTANA FLOTANTE CONCLUSIÓN)
          ========================================================================= */}
-      <section className="bg-surface-clean-white rounded-3xl p-4 sm:p-5 shadow-soft-elevated border border-border-subtle relative overflow-hidden flex flex-col gap-4">
-        {/* Borde Superior Distintivo */}
-        <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-emerald-500 via-teal-500 to-dental-deep-navy" />
-
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-border-subtle">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-emerald-50 text-emerald-600 border border-emerald-200 flex items-center justify-center shrink-0 shadow-xs">
-              <span className="material-symbols-outlined text-[22px]">assignment_turned_in</span>
-            </div>
-            <div>
-              <h3 className="font-display font-black text-base text-dental-deep-navy leading-tight">
-                Conclusión de Consulta & Guardado Forense D1
-              </h3>
-              <p className="text-xs text-secondary mt-0.5">
-                Valida el resumen integral de la cita antes de asentar los registros en la base de datos
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2 self-start sm:self-auto">
-            <span className="text-xs font-black text-emerald-800 bg-emerald-100/80 px-2.5 py-1 rounded-xl border border-emerald-200 flex items-center gap-1 shadow-2xs">
-              <span className="material-symbols-outlined text-[15px] text-emerald-600">task_alt</span>
-              <span>{piezasModificadas.length > 0 ? 'Con Hallazgos FDI' : 'Consulta Lista'}</span>
-            </span>
-          </div>
-        </div>
-
-        {/* Resumen Compacto de Indicadores Clínicos Clave */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
-          <div className="p-2.5 rounded-xl bg-surface-subtle-ice border border-border-subtle flex flex-col gap-0.5">
-            <span className="text-[10px] font-bold text-secondary uppercase tracking-wider">Paciente Activo</span>
-            <span className="font-black text-dental-deep-navy truncate">
-              {selectedCita ? selectedCita.pacienteNombre : 'No seleccionado'}
-            </span>
-            <span className="text-[10px] text-secondary">
-              {selectedCita ? selectedCita.pacienteCedula : '—'}
-            </span>
-          </div>
-
-          <div className="p-2.5 rounded-xl bg-surface-subtle-ice border border-border-subtle flex flex-col gap-0.5">
-            <span className="text-[10px] font-bold text-secondary uppercase tracking-wider">Higienista / Asistente</span>
-            <span className="font-black text-dental-deep-navy truncate">
-              {staffHigienistas.find((h) => h.id === asistenteSeleccionadoId)?.nombres || 'Por asignar'}
-            </span>
-            <span className="text-[10px] text-teal-700 font-semibold truncate">
-              {staffHigienistas.find((h) => h.id === asistenteSeleccionadoId)?.areaEspecialidad?.slice(0, 22) || 'Asistencia clínica'}...
-            </span>
-          </div>
-
-          <div className="p-2.5 rounded-xl bg-surface-subtle-ice border border-border-subtle flex flex-col gap-0.5">
-            <span className="text-[10px] font-bold text-secondary uppercase tracking-wider">Odontograma FDI</span>
-            <span className="font-black text-dental-deep-navy">
-              {piezasModificadas.length} {piezasModificadas.length === 1 ? 'pieza marcada' : 'piezas marcadas'}
-            </span>
-            <span className="text-[10px] text-secondary">
-              {piezasModificadas.length > 0 ? 'Con hallazgos registrados' : 'Dentición sana / Sin cambios'}
-            </span>
-          </div>
-
-          <div className="p-2.5 rounded-xl bg-surface-subtle-ice border border-border-subtle flex flex-col gap-0.5">
-            <span className="text-[10px] font-bold text-secondary uppercase tracking-wider">Presupuesto</span>
-            <span className="font-black text-emerald-700">
-              ${totalPresupuestoUsd.toFixed(2)} USD
-            </span>
-            <span className="text-[10px] text-secondary truncate">
-              {(totalPresupuestoUsd * tasaBcv).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Bs.
-            </span>
-          </div>
-        </div>
-
-        {/* Notificación de Éxito al Guardar */}
+      <div className="flex flex-col gap-3 pt-1">
         {mensajeCierreExito && (
-          <div className="p-3 rounded-2xl bg-emerald-50 border border-emerald-300 text-emerald-950 font-bold text-xs flex items-center gap-2 animate-in fade-in">
+          <div className="p-3 rounded-2xl bg-emerald-50 border border-emerald-300 text-emerald-950 font-bold text-xs flex items-center gap-2 animate-in fade-in shadow-xs">
             <span className="material-symbols-outlined text-emerald-600 text-[18px]">verified</span>
             <span>{mensajeCierreExito}</span>
           </div>
         )}
 
-        {/* Botón Principal para Desplegar el Resumen y Guardar */}
-        <div className="flex flex-col sm:flex-row items-center justify-end gap-2 pt-1">
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-surface-clean-white/95 backdrop-blur-md rounded-2xl p-3.5 sm:px-5 shadow-soft-elevated border border-border-subtle">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="w-8 h-8 rounded-xl bg-emerald-50 text-emerald-600 border border-emerald-200 flex items-center justify-center shrink-0">
+              <span className="material-symbols-outlined text-[18px]">assignment_turned_in</span>
+            </span>
+            <div className="min-w-0">
+              <span className="text-xs font-black text-dental-deep-navy block truncate">
+                {selectedCita ? selectedCita.pacienteNombre : 'Consulta Clínica Activa'}
+              </span>
+              <span className="text-[10.5px] text-secondary block truncate">
+                {piezasModificadas.length} {piezasModificadas.length === 1 ? 'pieza FDI' : 'piezas FDI'} • ${totalPresupuestoUsd.toFixed(2)} USD
+              </span>
+            </div>
+          </div>
+
           <button
             type="button"
             onClick={() => setShowModalConfirmarCierre(true)}
-            className="w-full sm:w-auto px-6 py-3 rounded-2xl bg-gradient-to-r from-emerald-600 via-teal-600 to-dental-deep-navy hover:from-emerald-700 hover:to-dental-deep-navy text-white font-display font-black text-xs sm:text-sm shadow-md hover:shadow-lg transition-all active:scale-[0.98] cursor-pointer flex items-center justify-center gap-2"
+            className="w-full sm:w-auto px-6 py-3 rounded-2xl bg-gradient-to-r from-emerald-600 via-teal-600 to-dental-deep-navy hover:from-emerald-700 hover:to-dental-deep-navy text-white font-display font-black text-xs sm:text-sm shadow-md hover:shadow-lg transition-all active:scale-[0.98] cursor-pointer flex items-center justify-center gap-2 shrink-0"
           >
-            <span className="material-symbols-outlined text-[18px]">verified_user</span>
-            <span>Cerrar Formulario & Guardar Consulta</span>
+            <span className="material-symbols-outlined text-[18px]">save</span>
+            <span>Guardar Consulta</span>
           </button>
         </div>
-      </section>
+      </div>
 
       {/* =========================================================================
-          MODAL EMERGENTE: CONFIRMACIÓN CON RESUMEN CLÍNICO CONSOLIDADO
+          VENTANA FLOTANTE: CONCLUSIÓN DE CONSULTA & GUARDADO FORENSE D1
          ========================================================================= */}
       {showModalConfirmarCierre && selectedCita && (
         <div
@@ -1914,10 +1871,10 @@ export const OdontogramView: React.FC<OdontogramViewProps> = ({ onNavigateTab })
           onClick={() => setShowModalConfirmarCierre(false)}
         >
           <div
-            className="bg-surface-clean-white w-full max-w-xl rounded-3xl p-5 sm:p-6 flex flex-col gap-4 shadow-2xl border border-border-subtle max-h-[90vh] overflow-y-auto animate-in zoom-in-95 relative"
+            className="bg-surface-clean-white w-full max-w-xl rounded-3xl p-5 sm:p-6 flex flex-col gap-4 shadow-2xl border border-border-subtle max-h-[90vh] overflow-y-auto scrollbar-thin animate-in zoom-in-95 relative"
             onClick={(e) => e.stopPropagation()}
           >
-            {/* Cabecera del Modal */}
+            {/* Cabecera de la Ventana Flotante Conclusión de Consulta */}
             <div className="flex items-center justify-between border-b border-border-subtle pb-3">
               <div className="flex items-center gap-2.5">
                 <div className="w-10 h-10 rounded-2xl bg-emerald-600 text-white flex items-center justify-center shadow-xs">
@@ -1925,10 +1882,10 @@ export const OdontogramView: React.FC<OdontogramViewProps> = ({ onNavigateTab })
                 </div>
                 <div>
                   <h4 className="font-display font-extrabold text-base text-dental-deep-navy">
-                    Resumen Clínico de la Consulta
+                    Conclusión de Consulta
                   </h4>
                   <p className="text-xs text-secondary">
-                    Revisa los datos consolidados antes de archivar permanentemente en Cloudflare D1
+                    Revisa el resumen clínico consolidado antes de confirmar en Cloudflare D1
                   </p>
                 </div>
               </div>
@@ -1974,10 +1931,14 @@ export const OdontogramView: React.FC<OdontogramViewProps> = ({ onNavigateTab })
                     2. Higienista en Cita
                   </span>
                   <span className="font-black text-indigo-950 text-xs">
-                    {staffHigienistas.find((h) => h.id === asistenteSeleccionadoId)?.nombres || 'No asignado'}
+                    {asistenteSeleccionadoId === 'sin_asistente'
+                      ? 'Sin Asistente (Atención Autónoma)'
+                      : staffHigienistas.find((h) => h.id === asistenteSeleccionadoId)?.nombres || 'Sin Asistente'}
                   </span>
                   <span className="text-[11px] text-indigo-800 block">
-                    {staffHigienistas.find((h) => h.id === asistenteSeleccionadoId)?.areaEspecialidad}
+                    {asistenteSeleccionadoId === 'sin_asistente'
+                      ? 'Procedimiento efectuado directamente por el odontólogo tratante'
+                      : staffHigienistas.find((h) => h.id === asistenteSeleccionadoId)?.areaEspecialidad || ''}
                   </span>
                 </div>
                 <span className="material-symbols-outlined text-indigo-600 text-[24px]">clean_hands</span>
@@ -2050,15 +2011,15 @@ export const OdontogramView: React.FC<OdontogramViewProps> = ({ onNavigateTab })
               </div>
             </div>
 
-            {/* Acciones del Modal: Modificar o Guardar y Concluir */}
-            <div className="flex items-center justify-between gap-3 pt-2 border-t border-border-subtle">
+            {/* Acciones del Modal: Modificar Consulta / Confirmar Consulta */}
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-border-subtle">
               <button
                 type="button"
                 onClick={() => setShowModalConfirmarCierre(false)}
                 className="px-4 py-2.5 rounded-xl bg-surface-subtle-ice hover:bg-border-subtle text-dental-deep-navy font-bold text-xs transition-all active:scale-95 cursor-pointer flex items-center gap-1.5"
               >
                 <span className="material-symbols-outlined text-[16px]">edit</span>
-                <span>Modificar</span>
+                <span>Modificar Consulta</span>
               </button>
 
               <button
@@ -2068,9 +2029,9 @@ export const OdontogramView: React.FC<OdontogramViewProps> = ({ onNavigateTab })
                 className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-md transition-all active:scale-95 cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
               >
                 <span className="material-symbols-outlined text-[16px]">
-                  {isGuardandoTodo ? 'sync' : 'save'}
+                  {isGuardandoTodo ? 'sync' : 'verified'}
                 </span>
-                <span>{isGuardandoTodo ? 'Guardando en D1...' : 'Guardar y Concluir Consulta'}</span>
+                <span>{isGuardandoTodo ? 'Guardando en D1...' : 'Confirmar Consulta'}</span>
               </button>
             </div>
           </div>

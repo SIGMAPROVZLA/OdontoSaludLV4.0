@@ -1234,11 +1234,10 @@ export const ControlDataView: React.FC = () => {
   const [higMpps, setHigMpps] = useState('');
   const [higEspecialidad, setHigEspecialidad] = useState('Profilaxis Ultrasónica & Esterilización');
   const [higTelefono, setHigTelefono] = useState('');
+  const [higEmail, setHigEmail] = useState('');
   const [higSede, setHigSede] = useState<SedeId | 'ambas'>('victoria');
   const [higBox, setHigBox] = useState<number>(1);
-  const [higDoctor, setHigDoctor] = useState<string>(
-    odontologos[0]?.nombres || 'Dra. María Alejandra Domínguez'
-  );
+  const [higDoctor, setHigDoctor] = useState<string>('Todos los Odontólogos');
   const [higTurno, setHigTurno] = useState<'Mañana' | 'Tarde' | 'Completo'>('Completo');
   const [higEstado, setHigEstado] = useState<'activo' | 'esterilizacion' | 'descanso'>('activo');
   const [higAvatar, setHigAvatar] = useState<string>('');
@@ -1265,9 +1264,10 @@ export const ControlDataView: React.FC = () => {
     setHigMpps('');
     setHigEspecialidad('Profilaxis Ultrasónica & Esterilización');
     setHigTelefono('');
+    setHigEmail('');
     setHigSede('victoria');
     setHigBox(1);
-    setHigDoctor(odontologos[0]?.nombres || 'Dra. María Alejandra Domínguez');
+    setHigDoctor('Todos los Odontólogos');
     setHigTurno('Completo');
     setHigEstado('activo');
     setHigAvatar('');
@@ -1285,9 +1285,10 @@ export const ControlDataView: React.FC = () => {
     setHigMpps(h.registroMpps);
     setHigEspecialidad(h.areaEspecialidad);
     setHigTelefono(h.telefono);
+    setHigEmail(h.email || '');
     setHigSede(h.sedeId);
-    setHigBox(h.boxApoyo);
-    setHigDoctor(h.doctorAsignado);
+    setHigBox(h.boxApoyo !== undefined && h.boxApoyo !== null ? h.boxApoyo : 1);
+    setHigDoctor(h.doctorAsignado || 'Todos los Odontólogos');
     setHigTurno(h.turno);
     setHigEstado(h.estado);
     setHigAvatar(h.avatar || '');
@@ -1305,6 +1306,7 @@ export const ControlDataView: React.FC = () => {
       registroMpps: higMpps.trim() || 'MPPS-HD-EnTrámite',
       areaEspecialidad: higEspecialidad,
       telefono: higTelefono.trim(),
+      email: higEmail.trim() || undefined,
       sedeId: higSede,
       boxApoyo: Number(higBox),
       doctorAsignado: higDoctor,
@@ -3776,6 +3778,18 @@ export const ControlDataView: React.FC = () => {
               </div>
               <div>
                 <label className="text-[11px] font-bold text-dental-deep-navy block mb-1">
+                  Dirección de Correo Electrónico
+                </label>
+                <input
+                  type="email"
+                  value={higEmail}
+                  onChange={(e) => setHigEmail(e.target.value)}
+                  placeholder="asistente@odontosalud.ve"
+                  className={`h-10 ${getIlluminatedFieldClass(higEmail.trim().length > 0)}`}
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="text-[11px] font-bold text-dental-deep-navy block mb-1">
                   Odontólogo Asignado *
                 </label>
                 <select
@@ -3783,6 +3797,7 @@ export const ControlDataView: React.FC = () => {
                   onChange={(e) => setHigDoctor(e.target.value)}
                   className={`h-10 ${getIlluminatedFieldClass(higDoctor.trim().length > 0)}`}
                 >
+                  <option value="Todos los Odontólogos">Todos los Odontólogos</option>
                   {odontologos.map((doc) => (
                     <option key={doc.id} value={doc.nombres}>
                       {doc.nombres}
@@ -3811,8 +3826,9 @@ export const ControlDataView: React.FC = () => {
                 <select
                   value={higBox}
                   onChange={(e) => setHigBox(Number(e.target.value))}
-                  className={`h-9 ${getIlluminatedFieldClass(Boolean(higBox))}`}
+                  className={`h-9 ${getIlluminatedFieldClass(higBox >= 0)}`}
                 >
+                  <option value={0}>Todos los Boxes</option>
                   <option value={1}>Box 01</option>
                   <option value={2}>Box 02</option>
                   <option value={3}>Box 03</option>
@@ -3982,8 +3998,13 @@ export const ControlDataView: React.FC = () => {
                             <span>•</span>
                             <span>{h.registroMpps}</span>
                             <span>•</span>
-                            <span>Box {h.boxApoyo}</span>
+                            <span>{h.boxApoyo === 0 ? 'Todos los Boxes' : `Box ${h.boxApoyo}`}</span>
                           </div>
+                          {h.email && (
+                            <p className="text-[10px] text-secondary truncate mt-0.5">
+                              ✉️ {h.email}
+                            </p>
+                          )}
                           <p className="text-[10px] font-semibold text-primary truncate mt-1">
                             Doc: {h.doctorAsignado}
                           </p>

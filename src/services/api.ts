@@ -27,7 +27,11 @@ import {
 } from '../types/clinical';
 import { getAuthToken } from '../utils/userSession';
 
-const API_BASE_URL = '/api';
+const API_BASE_URL = (
+  (import.meta as any).env?.VITE_API_BASE_URL || '/api'
+)
+  .trim()
+  .replace(/\/+$/, '');
 
 export interface PublicStaffProfile {
   id: string;
@@ -204,7 +208,9 @@ export class ApiClient {
     }
   }
 
-  static async autoregistrarPaciente(item: PacienteItem): Promise<{ success: boolean; id: string; error?: string }> {
+  static async autoregistrarPaciente(
+    item: PacienteItem & { _hpWebsite?: string; _formStartedAt?: number }
+  ): Promise<{ success: boolean; id: string; error?: string }> {
     try {
       const res = await fetch(`${API_BASE_URL}/public/pacientes/autoregistro`, {
         method: 'POST',
@@ -274,7 +280,7 @@ export class ApiClient {
 
   static async crearCita(
     sedeId: SedeId,
-    cita: Omit<Cita, 'id' | 'sedeId'>
+    cita: Omit<Cita, 'id' | 'sedeId'> & { _hpWebsite?: string; _formStartedAt?: number }
   ): Promise<{ success: boolean; id: string; error?: string; code?: string }> {
     try {
       const res = await fetch(`${API_BASE_URL}/citas`, {
