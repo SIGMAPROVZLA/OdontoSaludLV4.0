@@ -8,7 +8,12 @@ import app, {
 } from '../src/server/index';
 import { ApiClient } from '../src/services/api';
 import { generateQrMatrix, qrMatrixToSvgPath } from '../src/utils/qrSvg';
-import { buildPublicBookingUrl, isLocalOrLanHost } from '../src/utils/publicPortalUrl';
+import {
+  buildLandingBookingHref,
+  buildPublicBookingUrl,
+  isLandingHost,
+  isLocalOrLanHost,
+} from '../src/utils/publicPortalUrl';
 
 type PreparedCall = {
   sql: string;
@@ -691,6 +696,12 @@ describe('Fase 0: Seguridad Edge, RBAC, CORS, R2 y Blindaje Financiero', () => {
     expect(enmascararTelefonoPaciente('04126841381')).toBe('0412-***-1381');
     expect(isLocalOrLanHost('192.168.31.78')).toBe(true);
     expect(isLocalOrLanHost('citas.odontosaludlv.com')).toBe(false);
+    expect(isLandingHost('odontosaludlv.com')).toBe(true);
+    expect(isLandingHost('www.odontosaludlv.com')).toBe(true);
+    expect(isLandingHost('citas.odontosaludlv.com')).toBe(false);
+    expect(buildLandingBookingHref({ sede: 'tovar', trat: 'limpieza' })).toBe(
+      'https://citas.odontosaludlv.com/#reserva?sede=tovar&trat=limpieza&src=landing'
+    );
     expect(buildPublicBookingUrl({ sede: 'victoria', src: 'wa' })).toBe(
       'https://citas.odontosaludlv.com/#reserva?sede=victoria&src=wa'
     );

@@ -16,6 +16,7 @@ import {
   getAuthToken,
   setAuthSession,
 } from './utils/userSession';
+import { isLandingHost } from './utils/publicPortalUrl';
 
 const DashboardView = lazy(() => import('./components/dashboard/DashboardView').then((m) => ({ default: m.DashboardView })));
 const BookingFlow = lazy(() => import('./components/booking/BookingFlow').then((m) => ({ default: m.BookingFlow })));
@@ -31,6 +32,7 @@ const VictoriaAssistantModal = lazy(() =>
 const ControlDataView = lazy(() => import('./components/data/ControlDataView').then((m) => ({ default: m.ControlDataView })));
 const SuperAdminView = lazy(() => import('./components/superadmin/SuperAdminView').then((m) => ({ default: m.SuperAdminView })));
 const LoginView = lazy(() => import('./components/auth/LoginView').then((m) => ({ default: m.LoginView })));
+const LandingView = lazy(() => import('./components/landing/LandingView').then((m) => ({ default: m.LandingView })));
 
 const ViewFallback: React.FC = () => (
   <div className="flex items-center justify-center py-16 text-sm text-slate-400">
@@ -45,6 +47,7 @@ const parseTabFromLocation = (): TabId => {
   const target = cleanHash || cleanPath;
 
   if (target === 'reserva' || target === 'autoregistro' || target === 'citas' || target === 'cita') return 'reserva';
+  if (target === 'landing' || target === 'inicio-web' || target === 'web') return 'landing';
   if (target === 'login' || target === 'auth' || target === 'acceso' || target === 'logueo' || target === 'identificacion') return 'login';
   if (target === 'coordinacion' || target === 'triaje') return 'coordinacion';
   if (target === 'agenda') return 'agenda';
@@ -57,6 +60,7 @@ const parseTabFromLocation = (): TabId => {
   const params = new URLSearchParams(window.location.search);
   const tabParam = (params.get('tab') || params.get('page') || '').toLowerCase();
   if (tabParam === 'reserva' || tabParam === 'autoregistro') return 'reserva';
+  if (tabParam === 'landing' || tabParam === 'web') return 'landing';
   if (tabParam === 'login' || tabParam === 'auth' || tabParam === 'acceso') return 'login';
   if (tabParam === 'coordinacion' || tabParam === 'triaje') return 'coordinacion';
   if (tabParam === 'agenda') return 'agenda';
@@ -65,6 +69,7 @@ const parseTabFromLocation = (): TabId => {
   if (tabParam === 'data' || tabParam === 'control-data') return 'data';
   if (tabParam === 'superadmin' || tabParam === 'admin' || tabParam === 'usuarios' || tabParam === 'gobernanza') return 'superadmin';
 
+  if (isLandingHost()) return 'landing';
   return 'dashboard';
 };
 
@@ -114,7 +119,7 @@ export const AppContent: React.FC = () => {
   }, []);
 
   const hasTabPermission = (tab: TabId, user: UsuarioSistemaItem | null): boolean => {
-    if (tab === 'login' || tab === 'reserva') return true;
+    if (tab === 'login' || tab === 'reserva' || tab === 'landing') return true;
     if (!user) return false;
     if (user.rol === 'superadmin' || user.rol === 'directora_clinica') return true;
     return Array.isArray(user.permisosModulos) && user.permisosModulos.includes(tab);
@@ -150,6 +155,7 @@ export const AppContent: React.FC = () => {
         {activeTab === 'dashboard' && <DashboardView onNavigateTab={setActiveTab} />}
         {activeTab === 'coordinacion' && <AppointmentCoordinationView onNavigateTab={setActiveTab} />}
         {activeTab === 'reserva' && <BookingFlow onBack={() => setActiveTab('dashboard')} onNavigateTab={setActiveTab} />}
+        {activeTab === 'landing' && <LandingView onNavigateTab={setActiveTab} />}
         {activeTab === 'odontograma' && <OdontogramView onNavigateTab={setActiveTab} />}
         {activeTab === 'agenda' && <AgendaView onNavigateTab={setActiveTab} />}
         {activeTab === 'cobros' && <BillingView />}
@@ -159,7 +165,15 @@ export const AppContent: React.FC = () => {
     );
   };
 
-  const isPublicTab = activeTab === 'login' || activeTab === 'reserva';
+  const isPublicTab = activeTab === 'login' || activeTab === 'reserva' || activeTab === 'landing';
+
+  if (activeTab === 'landing') {
+    return (
+      <Suspense fallback={<ViewFallback />}>
+        <LandingView onNavigateTab={setActiveTab} />
+      </Suspense>
+    );
+  }
 
   if (activeTab === 'login' || (!isPublicTab && authChecked && !authUser) || (!isPublicTab && !authUser)) {
     return (

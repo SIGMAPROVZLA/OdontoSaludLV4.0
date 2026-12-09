@@ -7,6 +7,7 @@ export type TabId =
   | 'odontograma'
   | 'cobros'
   | 'reserva'
+  | 'landing'
   | 'data'
   | 'superadmin'
   | 'login';

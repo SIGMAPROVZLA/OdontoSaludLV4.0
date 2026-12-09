@@ -111,6 +111,12 @@ export const PortalReservaAdminCard: React.FC<PortalReservaAdminCardProps> = ({ 
                 Control de Difusión
               </span>
               <span className="text-[10px] text-secondary font-semibold">• Solo Odontólogos</span>
+              <a
+                href="#landing"
+                className="px-2 py-0.5 rounded-md bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 font-bold text-[9.5px] transition-colors"
+              >
+                Ver Landing Web ↗
+              </a>
             </div>
             <h3 className="font-display font-extrabold text-sm sm:text-base text-dental-deep-navy leading-tight truncate mt-0.5">
               Portal Oficial de Reserva (QR & WhatsApp)
