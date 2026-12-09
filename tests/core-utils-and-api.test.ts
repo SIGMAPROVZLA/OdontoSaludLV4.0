@@ -46,12 +46,21 @@ describe('bankOcrScanner (Bloque B P0)', () => {
   });
 
   it('extrae referencia, monto y banco desde texto bancario venezolano válido', () => {
-    const res = parseBankReceiptText('Pago Móvil BDV Ref: 45120987 Monto: Bs. 1.250,50');
+    const res = parseBankReceiptText('Pago Móvil BDV Ref: 45120987 Monto: Bs. 1.250,50', 25, 50);
     expect(res.referencia).toBe('45120987');
     expect(res.monto).toBe(1250.5);
     expect(res.moneda).toBe('BS');
     expect(res.banco).toBe('Banco de Venezuela');
+    expect(res.coherenciaMonto).toBe(true);
     expect(res.confianza).toBe('alta');
+  });
+
+  it('normaliza errores OCR en referencia (O/I/S), descarta teléfonos 0414/0424 y marca incoherencia de monto', () => {
+    const ocrConfused = parseBankReceiptText('Banesco Telf 04141234567 Ref: 8O42I5 Monto: Bs. 500,00', 50, 50);
+    expect(ocrConfused.referencia).toBe('804215');
+    expect(ocrConfused.banco).toBe('Banesco');
+    expect(ocrConfused.coherenciaMonto).toBe(false);
+    expect(ocrConfused.confianza).toBe('media');
   });
 });
 

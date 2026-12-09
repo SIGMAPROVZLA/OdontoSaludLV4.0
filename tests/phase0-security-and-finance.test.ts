@@ -533,4 +533,112 @@ describe('Fase 0: Seguridad Edge, RBAC, CORS, R2 y Blindaje Financiero', () => {
     expect(calls.some((c) => c.sql.includes('INSERT INTO registro_tratamientos_realizados'))).toBe(true);
     expect(calls.some((c) => c.sql.includes("UPDATE citas SET estado = 'completada'"))).toBe(true);
   });
+
+  it('OCR 2 Capas + Auditoría Silenciosa: escala a env.AI y registra desviaciones sin bloquear caja', async () => {
+    const pendingTasks: Promise<unknown>[] = [];
+    const mockCtx = {
+      waitUntil(p: Promise<unknown>) {
+        pendingTasks.push(p);
+      },
+      passThroughOnException() {},
+    } as unknown as ExecutionContext;
+
+    const { env, calls } = createMockEnv({
+      dbHandler: (sql) => {
+        if (sql.includes('SELECT * FROM presupuestos WHERE id = ?')) {
+          return {
+            first: {
+              id: 'pre-ocr-1',
+              codigo: 'PRE-OCR-01',
+              sede_id: 'victoria',
+              monto_total_usd: 100,
+              monto_abonado_usd: 0,
+              estado: 'en_espera',
+            },
+          };
+        }
+        return { first: null, all: [] };
+      },
+    });
+
+    const token = await makeToken(env);
+
+    const validFakeJpegDataUrl =
+      'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/';
+
+    // 1) Sin binding AI degrada limpio sin error 500
+    const rNoAi = await app.request(
+      '/api/ocr/comprobante',
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ imageDataUrl: validFakeJpegDataUrl }),
+      },
+      env
+    );
+    expect(rNoAi.status).toBe(200);
+    const jsonNoAi = (await rNoAi.json()) as { success: boolean; code?: string };
+    expect(jsonNoAi.success).toBe(false);
+    expect(jsonNoAi.code).toBe('AI_UNAVAILABLE');
+
+    // 2) Con binding AI simula extracción JSON estructurada (Capa 2)
+    const aiMock = {
+      run: async () => ({
+        response: '{"banco": "Banesco", "referencia": "55443322", "monto": 2500.0, "moneda": "BS", "fecha": "08/12/2026"}',
+      }),
+    };
+    const envWithAi = { ...env, AI: aiMock } as Bindings;
+
+    const rWithAi = await app.request(
+      '/api/ocr/comprobante',
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ imageDataUrl: validFakeJpegDataUrl }),
+      },
+      envWithAi
+    );
+    expect(rWithAi.status).toBe(200);
+    const jsonWithAi = (await rWithAi.json()) as {
+      success: boolean;
+      capaUsada: string;
+      data: { referencia: string; banco: string; monto: number };
+    };
+    expect(jsonWithAi.success).toBe(true);
+    expect(jsonWithAi.capaUsada).toBe('capa2_workers_ai');
+    expect(jsonWithAi.data.referencia).toBe('55443322');
+    expect(jsonWithAi.data.banco).toBe('Banesco');
+
+    // 3) Cobro con corrección humana frente a Capa 1 dispara Auditoría Silenciosa en waitUntil
+    const rCobro = await app.request(
+      '/api/presupuestos/cobro',
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          presupuestoId: 'pre-ocr-1',
+          montoUsd: 50,
+          metodo: 'pago_movil',
+          referencia: '99887766',
+          tasaBcv: 50,
+          fotoComprobanteData: validFakeJpegDataUrl,
+          ocrMetadata: {
+            ocrSugeridoRef: '11223344',
+            ocrSugeridoMonto: 2500,
+            capaUsada: 'capa1_tesseract',
+            confianzaOcr: 'alta',
+          },
+        }),
+      },
+      envWithAi,
+      mockCtx
+    );
+    expect(rCobro.status).toBe(200);
+    expect(pendingTasks.length).toBeGreaterThan(0);
+    await Promise.all(pendingTasks);
+
+    const auditInserts = calls.filter((c) => c.sql.includes('INSERT INTO auditoria_acciones'));
+    expect(auditInserts.some((c) => c.params.includes('OCR_DESVIACION_CAPA1'))).toBe(true);
+    expect(auditInserts.some((c) => c.params.includes('OCR_AUDITORIA_SILENCIOSA_DISCREPANCIA'))).toBe(true);
+  });
 });

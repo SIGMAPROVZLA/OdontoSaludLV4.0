@@ -1,7 +1,7 @@
 import { Hono, type Context } from 'hono';
 import { cors } from 'hono/cors';
 import { SignJWT, jwtVerify } from 'jose';
-import { normalizarFechaCitaIso } from '../utils/dateNormalization';
+import { getFechaHoyVenezuelaIso, normalizarFechaCitaIso } from '../utils/dateNormalization';
 
 export type RolUsuarioSistema =
   | 'superadmin'
@@ -25,6 +25,7 @@ export type Bindings = {
   DB: D1Database;
   CACHE: KVNamespace;
   STORAGE: R2Bucket;
+  AI?: { run: (model: string, input: Record<string, unknown>) => Promise<any> };
   ENVIRONMENT: string;
   JWT_SECRET?: string;
   ALLOWED_ORIGINS?: string;
@@ -317,6 +318,111 @@ async function computeServerSha256(payload: string): Promise<string> {
   return Array.from(new Uint8Array(hashBuffer))
     .map((b) => b.toString(16).padStart(2, '0'))
     .join('');
+}
+
+interface OcrEdgeExtractionResult {
+  referencia: string | null;
+  monto: number | null;
+  moneda: 'USD' | 'BS' | null;
+  banco: string | null;
+  fechaTexto: string | null;
+  confianza: 'alta' | 'media' | 'baja';
+  textoCompleto?: string;
+}
+
+function dataUrlToUint8Array(dataUrl: string): Uint8Array | null {
+  try {
+    const base64Part = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
+    const bin = atob(base64Part);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) {
+      bytes[i] = bin.charCodeAt(i);
+    }
+    return bytes;
+  } catch {
+    return null;
+  }
+}
+
+async function consumeDailyAiQuota(
+  cache: KVNamespace | undefined,
+  bucketKey: string,
+  maxDaily: number
+): Promise<boolean> {
+  if (!cache) return true;
+  try {
+    const hoyVe = getFechaHoyVenezuelaIso();
+    const kvKey = `ocr_ai_quota:${bucketKey}:${hoyVe}`;
+    const raw = await cache.get(kvKey);
+    const current = raw ? parseInt(raw, 10) || 0 : 0;
+    if (current >= maxDaily) return false;
+    await cache.put(kvKey, String(current + 1), { expirationTtl: 86400 });
+    return true;
+  } catch {
+    return true;
+  }
+}
+
+async function extractBankReceiptWithWorkersAi(
+  ai: Bindings['AI'],
+  cache: KVNamespace | undefined,
+  imageDataUrl: string,
+  quotaBucket: 'live' | 'audit',
+  maxDailyCalls: number
+): Promise<{ ok: boolean; code?: string; data?: OcrEdgeExtractionResult }> {
+  if (!ai || typeof ai.run !== 'function') {
+    return { ok: false, code: 'AI_UNAVAILABLE' };
+  }
+  const bytes = dataUrlToUint8Array(imageDataUrl);
+  if (!bytes || bytes.length < 32) {
+    return { ok: false, code: 'INVALID_IMAGE' };
+  }
+  const withinQuota = await consumeDailyAiQuota(cache, quotaBucket, maxDailyCalls);
+  if (!withinQuota) {
+    return { ok: false, code: 'QUOTA_GUARD' };
+  }
+
+  try {
+    const res = await ai.run('@cf/meta/llama-3.2-11b-vision-instruct', {
+      messages: [
+        {
+          role: 'user',
+          content:
+            'Extrae de este comprobante bancario venezolano SOLO un JSON estricto con claves: {"banco": string|null, "referencia": string|null, "monto": number|null, "moneda": "BS"|"USD"|null, "fecha": string|null}. No incluyas teléfonos 0414/0424/0412 en referencia.',
+        },
+      ],
+      image: Array.from(bytes),
+      max_tokens: 110,
+    });
+
+    const rawOutput = String(res?.response || res?.result?.response || JSON.stringify(res || ''));
+    const jsonMatch = rawOutput.match(/\{[\s\S]*\}/);
+    if (!jsonMatch) {
+      return { ok: false, code: 'PARSE_ERROR' };
+    }
+    const parsed = JSON.parse(jsonMatch[0]);
+    const refStr = parsed?.referencia ? String(parsed.referencia).replace(/[^0-9]/g, '') : '';
+    const referencia = refStr.length >= 4 ? refStr : null;
+    const montoVal = parsed?.monto !== null && parsed?.monto !== undefined ? Number(parsed.monto) : null;
+    const monto = montoVal && !isNaN(montoVal) && montoVal > 0 ? montoVal : null;
+    const moneda = parsed?.moneda === 'USD' || parsed?.moneda === 'BS' ? parsed.moneda : monto ? 'BS' : null;
+    const banco = parsed?.banco ? String(parsed.banco).trim() : null;
+
+    return {
+      ok: true,
+      data: {
+        referencia,
+        monto,
+        moneda,
+        banco,
+        fechaTexto: parsed?.fecha ? String(parsed.fecha) : null,
+        confianza: referencia && monto ? 'alta' : referencia || monto ? 'media' : 'baja',
+        textoCompleto: rawOutput,
+      },
+    };
+  } catch {
+    return { ok: false, code: 'AI_ERROR' };
+  }
 }
 
 // Registro Inmutable de Auditoría y Seguridad en Cloudflare D1 (AGENTS.md §3.4 y §7.2)
@@ -1685,6 +1791,7 @@ app.post('/api/presupuestos/cobro', async (c) => {
     fotoComprobanteData,
     sha256Hash: clientHash,
     selladoUtc: clientUtc,
+    ocrMetadata,
   } = body || {};
 
   if (!presupuestoId || typeof presupuestoId !== 'string') {
@@ -1812,15 +1919,76 @@ app.post('/api/presupuestos/cobro', async (c) => {
   }
 
   const actor = c.get('authUser')?.nombres || 'Caja Clínico-Financiera';
+  const sedeAudit = pre.sede_id || c.get('sedeId');
   await registrarAuditoria(db, {
     modulo: 'cobros',
     accion: nuevoEstado === 'pagado' ? 'LIQUIDACION_TOTAL_PRESUPUESTO' : 'ABONO_REGISTRADO_BOX',
     actor,
-    sedeId: pre.sede_id || c.get('sedeId'),
+    sedeId: sedeAudit,
     entidadId: pagoId,
     detalle: `Cobro ${pagoId} por $${montoNum.toFixed(2)} USD (Bs. ${montoBs.toFixed(2)}) en ${pre.codigo} [${metodo}]`,
     sha256Hash,
   });
+
+  // Auditoría Silenciosa de OCR No-Bloqueante (executionCtx.waitUntil): 0ms de demora en caja
+  if (ocrMetadata && !esEfectivo) {
+    const refSugerida = typeof ocrMetadata.ocrSugeridoRef === 'string' ? ocrMetadata.ocrSugeridoRef.trim() : '';
+    const desviacionRef = Boolean(refSugerida && refClean && refSugerida.toLowerCase() !== refClean.toLowerCase());
+    const capaUsada = String(ocrMetadata.capaUsada || 'capa1_tesseract');
+
+    const runSilentOcrAudit = async () => {
+      try {
+        // 1) Telemetría humana Cero-Costo (100%): detecta correcciones reales de cajera contra Capa 1
+        if (desviacionRef || (ocrMetadata.confianzaOcr === 'baja' && refClean)) {
+          await registrarAuditoria(db, {
+            modulo: 'seguridad_forense',
+            accion: 'OCR_DESVIACION_CAPA1',
+            actor,
+            sedeId: sedeAudit,
+            entidadId: pagoId,
+            detalle: `Desviación OCR (${capaUsada}, conf=${ocrMetadata.confianzaOcr || 'n/a'}): sugerido="${refSugerida || 'ninguno'}" vs aprobado="${refClean}"`,
+          });
+        }
+
+        // 2) Muestreo selectivo en Capa 2 (env.AI) para pagos resueltos en Capa 1 (10% aleatorio o 100% si hubo desviación; tope 20/día en KV)
+        const shouldSampleAi =
+          Boolean(fotoComprobanteData) &&
+          capaUsada !== 'capa2_workers_ai' &&
+          (desviacionRef || Math.random() < 0.1);
+
+        if (shouldSampleAi) {
+          const aiAudit = await extractBankReceiptWithWorkersAi(
+            c.env.AI,
+            c.env.CACHE,
+            fotoComprobanteData,
+            'audit',
+            20
+          );
+          if (aiAudit.ok && aiAudit.data) {
+            const aiRef = aiAudit.data.referencia || '';
+            const mismatch = Boolean(aiRef && refClean && aiRef.toLowerCase() !== refClean.toLowerCase());
+            await registrarAuditoria(db, {
+              modulo: 'seguridad_forense',
+              accion: mismatch ? 'OCR_AUDITORIA_SILENCIOSA_DISCREPANCIA' : 'OCR_AUDITORIA_SILENCIOSA_OK',
+              actor,
+              sedeId: sedeAudit,
+              entidadId: pagoId,
+              detalle: `Audit ${capaUsada} vs WorkersAI: cajero="${refClean}", capa1="${refSugerida || 'n/a'}", workersAI="${aiRef || 'n/a'}" (banco=${aiAudit.data.banco || 'n/a'})`,
+            });
+          }
+        }
+      } catch {
+        // Auditoría silenciosa nunca debe romper flujo de respuesta
+      }
+    };
+
+    try {
+      c.executionCtx.waitUntil(runSilentOcrAudit());
+    } catch {
+      // Entorno de test o runtime sin executionCtx: ejecutar de forma segura en background
+      void runSilentOcrAudit();
+    }
+  }
 
   return c.json({
     success: true,
@@ -5127,6 +5295,46 @@ app.get('/api/system/edge-health', async (c) => {
       totalRadiografias: Number(counts?.total_rx || 0),
     },
     timestamp: new Date().toISOString(),
+  });
+});
+
+// Capa 2 OCR Selectivo en Edge (Cloudflare Workers AI env.AI - I/O wait <10ms CPU)
+app.post('/api/ocr/comprobante', async (c) => {
+  const denied = requireBillingAccess(c);
+  if (denied) return denied;
+
+  let body: { imageDataUrl?: string };
+  try {
+    body = await c.req.json();
+  } catch {
+    return c.json({ success: false, error: 'Payload inválido para OCR Edge' }, 400);
+  }
+
+  const imageDataUrl = body?.imageDataUrl || '';
+  if (!imageDataUrl) {
+    return c.json({ success: false, error: 'Se requiere imageDataUrl comprimido' }, 400);
+  }
+
+  const result = await extractBankReceiptWithWorkersAi(
+    c.env.AI,
+    c.env.CACHE,
+    imageDataUrl,
+    'live',
+    250
+  );
+
+  if (!result.ok || !result.data) {
+    return c.json({
+      success: false,
+      code: result.code || 'AI_UNAVAILABLE',
+      capaUsada: 'capa1_tesseract',
+    });
+  }
+
+  return c.json({
+    success: true,
+    capaUsada: 'capa2_workers_ai',
+    data: result.data,
   });
 });
 

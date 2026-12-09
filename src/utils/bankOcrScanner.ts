@@ -5,6 +5,8 @@
  * Procesamiento 100% en el navegador mediante HTML5 Canvas y analizador de patrones sin costos de API.
  */
 
+import { prepareBankReceiptBuffers } from './imageCompression';
+
 export interface BankOcrResult {
   referencia: string | null;
   monto: number | null;
@@ -13,6 +15,17 @@ export interface BankOcrResult {
   fechaTexto: string | null;
   textoCompleto: string;
   confianza: 'alta' | 'media' | 'baja';
+  capaUsada?: 'capa1_nativo' | 'capa1_tesseract' | 'capa2_workers_ai' | 'manual';
+  coherenciaMonto?: boolean;
+  tiempoMs?: number;
+}
+
+export interface ScanBankReceiptOptions {
+  ocrCanvas?: HTMLCanvasElement | null;
+  compressedDataUrl?: string;
+  expectedMontoUsd?: number;
+  tasaBcv?: number;
+  onEdgeFallback?: (compressedDataUrl: string) => Promise<Partial<BankOcrResult> | null>;
 }
 
 // Catálogo de bancos comunes en Venezuela
@@ -28,90 +41,28 @@ const BANCOS_PATRONES: { nombre: string; regex: RegExp }[] = [
 ];
 
 /**
- * Pre-procesa la imagen de la captura en un Canvas optimizando el contraste para OCR
+ * Corrige confusiones comunes de OCR dentro de tokens numéricos (ej. 'O'->'0', 'I/l'->'1')
  */
-export async function preprocessBankReceiptImage(imageSource: string | File): Promise<{
-  dataUrl: string;
-  canvas: HTMLCanvasElement;
-}> {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
+function normalizeOcrNumericToken(token: string): string {
+  return token
+    .replace(/[Oo]/g, '0')
+    .replace(/[Il|]/g, '1')
+    .replace(/[Ss]/g, '5')
+    .replace(/[^0-9]/g, '');
+}
 
-    img.onload = () => {
-      const canvas = document.createElement('canvas');
-      const ctx = canvas.getContext('2d');
-      if (!ctx) {
-        return reject(new Error('No se pudo inicializar contexto Canvas'));
-      }
-
-      // Escalar manteniendo proporción adecuada para reconocimiento
-      const maxDim = 1200;
-      let { width, height } = img;
-      if (width > maxDim || height > maxDim) {
-        if (width > height) {
-          height = Math.round((height * maxDim) / width);
-          width = maxDim;
-        } else {
-          width = Math.round((width * maxDim) / height);
-          height = maxDim;
-        }
-      }
-
-      canvas.width = width;
-      canvas.height = height;
-
-      // Dibujar imagen original
-      ctx.drawImage(img, 0, 0, width, height);
-
-      // Aplicar filtro de contraste alto y escala de grises
-      try {
-        const imgData = ctx.getImageData(0, 0, width, height);
-        const data = imgData.data;
-
-        // Binarización / Contraste inteligente
-        for (let i = 0; i < data.length; i += 4) {
-          const r = data[i];
-          const g = data[i + 1];
-          const b = data[i + 2];
-          // Luminancia estándar
-          const gray = 0.299 * r + 0.587 * g + 0.114 * b;
-          // Contraste acentuado
-          const contrast = gray > 140 ? 255 : gray < 90 ? 0 : gray;
-          data[i] = contrast;
-          data[i + 1] = contrast;
-          data[i + 2] = contrast;
-        }
-        ctx.putImageData(imgData, 0, 0);
-      } catch {
-        // En caso de restricción CORS en canvas, continuar con imagen base
-      }
-
-      resolve({
-        dataUrl: canvas.toDataURL('image/jpeg', 0.85),
-        canvas,
-      });
-    };
-
-    img.onerror = (err) => reject(err);
-
-    if (typeof imageSource === 'string') {
-      img.src = imageSource;
-    } else {
-      const reader = new FileReader();
-      reader.onload = () => {
-        img.src = reader.result as string;
-      };
-      reader.onerror = (err) => reject(err);
-      reader.readAsDataURL(imageSource);
-    }
-  });
+function isTelefonoVenezolano(digits: string): boolean {
+  return /^(0?(414|424|412|416|426))/.test(digits);
 }
 
 /**
  * Analizador sintáctico de texto bancario venezolano para extraer datos de pago
  */
-export function parseBankReceiptText(rawText: string): BankOcrResult {
+export function parseBankReceiptText(
+  rawText: string,
+  expectedMontoUsd?: number,
+  tasaBcv?: number
+): BankOcrResult {
   const clean = rawText.replace(/\r/g, '\n').trim();
 
   // 1. Detectar Banco
@@ -123,40 +74,36 @@ export function parseBankReceiptText(rawText: string): BankOcrResult {
     }
   }
 
-  // 2. Extraer Referencia Bancaria
-  // Patrones frecuentes:
-  // "Referencia: 12345678", "Ref: 984210", "Nro. Operación: 89412", "Aprobación: 00982"
+  // 2. Extraer Referencia Bancaria evitando teléfonos (0414/0424/0412/0416/0426)
   let referencia: string | null = null;
-  const refMatches = [
-    /(?:ref(?:erencia)?|n[uú]m(?:ero)?\s*operaci[oó]n|aprobaci[oó]n|transacci[oó]n|control)\s*[:#\.-]?\s*(\d{4,12})/i,
-    /(?:n[oº]\s*operaci[oó]n|comprobante)\s*[:#\.-]?\s*(\d{4,12})/i,
-    /\b(\d{6,10})\b/g, // fallback a secuencias de 6 a 10 dígitos numéricos
+  const anchoredPatterns = [
+    /(?:ref(?:erencia)?|n[uú]m(?:ero)?\s*operaci[oó]n|aprobaci[oó]n|transacci[oó]n|control|comprobante)\s*[:#\.-]?\s*([0-9OoIl|Ss]{4,14})/i,
+    /(?:n[oº]\s*operaci[oó]n|lote)\s*[:#\.-]?\s*([0-9OoIl|Ss]{4,14})/i,
   ];
 
-  for (const regex of refMatches) {
-    if (regex.global) {
-      const matches = Array.from(clean.matchAll(regex));
-      if (matches.length > 0) {
-        // Preferir secuencias numéricas que no sean teléfonos ni montos
-        for (const m of matches) {
-          const numStr = m[1];
-          if (!numStr.startsWith('0414') && !numStr.startsWith('0424') && !numStr.startsWith('0412')) {
-            referencia = numStr;
-            break;
-          }
-        }
+  for (const regex of anchoredPatterns) {
+    const m = clean.match(regex);
+    if (m && m[1]) {
+      const normalized = normalizeOcrNumericToken(m[1]);
+      if (normalized.length >= 4 && !isTelefonoVenezolano(normalized)) {
+        referencia = normalized;
+        break;
       }
-    } else {
-      const m = clean.match(regex);
-      if (m && m[1]) {
-        referencia = m[1];
+    }
+  }
+
+  if (!referencia) {
+    const numericMatches = Array.from(clean.matchAll(/\b(\d{6,12})\b/g));
+    for (const m of numericMatches) {
+      const numStr = m[1];
+      if (!isTelefonoVenezolano(numStr)) {
+        referencia = numStr;
         break;
       }
     }
   }
 
   // 3. Extraer Monto
-  // Patrones: "Bs. 1.250,00", "Bs 500,50", "USD 25.00", "$25", "Monto: 15.00"
   let monto: number | null = null;
   let moneda: 'USD' | 'BS' | null = null;
 
@@ -178,11 +125,13 @@ export function parseBankReceiptText(rawText: string): BankOcrResult {
     const val = parseFloat(numStr);
     if (!isNaN(val) && val > 0) monto = val;
   } else {
-    // Patrón genérico "Monto: 150.00"
     const genMatch = clean.match(/monto\s*[:]?\s*([\d\.,]+)/i);
     if (genMatch && genMatch[1]) {
       const rawNum = genMatch[1];
-      const parsed = parseFloat(rawNum.replace(',', '.'));
+      const normalizedGen = rawNum.includes(',') && rawNum.includes('.')
+        ? rawNum.replace(/\./g, '').replace(',', '.')
+        : rawNum.replace(',', '.');
+      const parsed = parseFloat(normalizedGen);
       if (!isNaN(parsed) && parsed > 0) {
         monto = parsed;
         moneda = 'BS';
@@ -194,9 +143,17 @@ export function parseBankReceiptText(rawText: string): BankOcrResult {
   const fechaMatch = clean.match(/(\d{1,2}[\/\.-]\d{1,2}[\/\.-]\d{2,4})/);
   const fechaTexto = fechaMatch ? fechaMatch[1] : null;
 
-  // 5. Nivel de Confianza
+  // 5. Coherencia de monto contra factura y nivel de Confianza
+  let coherenciaMonto = true;
+  if (monto && expectedMontoUsd && expectedMontoUsd > 0) {
+    const montoUsdEquiv =
+      moneda === 'BS' && tasaBcv && tasaBcv > 0 ? monto / tasaBcv : monto;
+    const diffRatio = Math.abs(montoUsdEquiv - expectedMontoUsd) / expectedMontoUsd;
+    coherenciaMonto = diffRatio <= 0.15;
+  }
+
   let confianza: 'alta' | 'media' | 'baja' = 'baja';
-  if (referencia && monto) {
+  if (referencia && referencia.length >= 6 && monto && coherenciaMonto) {
     confianza = bancoDetectado ? 'alta' : 'media';
   } else if (referencia || monto) {
     confianza = 'media';
@@ -210,43 +167,173 @@ export function parseBankReceiptText(rawText: string): BankOcrResult {
     fechaTexto,
     textoCompleto: clean,
     confianza,
+    coherenciaMonto,
   };
 }
 
 /**
- * Función principal: Realiza el escaneo OCR/heurístico en cliente (Cero Servidor).
- * Extrae patrones reales del comprobante o metadatos disponibles sin inventar referencias fijas.
+ * Capa 1A: Intenta Shape Detection TextDetector nativo de Chromium (~5ms, 0 WASM)
+ */
+async function tryNativeTextDetector(canvas: HTMLCanvasElement | null): Promise<string> {
+  if (!canvas || typeof window === 'undefined' || !('TextDetector' in window)) {
+    return '';
+  }
+  try {
+    const TextDetectorCtor = (window as any).TextDetector;
+    const detector = new TextDetectorCtor();
+    const blocks: Array<{ rawValue?: string }> = await detector.detect(canvas);
+    return (blocks || []).map((b) => b.rawValue || '').join('\n').trim();
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Capa 1B: Tesseract.js WASM en Web Worker (import dinámico bajo demanda, cero peso inicial)
+ */
+async function tryTesseractWorkerOcr(
+  canvas: HTMLCanvasElement,
+  onProgress?: (progressPercent: number) => void
+): Promise<string> {
+  const { createWorker } = await import('tesseract.js');
+  const worker = await createWorker('spa', 1, {
+    logger: (m: { status?: string; progress?: number }) => {
+      if (onProgress && m.status === 'recognizing text' && typeof m.progress === 'number') {
+        onProgress(Math.min(82, Math.round(30 + m.progress * 52)));
+      }
+    },
+  });
+  try {
+    await worker.setParameters({
+      tessedit_char_whitelist: '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyzÁÉÍÓÚáéíóúÑñ.:,/-$ ',
+    });
+    const result = await worker.recognize(canvas);
+    return (result?.data?.text || '').trim();
+  } finally {
+    await worker.terminate();
+  }
+}
+
+/**
+ * Orquestador OCR de 2 Capas Escalonadas (Early Exit):
+ * - Canvas Único compartido (sin decodificar 2 veces)
+ * - Capa 1 (Nativo + Tesseract WASM en cliente): si alcanza confianza ALTA, retorna inmediato ($0 Neurons)
+ * - Capa 2 (Cloudflare Workers AI env.AI via callback): solo si Capa 1 es MEDIA o BAJA.
  */
 export async function scanBankReceipt(
   imageSource: File | string,
-  onProgress?: (progressPercent: number) => void
+  onProgress?: (progressPercent: number) => void,
+  options: ScanBankReceiptOptions = {}
 ): Promise<BankOcrResult> {
-  if (onProgress) onProgress(15);
+  const startTs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  if (onProgress) onProgress(12);
 
-  await preprocessBankReceiptImage(imageSource);
-  if (onProgress) onProgress(45);
+  let ocrCanvas = options.ocrCanvas || null;
+  let compressedDataUrl = options.compressedDataUrl || '';
 
-  let rawText = '';
+  if (!ocrCanvas && typeof document !== 'undefined') {
+    const prepared = await prepareBankReceiptBuffers(imageSource, {
+      maxWidth: 1024,
+      maxHeight: 1024,
+      quality: 0.78,
+    });
+    ocrCanvas = prepared.ocrCanvas;
+    if (!compressedDataUrl) compressedDataUrl = prepared.compressedDataUrl;
+  }
 
-  try {
-    // Extraer pistas explícitas presentes en el nombre del archivo (ej. "PagoMovil_BDV_Ref984210_Bs500.jpg")
-    if (typeof imageSource !== 'string' && imageSource.name) {
-      const baseName = imageSource.name.replace(/\.[a-z0-9]{2,5}$/i, '').replace(/[_-]+/g, ' ');
-      // Solo aprovechar el nombre si aporta banco, monto o palabras de comprobante (evitar hashes de cámara como IMG_20261208)
-      const hasBankOrPaymentCue =
-        /ref|pago|movil|móvil|bdv|banesco|mercantil|provincial|bancamiga|bnc|bancaribe|zelle|bs|usd/i.test(
-          baseName
-        );
-      if (hasBankOrPaymentCue) {
-        rawText = baseName;
-      }
+  if (onProgress) onProgress(22);
+
+  // Pistas explícitas del nombre de archivo si aportan contexto bancario
+  let filenameCue = '';
+  if (typeof imageSource !== 'string' && imageSource.name) {
+    const baseName = imageSource.name.replace(/\.[a-z0-9]{2,5}$/i, '').replace(/[_-]+/g, ' ');
+    if (/ref|pago|movil|móvil|bdv|banesco|mercantil|provincial|bancamiga|bnc|bancaribe|zelle|bs|usd/i.test(baseName)) {
+      filenameCue = baseName;
     }
+  }
 
-    if (onProgress) onProgress(85);
-  } catch {
-    rawText = '';
+  // CAPA 1A: TextDetector nativo
+  const nativeText = await tryNativeTextDetector(ocrCanvas);
+  const combinedNative = `${filenameCue}\n${nativeText}`.trim();
+  if (combinedNative) {
+    const nativeParsed = parseBankReceiptText(combinedNative, options.expectedMontoUsd, options.tasaBcv);
+    if (nativeParsed.confianza === 'alta') {
+      if (onProgress) onProgress(100);
+      return {
+        ...nativeParsed,
+        capaUsada: 'capa1_nativo',
+        tiempoMs: Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - startTs),
+      };
+    }
+  }
+
+  // CAPA 1B: Tesseract.js WASM en Web Worker (si hay Canvas disponible en navegador)
+  let bestLocalResult = parseBankReceiptText(combinedNative, options.expectedMontoUsd, options.tasaBcv);
+  let localLayer: 'capa1_nativo' | 'capa1_tesseract' = 'capa1_nativo';
+
+  if (ocrCanvas) {
+    try {
+      const tessText = await tryTesseractWorkerOcr(ocrCanvas, onProgress);
+      const mergedText = `${filenameCue}\n${tessText}`.trim();
+      if (mergedText) {
+        const tessParsed = parseBankReceiptText(mergedText, options.expectedMontoUsd, options.tasaBcv);
+        if (
+          tessParsed.confianza === 'alta' ||
+          (tessParsed.referencia && !bestLocalResult.referencia) ||
+          (tessParsed.monto && !bestLocalResult.monto)
+        ) {
+          bestLocalResult = tessParsed;
+          localLayer = 'capa1_tesseract';
+        }
+      }
+    } catch {
+      // Fallback limpio si el navegador restringe WebAssembly / Workers
+    }
+  }
+
+  // Early Exit si Capa 1 obtuvo confianza ALTA (0 Neurons gastados)
+  if (bestLocalResult.confianza === 'alta') {
+    if (onProgress) onProgress(100);
+    return {
+      ...bestLocalResult,
+      capaUsada: localLayer,
+      tiempoMs: Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - startTs),
+    };
+  }
+
+  // CAPA 2: Escalado Selectivo a Cloudflare Workers AI solo cuando Capa 1 no alcanzó confianza ALTA
+  if (options.onEdgeFallback && compressedDataUrl) {
+    if (onProgress) onProgress(88);
+    try {
+      const edgeRes = await options.onEdgeFallback(compressedDataUrl);
+      if (edgeRes && (edgeRes.referencia || edgeRes.monto)) {
+        const mergedRef = edgeRes.referencia || bestLocalResult.referencia;
+        const mergedMonto = edgeRes.monto ?? bestLocalResult.monto;
+        const mergedMoneda = edgeRes.moneda || bestLocalResult.moneda;
+        const mergedBanco = edgeRes.banco || bestLocalResult.banco;
+        if (onProgress) onProgress(100);
+        return {
+          referencia: mergedRef,
+          monto: mergedMonto,
+          moneda: mergedMoneda,
+          banco: mergedBanco,
+          fechaTexto: edgeRes.fechaTexto || bestLocalResult.fechaTexto,
+          textoCompleto: edgeRes.textoCompleto || bestLocalResult.textoCompleto,
+          confianza: mergedRef && mergedMonto ? 'alta' : 'media',
+          capaUsada: 'capa2_workers_ai',
+          coherenciaMonto: bestLocalResult.coherenciaMonto,
+          tiempoMs: Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - startTs),
+        };
+      }
+    } catch {
+      // Mantener resultado de Capa 1 si Capa 2 no está disponible
+    }
   }
 
   if (onProgress) onProgress(100);
-  return parseBankReceiptText(rawText);
+  return {
+    ...bestLocalResult,
+    capaUsada: localLayer,
+    tiempoMs: Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - startTs),
+  };
 }

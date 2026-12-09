@@ -154,6 +154,16 @@ export type MetodoPago =
   | 'divisas_efectivo'
   | 'zelle';
 
+export interface OcrAuditoriaMetadata {
+  ocrSugeridoRef?: string | null;
+  ocrSugeridoMonto?: number | null;
+  ocrSugeridoMoneda?: 'USD' | 'BS' | null;
+  ocrSugeridoBanco?: string | null;
+  capaUsada?: 'capa1_nativo' | 'capa1_tesseract' | 'capa2_workers_ai' | 'manual';
+  confianzaOcr?: 'alta' | 'media' | 'baja';
+  tiempoMs?: number;
+}
+
 export interface PagoRegistroRequest {
   presupuestoId: string;
   montoUsd: number;
@@ -165,6 +175,7 @@ export interface PagoRegistroRequest {
   sha256Hash?: string;
   selladoUtc?: string;
   sedeId?: SedeId;
+  ocrMetadata?: OcrAuditoriaMetadata;
 }
 
 export interface PagoItem {

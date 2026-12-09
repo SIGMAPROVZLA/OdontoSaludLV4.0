@@ -18,3 +18,6 @@ id = "odontosalud-kv-cache"
 [[r2_buckets]]
 binding = "STORAGE"
 bucket_name = "odontosalud-radiografias"
+
+[ai]
+binding = "AI"

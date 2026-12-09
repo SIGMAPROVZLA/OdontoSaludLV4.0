@@ -687,6 +687,42 @@ export class ApiClient {
     }
   }
 
+  static async escanearComprobanteEdge(
+    imageDataUrl: string,
+    sedeId?: SedeId
+  ): Promise<{
+    referencia?: string | null;
+    monto?: number | null;
+    moneda?: 'USD' | 'BS' | null;
+    banco?: string | null;
+    fechaTexto?: string | null;
+    textoCompleto?: string;
+  } | null> {
+    try {
+      const res = await fetch(`${API_BASE_URL}/ocr/comprobante`, {
+        method: 'POST',
+        headers: this.getHeaders(sedeId),
+        body: JSON.stringify({ imageDataUrl }),
+      });
+      if (!res.ok) return null;
+      const payload = (await res.json()) as {
+        success?: boolean;
+        data?: {
+          referencia?: string | null;
+          monto?: number | null;
+          moneda?: 'USD' | 'BS' | null;
+          banco?: string | null;
+          fechaTexto?: string | null;
+          textoCompleto?: string;
+        };
+      };
+      if (!payload?.success || !payload.data) return null;
+      return payload.data;
+    } catch {
+      return null;
+    }
+  }
+
   // 5. Integración Oficial en Línea de Tasa BCV
   static async getTasaBcv(refresh = false): Promise<TasaCambioInfo> {
     try {

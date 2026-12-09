@@ -9,7 +9,7 @@ import {
   PagoItem,
   MetodoPago,
 } from '../../types/clinical';
-import { compressImage } from '../../utils/imageCompression';
+import { compressImage, prepareBankReceiptBuffers } from '../../utils/imageCompression';
 import { generateForensicSeal } from '../../utils/forensicHash';
 import { triggerClinicalConfetti } from '../../utils/confetti';
 import { scanBankReceipt, BankOcrResult } from '../../utils/bankOcrScanner';
@@ -336,7 +336,7 @@ export const BillingView: React.FC = () => {
     return undefined;
   }, [presupuestos, selectedPresupuestoId, reservasCitasPorConciliar, tasaBcv]);
 
-  // Manejar captura o subida de foto del comprobante con compresión en cliente y OCR Automático (Optimización 1)
+  // Manejar captura o subida de foto del comprobante con Canvas Único + OCR de 2 Capas Escalonadas
   const handleSubirComprobante = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -347,20 +347,38 @@ export const BillingView: React.FC = () => {
     setOcrResultado(null);
 
     try {
-      const compressed = await compressImage(file, { maxWidth: 1280, maxHeight: 1280, quality: 0.75 });
-      setFotoComprobante(compressed);
+      const { compressedDataUrl, ocrCanvas } = await prepareBankReceiptBuffers(file, {
+        maxWidth: 1024,
+        maxHeight: 1024,
+        quality: 0.78,
+      });
+      setFotoComprobante(compressedDataUrl);
 
-      // Ejecutar escaneo OCR en cliente
-      const ocrData = await scanBankReceipt(file, (p) => setOcrProgreso(p));
+      // Ejecutar OCR en 2 capas (Capa 1 Nativo/Tesseract -> Early Exit; Capa 2 env.AI solo si media/baja)
+      const ocrData = await scanBankReceipt(file, (p) => setOcrProgreso(p), {
+        ocrCanvas,
+        compressedDataUrl,
+        expectedMontoUsd: montoUsd > 0 ? montoUsd : undefined,
+        tasaBcv,
+        onEdgeFallback: (dataUrl) => ApiClient.escanearComprobanteEdge(dataUrl, presupuestoSeleccionado?.sedeId || (sedeId as any)),
+      });
       setOcrResultado(ocrData);
 
-      // Autocompletar referencia si fue detectada y el campo está vacío o es provisional
+      // Autocompletar referencia si fue detectada
       if (ocrData.referencia) {
         setReferencia(ocrData.referencia);
       }
 
-      // Si detectó banco y método es pago móvil o transferencia, asegurar método correcto
-      if (ocrData.banco?.toLowerCase().includes('pago móvil') || ocrData.banco?.toLowerCase().includes('venezuela') || ocrData.banco?.toLowerCase().includes('banesco')) {
+      // Ajustar método automáticamente si detectó banco venezolano
+      if (
+        ocrData.banco?.toLowerCase().includes('pago móvil') ||
+        ocrData.banco?.toLowerCase().includes('venezuela') ||
+        ocrData.banco?.toLowerCase().includes('banesco') ||
+        ocrData.banco?.toLowerCase().includes('mercantil') ||
+        ocrData.banco?.toLowerCase().includes('provincial') ||
+        ocrData.banco?.toLowerCase().includes('bancamiga') ||
+        ocrData.banco?.toLowerCase().includes('bnc')
+      ) {
         if (metodo === 'efectivo_usd' || metodo === 'efectivo_bs') {
           setMetodo('pago_movil');
         }
@@ -442,6 +460,17 @@ export const BillingView: React.FC = () => {
           sha256Hash: seal.sha256Hash,
           selladoUtc: seal.selladoUtc,
           sedeId: presupuestoSeleccionado?.sedeId || (sedeId as any),
+          ocrMetadata: ocrResultado
+            ? {
+                ocrSugeridoRef: ocrResultado.referencia,
+                ocrSugeridoMonto: ocrResultado.monto,
+                ocrSugeridoMoneda: ocrResultado.moneda,
+                ocrSugeridoBanco: ocrResultado.banco,
+                capaUsada: ocrResultado.capaUsada || 'capa1_tesseract',
+                confianzaOcr: ocrResultado.confianza,
+                tiempoMs: ocrResultado.tiempoMs,
+              }
+            : undefined,
         },
         presupuestoSeleccionado?.sedeId || (sedeId as any)
       );
@@ -473,6 +502,7 @@ export const BillingView: React.FC = () => {
       // Limpiar formulario y recargar datos frescos de D1
       setReferencia('');
       setFotoComprobante(null);
+      setOcrResultado(null);
       await Promise.all([
         cargarPresupuestosYResumen(filtroSedeFinanciera),
         cargarPagosRealizados(filtroSedeFinanciera),
@@ -1363,12 +1393,28 @@ export const BillingView: React.FC = () => {
                         ? 'Datos extraídos automáticamente (OCR)'
                         : 'Imagen comprimida (sin referencia automática en archivo)'}
                     </span>
-                    {ocrResultado.banco && (
-                      <span className="text-[10px] px-1.5 py-0.2 rounded bg-emerald-200/80 text-emerald-800 uppercase">
-                        {ocrResultado.banco}
-                      </span>
-                    )}
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      {ocrResultado.capaUsada && (
+                        <span className="text-[9px] font-mono px-1.5 py-0.2 rounded bg-white/80 text-dental-deep-navy border border-border-subtle">
+                          {ocrResultado.capaUsada === 'capa2_workers_ai'
+                            ? 'Capa 2 · Workers AI'
+                            : ocrResultado.capaUsada === 'capa1_nativo'
+                            ? 'Capa 1 · Nativo'
+                            : 'Capa 1 · Tesseract'}
+                        </span>
+                      )}
+                      {ocrResultado.banco && (
+                        <span className="text-[10px] px-1.5 py-0.2 rounded bg-emerald-200/80 text-emerald-800 uppercase">
+                          {ocrResultado.banco}
+                        </span>
+                      )}
+                    </div>
                   </div>
+                  {ocrResultado.coherenciaMonto === false && ocrResultado.monto && (
+                    <div className="text-[10px] font-bold text-amber-800 bg-amber-100/80 px-2 py-1 rounded-lg border border-amber-300">
+                      ⚠️ El monto leído ({ocrResultado.monto} {ocrResultado.moneda || 'Bs'}) difiere del monto en caja — verifica antes de registrar.
+                    </div>
+                  )}
                   <div className="flex items-center justify-between text-[11px] font-semibold flex-wrap gap-2 pt-0.5">
                     {ocrResultado.referencia && (
                       <span className="text-emerald-800">
