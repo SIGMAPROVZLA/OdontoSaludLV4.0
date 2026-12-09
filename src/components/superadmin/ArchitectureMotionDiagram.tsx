@@ -98,17 +98,17 @@ export const ArchitectureMotionDiagram: React.FC = () => {
   return (
     <div className="bg-surface-clean-white rounded-3xl p-4 sm:p-5 shadow-soft-elevated border border-border-subtle flex flex-col gap-4">
       {/* Cabecera del Diagrama */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-border-subtle pb-3">
-        <div className="flex items-center gap-2.5">
-          <div className="w-10 h-10 rounded-2xl bg-dental-deep-navy text-white flex items-center justify-center shadow-sm">
+      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3 border-b border-border-subtle pb-3">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-10 h-10 rounded-2xl bg-dental-deep-navy text-white flex items-center justify-center shadow-sm shrink-0">
             <span className="material-symbols-outlined text-[22px] text-cyan-400">schema</span>
           </div>
-          <div>
-            <div className="flex items-center gap-2">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
               <h3 className="font-display font-extrabold text-base text-dental-deep-navy">
                 Diagrama Cinemático de Funcionamiento Edge Zero-Server
               </h3>
-              <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-cyan-100 text-cyan-800 border border-cyan-300">
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-cyan-100 text-cyan-800 border border-cyan-300 shrink-0">
                 100% NATIVO CLOUDFLARE
               </span>
             </div>
@@ -119,7 +119,7 @@ export const ArchitectureMotionDiagram: React.FC = () => {
         </div>
 
         {/* Selector de Capas */}
-        <div className="flex items-center gap-1 bg-surface-subtle-ice p-1 rounded-xl border border-border-subtle self-start sm:self-auto">
+        <div className="flex flex-wrap items-center gap-1 bg-surface-subtle-ice p-1 rounded-xl border border-border-subtle self-start xl:self-auto">
           <button
             type="button"
             onClick={() => setSelectedLayer('all')}

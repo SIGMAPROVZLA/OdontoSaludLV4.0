@@ -58,12 +58,33 @@
   }
 }
 
-/* Ocultar barra de scroll para navegación táctil suave */
-::-webkit-scrollbar {
+/* Barras de scroll sutiles en escritorio/tablet y ocultas solo con .no-scrollbar / .scrollbar-none */
+.scrollbar-thin {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(var(--color-border-rgb, 176 155 184), 0.7) transparent;
+}
+
+.scrollbar-thin::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.scrollbar-thin::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.scrollbar-thin::-webkit-scrollbar-thumb {
+  background-color: rgba(var(--color-border-rgb, 176 155 184), 0.7);
+  border-radius: 9999px;
+}
+
+.no-scrollbar::-webkit-scrollbar,
+.scrollbar-none::-webkit-scrollbar {
   display: none;
 }
 
-.no-scrollbar {
+.no-scrollbar,
+.scrollbar-none {
   -ms-overflow-style: none;
   scrollbar-width: none;
 }
@@ -85,6 +106,23 @@
 
 .animate-marquee:hover {
   animation-play-state: paused;
+}
+
+/* Borde animado en verde para perfil activo en cabecera (GPU transform + opacity) */
+@keyframes active-profile-ring-pulse {
+  0%, 100% {
+    transform: scale(0.97);
+    opacity: 0.95;
+  }
+  50% {
+    transform: scale(1.07);
+    opacity: 0.3;
+  }
+}
+
+.animate-active-profile-ring {
+  animation: active-profile-ring-pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+  will-change: transform, opacity;
 }
 
 /* Cumplimiento estricto de Accesibilidad Cinética (AGENTS.md §2 Capa 4 y §4) */

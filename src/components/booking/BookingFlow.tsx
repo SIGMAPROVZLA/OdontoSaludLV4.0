@@ -17,7 +17,13 @@ import {
   normalizarListaOdontologos,
 } from '../../hooks/useOdontologos';
 import { compressImage } from '../../utils/imageCompression';
-import { normalizarFechaInput } from '../../utils/dateNormalization';
+import {
+  formatearFechaLegibleIso,
+  getFechaHoyVenezuelaIso,
+  normalizarFechaCitaIso,
+  normalizarFechaInput,
+} from '../../utils/dateNormalization';
+import { getAuthToken } from '../../utils/userSession';
 
 interface DoctorOption {
   id: string;
@@ -291,7 +297,7 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
       `📋 *Código de Turno:* ${codigoConfirmacion}\n` +
       `👤 *Paciente:* ${nombres} (${cedulaTipo}-${cedulaNumero})\n` +
       `🩺 *Tratamiento:* ${treatment}\n` +
-      `📅 *Fecha y Turno:* ${selectedDate} a las ${selectedSlot}\n` +
+      `📅 *Fecha y Turno:* ${formatearFechaLegibleIso(selectedDate)} (${selectedDate}) a las ${selectedSlot}\n` +
       `👨‍⚕️ *Facultativo:* ${selectedDoctor ? selectedDoctor.nombre : 'Por asignar'} (Box 0${selectedDoctor ? selectedDoctor.box : 1})\n` +
       `📍 *Sede:* ${sedeFinal.nombre} - ${sedeFinal.direccion}\n` +
       `⏰ *Recepción:* Presentarse 10 minutos antes con cédula de identidad.\n` +
@@ -348,7 +354,11 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
   });
 
   useEffect(() => {
-    ApiClient.getControlData().then((remote) => {
+    const loader: Promise<any> = getAuthToken()
+      ? ApiClient.getControlData()
+      : ApiClient.getPublicBookingCatalog();
+
+    loader.then((remote) => {
       if (!remote) return;
       if (remote.odontologos && remote.odontologos.length > 0) {
         setDataOdontologos(normalizarListaOdontologos(remote.odontologos));
@@ -357,7 +367,7 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
         setDataCitas(remote.citas);
       }
       if (remote.pacientes && remote.pacientes.length > 0) {
-        const sanitized = remote.pacientes.map((p) => ({
+        const sanitized = remote.pacientes.map((p: PacienteItem) => ({
           ...p,
           fechaNacimiento: normalizarFechaInput(p.fechaNacimiento),
         }));
@@ -517,8 +527,8 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
           }
         }
 
-        // 4. Si aún no está, consultar la base de datos D1 completa
-        if (!match) {
+        // 4. Si aún no está y hay sesión activa, consultar la base de datos D1 completa
+        if (!match && getAuthToken()) {
           try {
             const remote = await ApiClient.getControlData();
             if (remote?.pacientes && remote.pacientes.length > 0) {
@@ -646,7 +656,11 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
     }
 
     try {
-      await ApiClient.guardarPaciente(nuevoPac);
+      if (getAuthToken()) {
+        await ApiClient.guardarPaciente(nuevoPac);
+      } else {
+        await ApiClient.autoregistrarPaciente(nuevoPac);
+      }
     } catch {
       // ignore
     }
@@ -702,7 +716,7 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
       fechaNacimiento: finalFechaNacimiento,
       condicionMedicaId: finalCondicion,
       motivo: motivo.trim() || treatment || 'Evaluación Odontológica',
-      fechaCita: selectedDate || new Date().toISOString().split('T')[0],
+      fechaCita: selectedDate ? normalizarFechaCitaIso(selectedDate) : getFechaHoyVenezuelaIso(),
       horaInicio: selectedSlot || '09:00 AM',
       doctorNombre: selectedDoctor ? selectedDoctor.nombre : 'Por Asignar',
       sedeId: selectedSedeId || sedeId || 'victoria',
@@ -747,7 +761,11 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
     }
 
     try {
-      await ApiClient.guardarPaciente(pacientePayload);
+      if (getAuthToken()) {
+        await ApiClient.guardarPaciente(pacientePayload);
+      } else {
+        await ApiClient.autoregistrarPaciente(pacientePayload);
+      }
     } catch (err) {
       console.warn('Error sincronizando paciente con D1:', err);
     }
@@ -1248,7 +1266,7 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
       condicionMedicaId: selectedCondicionId,
       doctorNombre: selectedDoctor ? selectedDoctor.nombre : 'Por asignar',
       boxNumero: selectedDoctor ? selectedDoctor.box : 1,
-      fechaCita: selectedDate || new Date().toISOString().split('T')[0],
+      fechaCita: selectedDate ? normalizarFechaCitaIso(selectedDate) : getFechaHoyVenezuelaIso(),
       horaInicio: selectedSlot || '09:00 AM',
       motivo: motivoCompleto,
       estado: 'pendiente',
@@ -1293,7 +1311,7 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
       `📋 *Código de Reserva:* ${codigoConfirmacion}\n` +
       `👤 *Paciente:* ${nombres} (${cedulaTipo}-${cedulaNumero})\n` +
       `🩺 *Tratamiento:* ${treatment}\n` +
-      `📅 *Fecha:* ${selectedDate}\n` +
+      `📅 *Fecha:* ${formatearFechaLegibleIso(selectedDate)} (${selectedDate})\n` +
       `⏰ *Hora:* ${selectedSlot}\n` +
       `👨‍⚕️ *Facultativo:* ${selectedDoctor ? selectedDoctor.nombre : 'Por asignar'} (Box 0${selectedDoctor ? selectedDoctor.box : 1})\n` +
       `📍 *Sede:* ${sedeFinal.nombre} - ${sedeFinal.direccion}` +
@@ -1316,7 +1334,7 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
       `📋 *Código:* ${codigoConfirmacion}\n` +
       `👤 *Paciente:* ${nombres} (${cedulaTipo}-${cedulaNumero})\n` +
       `🩺 *Tratamiento:* ${treatment}\n` +
-      `📅 *Fecha y Hora:* ${selectedDate} a las ${selectedSlot}\n` +
+      `📅 *Fecha y Hora:* ${formatearFechaLegibleIso(selectedDate)} (${selectedDate}) a las ${selectedSlot}\n` +
       `👨‍⚕️ *Doctor(a):* ${selectedDoctor ? selectedDoctor.nombre : 'Por asignar'}\n` +
       `📍 *Sede Solicitada:* ${sedeFinal.nombre}\n` +
       textoCondicion +
@@ -1345,10 +1363,16 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
     }
 
     if (selectedDate) {
-      const diaActualStr = selectedDate.trim().split(' ')[0] as DiaSemanaClinico;
+      const isoActual = normalizarFechaCitaIso(selectedDate);
+      const parsedFecha = new Date(`${isoActual}T12:00:00`);
+      const diaActualStr = (
+        !isNaN(parsedFecha.getTime())
+          ? ['DOM', 'LUN', 'MAR', 'MIÉ', 'JUE', 'VIE', 'SÁB'][parsedFecha.getDay()]
+          : selectedDate.trim().split(' ')[0]
+      ) as DiaSemanaClinico;
       if (!diasPermitidosEnSede.includes(diaActualStr)) {
         const primerDiaDisponible = semana6Dias.find((d) => !d.noDisponibleEnSede);
-        setSelectedDate(primerDiaDisponible ? primerDiaDisponible.fullString : '');
+        setSelectedDate(primerDiaDisponible ? primerDiaDisponible.isoDate : '');
       }
     }
 
@@ -1743,7 +1767,7 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
                 <div className="min-w-0 flex-1">
                   <span className="text-[10px] font-bold uppercase tracking-wider text-secondary block">Fecha y Turno</span>
                   <span className="text-xs sm:text-sm font-bold text-dental-deep-navy leading-snug block">
-                    {selectedDate} <span className="text-primary font-black">•</span> {selectedSlot}
+                    {formatearFechaLegibleIso(selectedDate)} <span className="text-primary font-black">•</span> {selectedSlot}
                   </span>
                 </div>
               </div>
@@ -2141,7 +2165,7 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
           </p>
 
           {/* Grilla Directa y Fluida de Odontólogos Disponibles (Sin fricción ni botones extras) */}
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
             {doctoresEmpadronados.map((doc) => {
               const isSelected = selectedDoctor?.id === doc.id;
               const diasEnSedeActiva =
@@ -2326,7 +2350,7 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
           </p>
 
           {/* ORGANIZADO EN 02 COLUMNAS EN MÓVIL SEGÚN SOLICITUD */}
-          <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 sm:gap-3">
+          <div className="grid grid-cols-2 xl:grid-cols-3 gap-2.5 sm:gap-3">
             {treatments.map((t) => {
               const isSelected = treatment === t.nombre;
               return (
@@ -2576,7 +2600,8 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
                     const isSelected =
                       !d.noDisponibleEnSede &&
                       !d.esPasado &&
-                      (selectedDate === d.fullString ||
+                      (selectedDate === d.isoDate ||
+                        selectedDate === d.fullString ||
                         (selectedDate.includes(d.numero) && selectedDate.includes(d.diaSemana)));
 
                     if (d.noDisponibleEnSede || d.esPasado) {
@@ -2633,7 +2658,7 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
                       <button
                         key={d.fullString}
                         type="button"
-                        onClick={() => setSelectedDate(d.fullString)}
+                        onClick={() => setSelectedDate(d.isoDate)}
                         className={`p-2 sm:p-2.5 rounded-2xl text-center transition-all flex flex-col items-center justify-between active:scale-95 cursor-pointer relative overflow-hidden border ${
                           isSelected
                             ? 'bg-dental-deep-navy text-white shadow-lg ring-2 ring-primary border-primary'
@@ -2794,7 +2819,8 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
                     const isSelected =
                       !c.noDisponibleEnSede &&
                       !c.esPasado &&
-                      (selectedDate === c.fullString ||
+                      (selectedDate === c.isoDate ||
+                        selectedDate === c.fullString ||
                         (selectedDate.includes(c.numero) && selectedDate.includes(c.diaSemana)));
 
                     if (c.esDomingo || c.noDisponibleEnSede || c.esPasado) {
@@ -2834,7 +2860,7 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
                       <button
                         key={c.id}
                         type="button"
-                        onClick={() => setSelectedDate(c.fullString)}
+                        onClick={() => setSelectedDate(c.isoDate)}
                         className={`h-12 rounded-xl transition-all flex flex-col items-center justify-center cursor-pointer active:scale-95 border ${
                           isSelected
                             ? 'bg-dental-deep-navy text-white shadow-md ring-2 ring-primary border-primary'
@@ -2871,7 +2897,7 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
           <div className="flex items-center justify-between flex-wrap gap-2 text-[10px] sm:text-[11px] text-secondary bg-surface-subtle-ice px-3.5 py-2.5 rounded-2xl border border-border-subtle shadow-2xs">
             <span className="font-extrabold text-dental-deep-navy flex items-center gap-1.5">
               <span className="material-symbols-outlined text-[17px] text-primary">schedule</span>
-              Guía de Afluencia ({selectedDate || 'Día seleccionado'}):
+              Guía de Afluencia ({selectedDate ? formatearFechaLegibleIso(selectedDate) : 'Día seleccionado'}):
             </span>
             <div className="flex items-center gap-2 sm:gap-2.5 flex-wrap">
               <span className="inline-flex items-center gap-1.5 font-bold text-emerald-900 bg-emerald-50 px-2.5 py-1 rounded-full border border-emerald-200 shadow-2xs">
@@ -2900,7 +2926,7 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
                 {mananaHabilitado ? '08:30 AM — 11:00 AM' : 'No habilitado en #Data (Solo Tarde)'}
               </span>
             </div>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5">
               {morningSlots.map((slot) => {
                 const isSelected = selectedSlot === slot.hora;
                 const horaFinEstimada = calcularHoraFin(slot.hora, duracionTratamientoMin);
@@ -2917,7 +2943,7 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
                       setSelectedSlot(slot.hora);
                       if (!selectedDate) {
                         const disp = semana6Dias.find((d) => !d.noDisponibleEnSede && !d.esPasado);
-                        setSelectedDate(disp?.fullString || semana6Dias[0]?.fullString || 'Fecha seleccionada');
+                        setSelectedDate(disp?.isoDate || semana6Dias[0]?.isoDate || '');
                       }
                       const debeCaptarSelfie = !fotoSelfie;
                       if (pacienteEncontrado && nombres.trim() && !debeCaptarSelfie) {
@@ -2985,7 +3011,7 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
                 {tardeHabilitado ? '01:15 PM — 03:45 PM' : 'No habilitado en #Data (Solo Mañana)'}
               </span>
             </div>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5">
               {afternoonSlots.map((slot) => {
                 const isSelected = selectedSlot === slot.hora;
                 const horaFinEstimada = calcularHoraFin(slot.hora, duracionTratamientoMin);
@@ -3002,7 +3028,7 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
                       setSelectedSlot(slot.hora);
                       if (!selectedDate) {
                         const disp = semana6Dias.find((d) => !d.noDisponibleEnSede && !d.esPasado);
-                        setSelectedDate(disp?.fullString || semana6Dias[0]?.fullString || 'Fecha seleccionada');
+                        setSelectedDate(disp?.isoDate || semana6Dias[0]?.isoDate || '');
                       }
                       const debeCaptarSelfie = !fotoSelfie;
                       if (pacienteEncontrado && nombres.trim() && !debeCaptarSelfie) {
@@ -3485,7 +3511,7 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-2.5">
             {/* Sub-tarjeta 1: Sede Clínica */}
             <div className="bg-surface-subtle-ice p-3 rounded-2xl border border-border-subtle flex items-center justify-between gap-2 hover:border-primary/40 transition-all">
               <div className="flex items-center gap-2 min-w-0">
@@ -3580,7 +3606,7 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
                 <div className="min-w-0">
                   <span className="text-[9px] uppercase font-bold text-secondary block">Horario</span>
                   <p className="font-bold text-xs text-dental-deep-navy truncate">
-                    {selectedDate || 'Fecha pendiente'}
+                    {selectedDate ? formatearFechaLegibleIso(selectedDate) : 'Fecha pendiente'}
                   </p>
                   <span className="text-[10px] text-status-success font-extrabold truncate block">
                     {selectedSlot ? `${selectedSlot} (Confirmado)` : 'Turno pendiente'}
@@ -3649,7 +3675,7 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
       {/* =====================================================================
           FILA DE SELLOS DE CONFIANZA
          ===================================================================== */}
-      <section className="grid grid-cols-3 gap-2 text-center">
+      <section className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-center">
         <div className="bg-surface-clean-white p-3 rounded-2xl border border-border-subtle flex flex-col items-center">
           <span className="w-8 h-8 rounded-xl bg-status-success/10 text-status-success flex items-center justify-center mb-1">
             <span className="material-symbols-outlined text-[18px]">verified</span>
@@ -3682,7 +3708,7 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
          ===================================================================== */}
       <aside
         aria-label="Avance y Confirmación de Reserva"
-        className="fixed bottom-3 left-0 right-0 z-40 bg-surface-clean-white/95 backdrop-blur-md border border-border-subtle p-3 sm:p-3.5 shadow-[0_-8px_32px_rgba(23,18,29,0.18)] max-w-5xl mx-auto rounded-3xl sm:bottom-5 sm:inset-x-4 transition-all duration-300"
+        className="fixed bottom-3 inset-x-2 sm:inset-x-4 lg:left-[88px] xl:left-[268px] lg:right-4 z-40 bg-surface-clean-white/95 backdrop-blur-md border border-border-subtle p-3 sm:p-3.5 shadow-[0_-8px_32px_rgba(23,18,29,0.18)] max-w-5xl mx-auto rounded-3xl sm:bottom-5 transition-all duration-300"
       >
         {/* CASO 1: AVANCE DE RESERVA FIJO (MIENTRAS HAYA UN PASO ABIERTO O EL PROGRESO SEA MENOR A 100%) */}
         {openStep !== null || progressPercentage < 100 ? (
@@ -3736,7 +3762,7 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
                 </div>
                 <div className="min-w-0">
                   <p className="text-xs font-extrabold text-dental-deep-navy truncate leading-tight">
-                    {selectedDate} • {selectedSlot}
+                    {formatearFechaLegibleIso(selectedDate)} • {selectedSlot}
                   </p>
                   <p className="text-[11px] text-secondary truncate">
                     {selectedDoctor ? selectedDoctor.nombre : 'Doctor asignado'} • {treatment}

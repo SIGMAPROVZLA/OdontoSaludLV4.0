@@ -97,14 +97,14 @@ export const QuadrantArchView: React.FC<QuadrantArchViewProps> = ({
   const q2 = denticionModo === 'adulto' ? [21, 22, 23, 24, 25, 26, 27, 28] : [61, 62, 63, 64, 65];
   const q4 = denticionModo === 'adulto' ? [48, 47, 46, 45, 44, 43, 42, 41] : [85, 84, 83, 82, 81];
   const q3 = denticionModo === 'adulto' ? [31, 32, 33, 34, 35, 36, 37, 38] : [71, 72, 73, 74, 75];
-  const gridColsClass = denticionModo === 'adulto' ? 'grid-cols-8' : 'grid-cols-5 max-w-md mx-auto';
+  const gridColsClass = denticionModo === 'adulto' ? 'grid-cols-8' : 'grid-cols-5';
 
   return (
     <div className="flex flex-col gap-4 animate-in fade-in duration-300">
       {/* Contenedor Odontograma Clínico Interactivo FDI */}
       <div className="bg-surface-clean-white rounded-2xl p-4 shadow-sm border border-border-subtle flex flex-col gap-3">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-border-subtle/60 pb-2.5">
-          <div className="flex items-center gap-2.5">
+        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-2.5 border-b border-border-subtle/60 pb-2.5">
+          <div className="flex items-start sm:items-center gap-2.5 min-w-0">
             <div className="w-9 h-9 rounded-xl bg-blue-600 text-white flex items-center justify-center shadow-xs shrink-0">
               <span className="material-symbols-outlined text-[20px]">dentistry</span>
             </div>
@@ -114,14 +114,14 @@ export const QuadrantArchView: React.FC<QuadrantArchViewProps> = ({
                   Odontograma FDI Activo
                 </h3>
                 {/* Conmutador Dentición Adulto (11-48) / Pediátrico (51-85) */}
-                <div className="inline-flex items-center bg-surface-subtle-ice p-0.5 rounded-xl border border-border-subtle ml-1">
+                <div className="inline-flex items-center bg-surface-subtle-ice p-0.5 rounded-xl border border-border-subtle">
                   <button
                     type="button"
                     onClick={() => {
                       setDenticionModo('adulto');
                       handleSelectTooth(16);
                     }}
-                    className={`px-2 py-0.5 rounded-lg text-[10px] font-extrabold transition-all active:scale-95 cursor-pointer ${
+                    className={`px-2 py-0.5 rounded-lg text-[10px] font-extrabold transition-all active:scale-95 cursor-pointer whitespace-nowrap ${
                       denticionModo === 'adulto'
                         ? 'bg-primary text-white shadow-xs'
                         : 'text-dental-deep-navy hover:bg-white/60'
@@ -135,7 +135,7 @@ export const QuadrantArchView: React.FC<QuadrantArchViewProps> = ({
                       setDenticionModo('pediatrico');
                       handleSelectTooth(55);
                     }}
-                    className={`px-2 py-0.5 rounded-lg text-[10px] font-extrabold transition-all active:scale-95 cursor-pointer ${
+                    className={`px-2 py-0.5 rounded-lg text-[10px] font-extrabold transition-all active:scale-95 cursor-pointer whitespace-nowrap ${
                       denticionModo === 'pediatrico'
                         ? 'bg-primary text-white shadow-xs'
                         : 'text-dental-deep-navy hover:bg-white/60'
@@ -151,23 +151,23 @@ export const QuadrantArchView: React.FC<QuadrantArchViewProps> = ({
             </div>
           </div>
 
-          {/* Badge de Última Modificación, Botón Abrir/Guardar & Etiqueta Paso 3 en esquina superior derecha */}
-          <div className="shrink-0 flex items-center gap-2 flex-wrap sm:flex-nowrap self-start sm:self-auto">
+          {/* Badge de Última Modificación y Botón Guardar */}
+          <div className="flex items-center gap-2 flex-wrap self-start xl:self-auto shrink-0">
             {ultimaModificacion?.fecha ? (
-              <span className="h-8 sm:h-9 text-[11px] font-bold text-dental-deep-navy bg-primary/10 border border-primary/20 px-2.5 rounded-xl flex items-center gap-1.5 shadow-xs">
-                <span className="material-symbols-outlined text-[14px] text-primary">history</span>
+              <span className="min-h-8 text-[11px] font-bold text-dental-deep-navy bg-primary/10 border border-primary/20 px-2.5 py-1 rounded-xl flex items-center gap-1.5 shadow-xs">
+                <span className="material-symbols-outlined text-[14px] text-primary shrink-0">history</span>
                 <span>Últ. Modificación: {ultimaModificacion.fecha}</span>
                 {ultimaModificacion.doctor && (
                   <span className="text-secondary font-medium hidden sm:inline">({ultimaModificacion.doctor})</span>
                 )}
               </span>
             ) : isNuevoOdontograma ? (
-              <span className="h-8 sm:h-9 text-[11px] font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2.5 rounded-xl flex items-center gap-1.5 shadow-xs animate-pulse">
+              <span className="h-8 text-[11px] font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2.5 rounded-xl flex items-center gap-1.5 shadow-xs animate-pulse">
                 <span className="material-symbols-outlined text-[14px] text-emerald-600">new_releases</span>
                 <span>Odontograma Inicial</span>
               </span>
             ) : (
-              <span className="h-8 sm:h-9 text-[11px] font-bold text-secondary bg-surface-subtle-ice px-2.5 rounded-xl border border-border-subtle flex items-center">
+              <span className="h-8 text-[11px] font-bold text-secondary bg-surface-subtle-ice px-2.5 rounded-xl border border-border-subtle flex items-center">
                 Sincronizado con D1
               </span>
             )}
@@ -183,7 +183,7 @@ export const QuadrantArchView: React.FC<QuadrantArchViewProps> = ({
                 setTimeout(() => setGuardandoExito(false), 2200);
               }}
               title="Guardar cambios del Odontograma FDI en Cloudflare D1"
-              className={`h-8 sm:h-9 px-3.5 rounded-xl text-xs font-black transition-all flex items-center gap-1.5 shadow-xs active:scale-95 cursor-pointer select-none ${
+              className={`h-8 sm:h-9 px-3.5 rounded-xl text-xs font-black transition-all flex items-center gap-1.5 shadow-xs active:scale-95 cursor-pointer select-none whitespace-nowrap ${
                 guardandoExito
                   ? 'bg-emerald-700 text-white shadow-emerald-700/20'
                   : 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-emerald-600/20'
@@ -246,127 +246,152 @@ export const QuadrantArchView: React.FC<QuadrantArchViewProps> = ({
           <div className="absolute inset-0 opacity-15 bg-[radial-gradient(#E8DDEB_1px,transparent_1px)] [background-size:12px_12px] pointer-events-none" />
 
           {/* Guía de Caras Dentales */}
-          <div className="relative z-10 flex items-center justify-between px-2.5 py-1.5 bg-dental-ambient-bg rounded-lg text-[10px] text-surface-container font-semibold">
-            <span className="flex items-center gap-1">
+          <div className="relative z-10 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-2.5 py-1.5 bg-dental-ambient-bg rounded-lg text-[10px] text-surface-container font-semibold">
+            <span className="flex items-center gap-1 whitespace-nowrap">
               <span className="w-2 h-2 rounded-sm bg-status-danger inline-block" /> Centro: Oclusal (O)
             </span>
-            <span className="flex items-center gap-1">
+            <span className="flex items-center gap-1 whitespace-nowrap">
               <span className="w-2 h-2 rounded-sm bg-electric-blue inline-block" /> Arriba: Vestibular (V)
             </span>
-            <span className="flex items-center gap-1">
+            <span className="flex items-center gap-1 whitespace-nowrap">
               <span className="w-2 h-2 rounded-sm bg-status-warning inline-block" /> Abajo: Pal/Ling (P/L)
             </span>
-            <span className="text-secondary-fixed-dim">Lados: M / D</span>
+            <span className="text-secondary-fixed-dim whitespace-nowrap">Lados: M / D</span>
           </div>
 
-          {/* Arcada Superior */}
-          <div className="relative z-10">
-            <div className="flex items-center justify-between pb-1 px-1">
-              <span className="text-[10px] font-bold text-secondary-fixed-dim uppercase tracking-wider">
-                {denticionModo === 'adulto' ? 'Q1 (Sup. Der. 18–11)' : 'Q5 (Temp. Sup. Der. 55–51)'}
-              </span>
-              <span className="text-xs font-bold text-tertiary-fixed tracking-wider">
+          {/* Arcada Superior (Cada cuadrante conserva su etiqueta exacta encima; lado a lado en xl:) */}
+          <div className="relative z-10 space-y-2">
+            <div className="flex items-center justify-center">
+              <span className="text-xs font-bold text-tertiary-fixed tracking-wider uppercase">
                 ARCADA SUPERIOR {denticionModo === 'pediatrico' ? '• INFANTIL' : ''}
-              </span>
-              <span className="text-[10px] font-bold text-secondary-fixed-dim uppercase tracking-wider">
-                {denticionModo === 'adulto' ? 'Q2 (Sup. Izq. 21–28)' : 'Q6 (Temp. Sup. Izq. 61–65)'}
               </span>
             </div>
 
-            {/* Q1/Q5 y Q2/Q6 */}
-            <div className={`grid ${gridColsClass} gap-1 pt-1`}>
-              {q1.map((fdi) => {
-                const tooth = getTooth(fdi);
-                return (
-                  <AnatomicalToothSvg
-                    key={fdi}
-                    fdi={fdi}
-                    surfaces={tooth.surfaces}
-                    isAbsent={tooth.isAbsent}
-                    procedimientoGeneral={tooth.procedimientoGeneral}
-                    isSelected={selectedTooth?.numeroFdi === fdi}
-                    onSelectTooth={handleSelectTooth}
-                    onSelectFace={handleSelectFace}
-                  />
-                );
-              })}
-            </div>
-            <div className={`grid ${gridColsClass} gap-1 pt-1.5`}>
-              {q2.map((fdi) => {
-                const tooth = getTooth(fdi);
-                return (
-                  <AnatomicalToothSvg
-                    key={fdi}
-                    fdi={fdi}
-                    surfaces={tooth.surfaces}
-                    isAbsent={tooth.isAbsent}
-                    procedimientoGeneral={tooth.procedimientoGeneral}
-                    isSelected={selectedTooth?.numeroFdi === fdi}
-                    onSelectTooth={handleSelectTooth}
-                    onSelectFace={handleSelectFace}
-                  />
-                );
-              })}
+            <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
+              {/* Q1 / Q5 */}
+              <div className="bg-white/5 rounded-xl p-2 border border-white/10">
+                <div className="flex items-center justify-between pb-1.5 px-1">
+                  <span className="text-[10px] font-bold text-secondary-fixed-dim uppercase tracking-wider">
+                    {denticionModo === 'adulto' ? 'Q1 • Sup. Der. (18–11)' : 'Q5 • Temp. Sup. Der. (55–51)'}
+                  </span>
+                </div>
+                <div className={`grid ${gridColsClass} gap-1.5`}>
+                  {q1.map((fdi) => {
+                    const tooth = getTooth(fdi);
+                    return (
+                      <AnatomicalToothSvg
+                        key={fdi}
+                        fdi={fdi}
+                        surfaces={tooth.surfaces}
+                        isAbsent={tooth.isAbsent}
+                        procedimientoGeneral={tooth.procedimientoGeneral}
+                        isSelected={selectedTooth?.numeroFdi === fdi}
+                        onSelectTooth={handleSelectTooth}
+                        onSelectFace={handleSelectFace}
+                      />
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Q2 / Q6 */}
+              <div className="bg-white/5 rounded-xl p-2 border border-white/10">
+                <div className="flex items-center justify-between pb-1.5 px-1 xl:justify-end">
+                  <span className="text-[10px] font-bold text-secondary-fixed-dim uppercase tracking-wider">
+                    {denticionModo === 'adulto' ? 'Q2 • Sup. Izq. (21–28)' : 'Q6 • Temp. Sup. Izq. (61–65)'}
+                  </span>
+                </div>
+                <div className={`grid ${gridColsClass} gap-1.5`}>
+                  {q2.map((fdi) => {
+                    const tooth = getTooth(fdi);
+                    return (
+                      <AnatomicalToothSvg
+                        key={fdi}
+                        fdi={fdi}
+                        surfaces={tooth.surfaces}
+                        isAbsent={tooth.isAbsent}
+                        procedimientoGeneral={tooth.procedimientoGeneral}
+                        isSelected={selectedTooth?.numeroFdi === fdi}
+                        onSelectTooth={handleSelectTooth}
+                        onSelectFace={handleSelectFace}
+                      />
+                    );
+                  })}
+                </div>
+              </div>
             </div>
           </div>
 
           <div className="h-px bg-surface-clean-white/15 my-0.5" />
 
           {/* Arcada Inferior */}
-          <div className="relative z-10">
-            <div className="flex items-center justify-between pb-1 px-1">
-              <span className="text-[10px] font-bold text-secondary-fixed-dim uppercase tracking-wider">
-                {denticionModo === 'adulto' ? 'Q4 (Inf. Der. 48–41)' : 'Q8 (Temp. Inf. Der. 85–81)'}
-              </span>
-              <span className="text-xs font-bold text-tertiary-fixed tracking-wider">
+          <div className="relative z-10 space-y-2">
+            <div className="flex items-center justify-center">
+              <span className="text-xs font-bold text-tertiary-fixed tracking-wider uppercase">
                 ARCADA INFERIOR {denticionModo === 'pediatrico' ? '• INFANTIL' : ''}
-              </span>
-              <span className="text-[10px] font-bold text-secondary-fixed-dim uppercase tracking-wider">
-                {denticionModo === 'adulto' ? 'Q3 (Inf. Izq. 31–38)' : 'Q7 (Temp. Inf. Izq. 71–75)'}
               </span>
             </div>
 
-            <div className={`grid ${gridColsClass} gap-1`}>
-              {q4.map((fdi) => {
-                const tooth = getTooth(fdi);
-                return (
-                  <AnatomicalToothSvg
-                    key={fdi}
-                    fdi={fdi}
-                    surfaces={tooth.surfaces}
-                    isAbsent={tooth.isAbsent}
-                    procedimientoGeneral={tooth.procedimientoGeneral}
-                    isSelected={selectedTooth?.numeroFdi === fdi}
-                    onSelectTooth={handleSelectTooth}
-                    onSelectFace={handleSelectFace}
-                  />
-                );
-              })}
-            </div>
-            <div className={`grid ${gridColsClass} gap-1 pt-1.5`}>
-              {q3.map((fdi) => {
-                const tooth = getTooth(fdi);
-                return (
-                  <AnatomicalToothSvg
-                    key={fdi}
-                    fdi={fdi}
-                    surfaces={tooth.surfaces}
-                    isAbsent={tooth.isAbsent}
-                    procedimientoGeneral={tooth.procedimientoGeneral}
-                    isSelected={selectedTooth?.numeroFdi === fdi}
-                    onSelectTooth={handleSelectTooth}
-                    onSelectFace={handleSelectFace}
-                  />
-                );
-              })}
+            <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
+              {/* Q4 / Q8 */}
+              <div className="bg-white/5 rounded-xl p-2 border border-white/10">
+                <div className="flex items-center justify-between pb-1.5 px-1">
+                  <span className="text-[10px] font-bold text-secondary-fixed-dim uppercase tracking-wider">
+                    {denticionModo === 'adulto' ? 'Q4 • Inf. Der. (48–41)' : 'Q8 • Temp. Inf. Der. (85–81)'}
+                  </span>
+                </div>
+                <div className={`grid ${gridColsClass} gap-1.5`}>
+                  {q4.map((fdi) => {
+                    const tooth = getTooth(fdi);
+                    return (
+                      <AnatomicalToothSvg
+                        key={fdi}
+                        fdi={fdi}
+                        surfaces={tooth.surfaces}
+                        isAbsent={tooth.isAbsent}
+                        procedimientoGeneral={tooth.procedimientoGeneral}
+                        isSelected={selectedTooth?.numeroFdi === fdi}
+                        onSelectTooth={handleSelectTooth}
+                        onSelectFace={handleSelectFace}
+                      />
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Q3 / Q7 */}
+              <div className="bg-white/5 rounded-xl p-2 border border-white/10">
+                <div className="flex items-center justify-between pb-1.5 px-1 xl:justify-end">
+                  <span className="text-[10px] font-bold text-secondary-fixed-dim uppercase tracking-wider">
+                    {denticionModo === 'adulto' ? 'Q3 • Inf. Izq. (31–38)' : 'Q7 • Temp. Inf. Izq. (71–75)'}
+                  </span>
+                </div>
+                <div className={`grid ${gridColsClass} gap-1.5`}>
+                  {q3.map((fdi) => {
+                    const tooth = getTooth(fdi);
+                    return (
+                      <AnatomicalToothSvg
+                        key={fdi}
+                        fdi={fdi}
+                        surfaces={tooth.surfaces}
+                        isAbsent={tooth.isAbsent}
+                        procedimientoGeneral={tooth.procedimientoGeneral}
+                        isSelected={selectedTooth?.numeroFdi === fdi}
+                        onSelectTooth={handleSelectTooth}
+                        onSelectFace={handleSelectFace}
+                      />
+                    );
+                  })}
+                </div>
+              </div>
             </div>
           </div>
         </div>
 
         {/* Tarjeta Detalle de Hallazgo Seleccionado con Botones Rápidos */}
         {selectedTooth && (
-          <div className="bg-surface-subtle-ice rounded-xl p-3.5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 border border-border-subtle">
-            <div className="flex items-center gap-3 min-w-0">
+          <div className="bg-surface-subtle-ice rounded-xl p-3.5 flex flex-col xl:flex-row items-start xl:items-center justify-between gap-3 border border-border-subtle">
+            <div className="flex items-center gap-3 min-w-0 w-full xl:w-auto">
               <div className="p-1.5 bg-surface-clean-white rounded-xl shadow-sm border border-border-subtle shrink-0">
                 <AnatomicalToothSvg
                   fdi={selectedTooth.numeroFdi}
@@ -411,7 +436,7 @@ export const QuadrantArchView: React.FC<QuadrantArchViewProps> = ({
             </div>
 
             {/* Botones de Acción Rápida para la Pieza */}
-            <div className="flex items-center gap-1.5 shrink-0 self-end sm:self-center flex-wrap">
+            <div className="flex items-center gap-1.5 w-full xl:w-auto justify-start xl:justify-end flex-wrap">
               <button
                 type="button"
                 onClick={() => toggleProcedimientoGeneral('endodoncia')}

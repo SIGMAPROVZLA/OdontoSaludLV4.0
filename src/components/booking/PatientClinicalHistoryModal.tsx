@@ -28,8 +28,10 @@ export const PatientClinicalHistoryModal: React.FC<PatientClinicalHistoryModalPr
   useEffect(() => {
     if (!solicitud) return;
 
-    // Normalizar ID de paciente o cédula para consulta
-    const pacienteId = solicitud.id.startsWith('pac-') ? solicitud.id : `pac-${solicitud.pacienteCedula.replace(/[^0-9]/g, '')}`;
+    // Resolver ID canónico del paciente desde la solicitud (evitando inventar IDs falsos si ya existe en D1)
+    const pacienteId =
+      solicitud.pacienteId ||
+      (solicitud.id.startsWith('pac-') ? solicitud.id : `pac-${solicitud.pacienteCedula.replace(/[^0-9]/g, '')}`);
 
     setIsLoading(true);
     Promise.all([
@@ -371,7 +373,7 @@ export const PatientClinicalHistoryModal: React.FC<PatientClinicalHistoryModalPr
             <button
               type="button"
               onClick={() => {
-                onIrAFichaCompleta(solicitud.id);
+                onIrAFichaCompleta(solicitud.pacienteId || solicitud.id);
                 onClose();
               }}
               className="px-4 py-2 rounded-xl bg-dental-deep-navy hover:bg-primary text-white font-extrabold text-xs transition-all flex items-center gap-1.5 shadow-xs cursor-pointer"

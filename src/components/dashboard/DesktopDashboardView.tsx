@@ -1,12 +1,19 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useSede } from '../../context/SedeContext';
 import { useTasaCambio } from '../../context/TasaCambioContext';
+import { useOdontologos } from '../../hooks/useOdontologos';
 import { DashboardPulse } from '../../types/clinical';
 import { TabId } from '../layout/BottomNavigation';
 import { PulsoDetailModal, PulsoKpiType } from './PulsoDetailModal';
 import { OdontologaPerformanceCard } from './OdontologaPerformanceCard';
 import { PulsoPerformanceMotionDial } from './PulsoPerformanceMotionDial';
 import { PortalReservaAdminCard } from './PortalReservaAdminCard';
+import {
+  EVENT_SESION_ACTUALIZADA,
+  getActiveSessionUser,
+  getInitials,
+  sanitizeUserAvatar,
+} from '../../utils/userSession';
 
 interface DesktopDashboardViewProps {
   pulse: DashboardPulse | null;
@@ -21,7 +28,46 @@ export const DesktopDashboardView: React.FC<DesktopDashboardViewProps> = ({
 }) => {
   const { sedeActiva, sedeId, doctorActivo } = useSede();
   const { tasaBcv } = useTasaCambio();
+  const { odontologos } = useOdontologos();
   const [modalKpi, setModalKpi] = useState<PulsoKpiType | null>(null);
+  const [activeUser, setActiveUser] = useState<ReturnType<typeof getActiveSessionUser>>(() =>
+    getActiveSessionUser()
+  );
+  const [avatarError, setAvatarError] = useState(false);
+
+  useEffect(() => {
+    const syncSession = () => {
+      setActiveUser(getActiveSessionUser());
+      setAvatarError(false);
+    };
+    window.addEventListener(EVENT_SESION_ACTUALIZADA, syncSession);
+    window.addEventListener('storage', syncSession);
+    return () => {
+      window.removeEventListener(EVENT_SESION_ACTUALIZADA, syncSession);
+      window.removeEventListener('storage', syncSession);
+    };
+  }, []);
+
+  const doctorActivoData = useMemo(() => {
+    return (
+      odontologos.find((o) => o.nombres === doctorActivo) ||
+      odontologos.find((o) => o.boxAsignado === 1 && (o.sedeId === 'ambas' || o.sedeId === sedeId)) ||
+      odontologos[0]
+    );
+  }, [odontologos, doctorActivo, sedeId]);
+
+  const greetingName = useMemo(() => {
+    const rawName = activeUser?.nombres || doctorActivoData?.nombres || 'Dra. Domínguez';
+    const parts = rawName.trim().split(/\s+/);
+    return parts.length >= 2 ? `${parts[0]} ${parts[1]}` : rawName;
+  }, [activeUser, doctorActivoData]);
+
+  const greetingAvatar = useMemo(() => {
+    return sanitizeUserAvatar(
+      activeUser?.avatar || doctorActivoData?.avatar,
+      activeUser?.cedula || doctorActivoData?.cedula || ''
+    );
+  }, [activeUser, doctorActivoData]);
 
   const citas = pulse?.citasHoy || [];
   const boxes = pulse?.boxes || [];
@@ -35,18 +81,34 @@ export const DesktopDashboardView: React.FC<DesktopDashboardViewProps> = ({
 
   return (
     <div className="space-y-6">
-      {/* 1. Header de Sección */}
-      <div>
-        <h1 className="text-xl font-display font-extrabold text-dental-deep-navy">
-          Dashboard Clínico & Control Asistencial
-        </h1>
-        <p className="text-xs text-secondary mt-0.5">
-          Resumen operativo y flujo de pacientes en {sedeActiva.nombre} ({sedeActiva.id === 'victoria' ? 'Sede Principal' : 'Sucursal Integral'}).
-        </p>
+      {/* 1. Header de Sección con Fotografía Cuadrada de la Dra. */}
+      <div className="bg-surface-clean-white rounded-2xl p-4 shadow-sm border border-border-subtle flex items-center gap-4">
+        <div className="w-16 h-16 aspect-square shrink-0 rounded-2xl overflow-hidden shadow-sm ring-1 ring-primary/20 bg-surface-subtle-ice flex items-center justify-center">
+          {greetingAvatar && !avatarError ? (
+            <img
+              alt={activeUser?.nombres || doctorActivoData?.nombres || doctorActivo}
+              src={greetingAvatar}
+              onError={() => setAvatarError(true)}
+              className="w-full h-full object-cover object-center"
+            />
+          ) : (
+            <span className="w-full h-full bg-dental-deep-navy text-white font-display font-black text-base flex items-center justify-center">
+              {getInitials(activeUser?.nombres || doctorActivoData?.nombres || doctorActivo)}
+            </span>
+          )}
+        </div>
+        <div className="min-w-0">
+          <h1 className="text-xl font-display font-extrabold text-dental-deep-navy truncate">
+            Hola, {greetingName} • Dashboard Clínico & Control Asistencial
+          </h1>
+          <p className="text-xs text-secondary mt-0.5">
+            Resumen operativo y flujo de pacientes en {sedeActiva.nombre} ({sedeActiva.id === 'victoria' ? 'Sede Principal' : 'Sucursal Integral'}).
+          </p>
+        </div>
       </div>
 
       {/* 2. Cuatro Tarjetas Métricas Superiores Animadas (Clickeables para Acción Directa por Tarjeta) */}
-      <div className="grid grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         {/* Card 1: Pacientes Hoy -> Agenda */}
         <button
           type="button"
@@ -63,20 +125,20 @@ export const DesktopDashboardView: React.FC<DesktopDashboardViewProps> = ({
             </span>
           </div>
           <div className="mt-3">
-            <div className="flex items-baseline gap-2">
+            <div className="flex items-baseline flex-wrap gap-1.5">
               <span className="text-3xl font-display font-black text-dental-deep-navy">
                 {metricas.citasTotal}
               </span>
               <span 
                 onClick={(e) => { e.stopPropagation(); setModalKpi('citas'); }}
-                className="text-[10px] font-bold text-status-success bg-status-success/10 px-1.5 py-0.5 rounded-full flex items-center gap-0.5 hover:bg-status-success/20"
+                className="text-[10px] font-bold text-status-success bg-status-success/10 px-1.5 py-0.5 rounded-full flex items-center gap-0.5 hover:bg-status-success/20 whitespace-nowrap"
                 title="Ver desglose detallado"
               >
                 +12% vs ayer
                 <span className="material-symbols-outlined text-[10px]">open_in_new</span>
               </span>
             </div>
-            <div className="flex items-center justify-between text-[11px] text-secondary mt-3 pt-2 border-t border-border-subtle/60">
+            <div className="flex items-center justify-between flex-wrap gap-1.5 text-[11px] text-secondary mt-3 pt-2 border-t border-border-subtle/60">
               <span><strong>{citas.filter((c) => c.estado === 'completada').length || 8}</strong> Atendidos</span>
               <span><strong>{metricas.enEspera}</strong> En sala</span>
               <span><strong>{citas.filter((c) => c.estado === 'pendiente').length || 4}</strong> Pendientes</span>
@@ -100,20 +162,20 @@ export const DesktopDashboardView: React.FC<DesktopDashboardViewProps> = ({
             </span>
           </div>
           <div className="mt-3">
-            <div className="flex items-baseline gap-2">
+            <div className="flex items-baseline flex-wrap gap-1.5">
               <span className="text-3xl font-display font-black text-dental-deep-navy">
                 ${metricas.cobradoHoyUsd}
               </span>
               <span 
                 onClick={(e) => { e.stopPropagation(); setModalKpi('cobrado'); }}
-                className="text-[10px] font-bold text-status-success bg-status-success/10 px-1.5 py-0.5 rounded-full flex items-center gap-0.5 hover:bg-status-success/20"
+                className="text-[10px] font-bold text-status-success bg-status-success/10 px-1.5 py-0.5 rounded-full flex items-center gap-0.5 hover:bg-status-success/20 whitespace-nowrap"
                 title="Ver desglose financiero"
               >
                 Tasa: {(pulse?.tasaBcv ?? 49.85).toFixed(2)}
                 <span className="material-symbols-outlined text-[10px]">open_in_new</span>
               </span>
             </div>
-            <div className="flex items-center justify-between text-[11px] text-secondary mt-3 pt-2 border-t border-border-subtle/60">
+            <div className="flex items-center justify-between flex-wrap gap-1.5 text-[11px] text-secondary mt-3 pt-2 border-t border-border-subtle/60">
               <span>Bs. {((metricas.cobradoHoyUsd || 680) * (pulse?.tasaBcv || 49.85)).toLocaleString('es-VE', { maximumFractionDigits: 2 })}</span>
               <span className="text-primary font-semibold">Meta 82%</span>
             </div>
@@ -136,20 +198,20 @@ export const DesktopDashboardView: React.FC<DesktopDashboardViewProps> = ({
             </span>
           </div>
           <div className="mt-3">
-            <div className="flex items-baseline gap-2">
+            <div className="flex items-baseline flex-wrap gap-1.5">
               <span className="text-3xl font-display font-black text-dental-deep-navy">
                 ${metricas.presupuestosPendientesUsd}
               </span>
               <span 
                 onClick={(e) => { e.stopPropagation(); setModalKpi('presupuestos'); }}
-                className="text-[10px] text-amber-800 bg-amber-100 font-bold px-1.5 py-0.5 rounded-full flex items-center gap-0.5 hover:bg-amber-200"
+                className="text-[10px] text-amber-800 bg-amber-100 font-bold px-1.5 py-0.5 rounded-full flex items-center gap-0.5 hover:bg-amber-200 whitespace-nowrap"
                 title="Ver presupuestos pendientes"
               >
                 Por aprobar
                 <span className="material-symbols-outlined text-[10px]">open_in_new</span>
               </span>
             </div>
-            <div className="flex items-center gap-2 text-[10px] text-secondary mt-3 pt-2 border-t border-border-subtle/60">
+            <div className="flex items-center flex-wrap gap-2 text-[10px] text-secondary mt-3 pt-2 border-t border-border-subtle/60">
               <span className="flex items-center gap-1"><span className="w-1.5 h-1.5 rounded-full bg-electric-blue" /> Ortodoncia</span>
               <span className="flex items-center gap-1"><span className="w-1.5 h-1.5 rounded-full bg-vibrant-cyan" /> Implantes</span>
               <span className="flex items-center gap-1"><span className="w-1.5 h-1.5 rounded-full bg-tertiary" /> Endo</span>
@@ -173,20 +235,20 @@ export const DesktopDashboardView: React.FC<DesktopDashboardViewProps> = ({
             </span>
           </div>
           <div className="mt-3">
-            <div className="flex items-baseline gap-2">
+            <div className="flex items-baseline flex-wrap gap-1.5">
               <span className="text-3xl font-display font-black text-dental-deep-navy">
                 {metricas.ocupacionPorcentaje}%
               </span>
               <span 
                 onClick={(e) => { e.stopPropagation(); setModalKpi('ocupacion'); }}
-                className="text-[10px] font-semibold text-secondary flex items-center gap-0.5 hover:text-dental-deep-navy"
+                className="text-[10px] font-semibold text-secondary flex items-center gap-0.5 hover:text-dental-deep-navy whitespace-nowrap"
                 title="Ver estado de sillones"
               >
                 {sedeActiva.totalBoxes} sillones
                 <span className="material-symbols-outlined text-[10px]">open_in_new</span>
               </span>
             </div>
-            <div className="flex items-center gap-1.5 mt-3 pt-2 border-t border-border-subtle/60">
+            <div className="flex items-center flex-wrap gap-1.5 mt-3 pt-2 border-t border-border-subtle/60">
               {boxes.map((b) => (
                 <span
                   key={b.boxNumero}
@@ -225,10 +287,10 @@ export const DesktopDashboardView: React.FC<DesktopDashboardViewProps> = ({
       {/* 2C. Control y Difusión Oficial del Portal de Reserva (QR & WhatsApp) */}
       <PortalReservaAdminCard />
 
-      {/* 3. Estructura Principal en 2 Columnas (8 cols + 4 cols) */}
-      <div className="grid grid-cols-12 gap-6">
+      {/* 3. Estructura Principal en 2 Columnas (8 cols + 4 cols en xl, apiladas en tablet) */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
         {/* Columna Izquierda (8 de 12) */}
-        <div className="col-span-8 space-y-6">
+        <div className="xl:col-span-8 space-y-6 min-w-0">
           {/* Agenda en Tiempo Real */}
           <div className="bg-white rounded-2xl p-5 shadow-sm border border-border-subtle">
             <div className="flex items-center justify-between pb-3 border-b border-border-subtle/60">
@@ -255,7 +317,7 @@ export const DesktopDashboardView: React.FC<DesktopDashboardViewProps> = ({
             {/* Lista de Citas Desktop con Tabla/Cards */}
             <div className="divide-y divide-border-subtle/40 mt-2">
               {citas.map((cita) => (
-                <div key={cita.id} className="py-3 flex items-center justify-between gap-4 hover:bg-surface-bright/80 px-2 rounded-xl transition-colors">
+                <div key={cita.id} className="py-3 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 hover:bg-surface-bright/80 px-2 rounded-xl transition-colors">
                   {/* Hora y Tiempo */}
                   <div className="w-16 shrink-0">
                     <span className="font-display font-bold text-xs text-dental-deep-navy block">
@@ -314,7 +376,7 @@ export const DesktopDashboardView: React.FC<DesktopDashboardViewProps> = ({
               <span className="material-symbols-outlined text-primary text-[18px]">bar_chart</span>
               Tratamientos Más Solicitados
             </h3>
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="space-y-3">
                 <div>
                   <div className="flex justify-between text-xs font-semibold text-dental-deep-navy mb-1">
@@ -366,7 +428,7 @@ export const DesktopDashboardView: React.FC<DesktopDashboardViewProps> = ({
         </div>
 
         {/* Columna Derecha (4 de 12): Sala de Espera, Stock y Nota de Guardia */}
-        <div className="col-span-4 space-y-6">
+        <div className="xl:col-span-4 space-y-6 min-w-0">
           {/* 1. Sala de Espera */}
           <div className="bg-white rounded-2xl p-4 shadow-sm border border-border-subtle">
             <div className="flex items-center justify-between mb-3 pb-2 border-b border-border-subtle/60">
@@ -380,37 +442,37 @@ export const DesktopDashboardView: React.FC<DesktopDashboardViewProps> = ({
             </div>
 
             <div className="space-y-2.5">
-              <div className="p-3 rounded-xl bg-surface-subtle-ice border border-border-subtle flex items-center justify-between">
-                <div className="flex items-center gap-2.5">
-                  <div className="w-8 h-8 rounded-lg bg-primary text-white font-bold text-xs flex items-center justify-center">
+              <div className="p-3 rounded-xl bg-surface-subtle-ice border border-border-subtle flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-8 h-8 rounded-lg bg-primary text-white font-bold text-xs flex items-center justify-center shrink-0">
                     PV
                   </div>
-                  <div>
-                    <p className="font-bold text-xs text-dental-deep-navy leading-tight">Patricia Velásquez</p>
-                    <p className="text-[10px] text-secondary">C.I: V-19.845.221 • Box 01</p>
+                  <div className="min-w-0">
+                    <p className="font-bold text-xs text-dental-deep-navy leading-tight truncate">Patricia Velásquez</p>
+                    <p className="text-[10px] text-secondary truncate">C.I: V-19.845.221 • Box 01</p>
                   </div>
                 </div>
                 <button
                   type="button"
-                  className="px-2.5 py-1 rounded-lg bg-electric-blue text-white text-[10px] font-bold hover:bg-primary transition-colors"
+                  className="px-2.5 py-1 rounded-lg bg-electric-blue text-white text-[10px] font-bold hover:bg-primary transition-colors shrink-0"
                 >
                   Llamar
                 </button>
               </div>
 
-              <div className="p-3 rounded-xl bg-surface-subtle-ice border border-border-subtle flex items-center justify-between">
-                <div className="flex items-center gap-2.5">
-                  <div className="w-8 h-8 rounded-lg bg-secondary text-white font-bold text-xs flex items-center justify-center">
+              <div className="p-3 rounded-xl bg-surface-subtle-ice border border-border-subtle flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-8 h-8 rounded-lg bg-secondary text-white font-bold text-xs flex items-center justify-center shrink-0">
                     MR
                   </div>
-                  <div>
-                    <p className="font-bold text-xs text-dental-deep-navy leading-tight">Marcos Ramos</p>
-                    <p className="text-[10px] text-secondary">Ortodoncia • Box 02</p>
+                  <div className="min-w-0">
+                    <p className="font-bold text-xs text-dental-deep-navy leading-tight truncate">Marcos Ramos</p>
+                    <p className="text-[10px] text-secondary truncate">Ortodoncia • Box 02</p>
                   </div>
                 </div>
                 <button
                   type="button"
-                  className="px-2.5 py-1 rounded-lg bg-electric-blue text-white text-[10px] font-bold hover:bg-primary transition-colors"
+                  className="px-2.5 py-1 rounded-lg bg-electric-blue text-white text-[10px] font-bold hover:bg-primary transition-colors shrink-0"
                 >
                   Llamar
                 </button>

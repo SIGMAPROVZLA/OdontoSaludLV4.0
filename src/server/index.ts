@@ -1,21 +1,77 @@
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import { cors } from 'hono/cors';
+import { SignJWT, jwtVerify } from 'jose';
+import { normalizarFechaCitaIso } from '../utils/dateNormalization';
+
+export type RolUsuarioSistema =
+  | 'superadmin'
+  | 'directora_clinica'
+  | 'odontologo'
+  | 'higienista'
+  | 'recepcion';
+
+export interface AuthTokenPayload {
+  sub: string;
+  jti: string;
+  nombres: string;
+  cedula: string;
+  email: string;
+  rol: RolUsuarioSistema;
+  sedeAsignada: string;
+  permisosModulos: string[];
+}
 
 export type Bindings = {
   DB: D1Database;
   CACHE: KVNamespace;
   STORAGE: R2Bucket;
   ENVIRONMENT: string;
+  JWT_SECRET?: string;
+  ALLOWED_ORIGINS?: string;
 };
 
 type Variables = {
   sedeId: string;
+  authUser?: AuthTokenPayload;
 };
 
 const app = new Hono<{ Bindings: Bindings; Variables: Variables }>();
 
-// Middleware CORS
-app.use('*', cors());
+app.onError((err, c) => {
+  console.error('Worker unhandled error:', err);
+  return c.json({ success: false, error: 'Error interno en el borde de Cloudflare' }, 500);
+});
+
+function isAllowedCorsOrigin(origin: string, env?: Bindings): boolean {
+  if (!origin) return false;
+  if (
+    origin === 'http://localhost:3000' ||
+    origin === 'http://127.0.0.1:3000' ||
+    origin === 'http://localhost:5173' ||
+    origin === 'http://127.0.0.1:5173'
+  ) {
+    return true;
+  }
+  if (/^https:\/\/[a-z0-9-]+\.pages\.dev$/i.test(origin)) {
+    return true;
+  }
+  const extra = (env?.ALLOWED_ORIGINS || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return extra.includes(origin);
+}
+
+// Middleware CORS con lista blanca explícita (OWASP A05)
+app.use(
+  '*',
+  cors({
+    origin: (origin, c) => (isAllowedCorsOrigin(origin, c.env) ? origin : ''),
+    allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowHeaders: ['Content-Type', 'Authorization', 'x-sede-id', 'x-forensic-sha256', 'x-forensic-doctor'],
+    exposeHeaders: ['X-Edge-Latency-Ms', 'X-Edge-SLA-Target', 'X-Forensic-SHA256'],
+  })
+);
 
 // Middleware Multisede + Rate Limiting en KV + Medición de Latencia Anycast (< 50ms SLA)
 app.use('/api/*', async (c, next) => {
@@ -45,6 +101,213 @@ app.use('/api/*', async (c, next) => {
   const elapsedMs = Date.now() - startMs;
   c.header('X-Edge-Latency-Ms', String(elapsedMs));
   c.header('X-Edge-SLA-Target', '50ms');
+});
+
+// =========================================================================
+// CRIPTOGRAFÍA EN EL BORDE (JWT jose, PBKDF2, HMAC R2) Y MIDDLEWARE AUTH/RBAC
+// =========================================================================
+const DEFAULT_DEV_JWT_SECRET = 'odontosalud-local-edge-jwt-secret-v4';
+let warnedMissingJwtSecret = false;
+
+function getJwtSecretKey(env?: Bindings): Uint8Array {
+  const secret = env?.JWT_SECRET;
+  if (!secret && !warnedMissingJwtSecret) {
+    warnedMissingJwtSecret = true;
+    console.warn('Advertencia: JWT_SECRET no definido en entorno; usando clave de desarrollo local.');
+  }
+  return new TextEncoder().encode(secret || DEFAULT_DEV_JWT_SECRET);
+}
+
+function toHex(bytes: Uint8Array): string {
+  return Array.from(bytes)
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+function fromHex(hex: string): Uint8Array {
+  const clean = (hex || '').trim();
+  const out = new Uint8Array(Math.floor(clean.length / 2));
+  for (let i = 0; i < out.length; i++) {
+    out[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16) || 0;
+  }
+  return out;
+}
+
+function constantTimeEqual(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+async function hashPinPbkdf2(pin: string, providedSaltHex?: string): Promise<{ hashHex: string; saltHex: string }> {
+  const saltBytes = providedSaltHex
+    ? fromHex(providedSaltHex)
+    : crypto.getRandomValues(new Uint8Array(16));
+  const saltHex = providedSaltHex || toHex(saltBytes);
+  const keyMaterial = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(pin),
+    'PBKDF2',
+    false,
+    ['deriveBits']
+  );
+  const bits = await crypto.subtle.deriveBits(
+    {
+      name: 'PBKDF2',
+      salt: saltBytes as BufferSource,
+      iterations: 100000,
+      hash: 'SHA-256',
+    },
+    keyMaterial,
+    256
+  );
+  return { hashHex: toHex(new Uint8Array(bits)), saltHex };
+}
+
+async function verifyPinPbkdf2(pin: string, storedHashHex: string, saltHex: string): Promise<boolean> {
+  if (!pin || !storedHashHex || !saltHex) return false;
+  const { hashHex } = await hashPinPbkdf2(pin, saltHex);
+  return constantTimeEqual(hashHex, storedHashHex);
+}
+
+export async function signAuthJwt(payload: AuthTokenPayload, env?: Bindings): Promise<string> {
+  return await new SignJWT({
+    nombres: payload.nombres,
+    cedula: payload.cedula,
+    email: payload.email,
+    rol: payload.rol,
+    sedeAsignada: payload.sedeAsignada,
+    permisosModulos: payload.permisosModulos,
+  })
+    .setProtectedHeader({ alg: 'HS256' })
+    .setIssuedAt()
+    .setExpirationTime('12h')
+    .setSubject(payload.sub)
+    .setJti(payload.jti)
+    .sign(getJwtSecretKey(env));
+}
+
+export async function verifyAuthJwt(token: string, env?: Bindings): Promise<AuthTokenPayload | null> {
+  try {
+    const { payload } = await jwtVerify(token, getJwtSecretKey(env), { algorithms: ['HS256'] });
+    if (
+      typeof payload.sub !== 'string' ||
+      typeof payload.jti !== 'string' ||
+      typeof payload.rol !== 'string' ||
+      typeof payload.nombres !== 'string'
+    ) {
+      return null;
+    }
+    return {
+      sub: payload.sub,
+      jti: payload.jti,
+      nombres: payload.nombres,
+      cedula: typeof payload.cedula === 'string' ? payload.cedula : '',
+      email: typeof payload.email === 'string' ? payload.email : '',
+      rol: payload.rol as RolUsuarioSistema,
+      sedeAsignada: typeof payload.sedeAsignada === 'string' ? payload.sedeAsignada : 'victoria',
+      permisosModulos: Array.isArray(payload.permisosModulos)
+        ? payload.permisosModulos.filter((m): m is string => typeof m === 'string')
+        : ['dashboard'],
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function computeHmacHex(message: string, env?: Bindings): Promise<string> {
+  const key = await crypto.subtle.importKey(
+    'raw',
+    getJwtSecretKey(env) as BufferSource,
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign']
+  );
+  const sig = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(message));
+  return toHex(new Uint8Array(sig));
+}
+
+async function signR2AccessUrl(rawKey: string, env?: Bindings, ttlSeconds = 3600): Promise<string> {
+  const exp = Math.floor(Date.now() / 1000) + ttlSeconds;
+  const sig = await computeHmacHex(`${rawKey}|${exp}`, env);
+  return `/api/storage/r2/${encodeURIComponent(rawKey)}?exp=${exp}&sig=${sig}`;
+}
+
+async function verifyR2AccessSignature(
+  rawKey: string,
+  expStr: string | undefined,
+  sig: string | undefined,
+  env?: Bindings
+): Promise<boolean> {
+  if (!expStr || !sig) return false;
+  const exp = Number(expStr);
+  if (!Number.isFinite(exp) || exp < Math.floor(Date.now() / 1000)) return false;
+  const expected = await computeHmacHex(`${rawKey}|${exp}`, env);
+  return constantTimeEqual(expected, sig);
+}
+
+function isAdminRole(user?: AuthTokenPayload): boolean {
+  return Boolean(user && (user.rol === 'superadmin' || user.rol === 'directora_clinica'));
+}
+
+function requireRoles(c: Context<{ Bindings: Bindings; Variables: Variables }>, allowed: RolUsuarioSistema[]) {
+  const user = c.get('authUser');
+  if (!user || (!isAdminRole(user) && !allowed.includes(user.rol))) {
+    return c.json({ success: false, error: 'Permisos insuficientes para esta operación.' }, 403);
+  }
+  return null;
+}
+
+function requireBillingAccess(c: Context<{ Bindings: Bindings; Variables: Variables }>) {
+  const user = c.get('authUser');
+  if (!user || (!isAdminRole(user) && user.rol !== 'recepcion' && !user.permisosModulos.includes('cobros'))) {
+    return c.json({ success: false, error: 'Permisos insuficientes para operaciones financieras.' }, 403);
+  }
+  return null;
+}
+
+function isPublicApiRoute(method: string, path: string): boolean {
+  if (method === 'OPTIONS') return true;
+  if (method === 'POST' && path === '/api/auth/login') return true;
+  if (method === 'GET' && path === '/api/auth/profiles') return true;
+  if (method === 'GET' && path === '/api/tasas/bcv') return true;
+  if (method === 'GET' && path === '/api/config/palette') return true;
+  if (method === 'GET' && path === '/api/config/sedes') return true;
+  if (method === 'GET' && path === '/api/public/reserva-catalogo') return true;
+  if (method === 'POST' && path === '/api/public/pacientes/autoregistro') return true;
+  if (method === 'GET' && path.startsWith('/api/pacientes/cedula/')) return true;
+  if (method === 'POST' && path === '/api/citas') return true;
+  if (method === 'GET' && path.startsWith('/api/storage/r2/')) return true;
+  return false;
+}
+
+// Middleware de Autenticación JWT + Revocación KV en /api/*
+app.use('/api/*', async (c, next) => {
+  const authHeader = c.req.header('authorization') || '';
+  if (authHeader.startsWith('Bearer ')) {
+    const token = authHeader.slice(7).trim();
+    const payload = await verifyAuthJwt(token, c.env);
+    if (payload) {
+      let revoked = false;
+      if (c.env.CACHE) {
+        try {
+          revoked = Boolean(await c.env.CACHE.get(`revoked:${payload.jti}`));
+        } catch {}
+      }
+      if (!revoked) {
+        c.set('authUser', payload);
+      }
+    }
+  }
+
+  if (!c.get('authUser') && !isPublicApiRoute(c.req.method, c.req.path)) {
+    return c.json({ success: false, error: 'Autenticación requerida. Inicia sesión clínica.' }, 401);
+  }
+
+  await next();
 });
 
 // Utilidad criptográfica SHA-256 en el borde (Web Crypto API nativa)
@@ -310,7 +573,7 @@ app.get('/api/dashboard/pulse', async (c) => {
       SELECT c.*, p.nombres as paciente_nombres, p.apellidos as paciente_apellidos, p.cedula as paciente_cedula, p.telefono as paciente_telefono
       FROM citas c
       JOIN pacientes p ON c.paciente_id = p.id
-      WHERE c.sede_id = ? AND c.fecha_cita = date('now')
+      WHERE c.sede_id = ? AND c.fecha_cita = date('now', '-4 hours')
       ORDER BY c.hora_inicio ASC
     `
     )
@@ -323,7 +586,7 @@ app.get('/api/dashboard/pulse', async (c) => {
       `
       SELECT box_numero, estado, doctor_nombre
       FROM citas
-      WHERE sede_id = ? AND fecha_cita = date('now') AND estado = 'en_sillon'
+      WHERE sede_id = ? AND fecha_cita = date('now', '-4 hours') AND estado = 'en_sillon'
     `
     )
     .bind(sedeId)
@@ -463,6 +726,8 @@ app.get('/api/citas', async (c) => {
 });
 
 app.delete('/api/citas/:id', async (c) => {
+  const denied = requireRoles(c, ['superadmin', 'directora_clinica']);
+  if (denied) return denied;
   const db = c.env.DB;
   const { id } = c.req.param();
   await db.prepare(`DELETE FROM citas WHERE id = ?`).bind(id).run();
@@ -472,6 +737,7 @@ app.delete('/api/citas/:id', async (c) => {
 app.post('/api/citas', async (c) => {
   const db = c.env.DB;
   const sedeId = c.get('sedeId');
+  const authUser = c.get('authUser');
   const body = await c.req.json();
 
   // 1. Normalización estricta de cédula y resolución de paciente canónico
@@ -567,7 +833,7 @@ app.post('/api/citas', async (c) => {
         body.pacienteFechaNacimiento || '',
         body.pacienteCondicionMedicaId || 'ninguna',
         body.motivo || 'Consulta General',
-        body.fechaCita || new Date().toISOString().split('T')[0],
+        normalizarFechaCitaIso(body.fechaCita),
         body.horaInicio || '09:00 AM',
         body.doctorNombre || 'Dra. María Alejandra Domínguez',
         sedeId,
@@ -576,7 +842,7 @@ app.post('/api/citas', async (c) => {
       .run();
   } catch (_) {}
 
-  const fechaCita = body.fechaCita || new Date().toISOString().split('T')[0];
+  const fechaCita = normalizarFechaCitaIso(body.fechaCita);
   const horaInicio = body.horaInicio || '09:00 AM';
 
   // 2. Control anti-duplicados estricto de citas:
@@ -667,6 +933,8 @@ app.post('/api/citas', async (c) => {
 
   const id = `cita-${Date.now()}`;
 
+  const estadoCita = authUser ? body.estado || 'pendiente' : 'pendiente';
+
   // Insertar Cita Única
   await db
     .prepare(
@@ -682,7 +950,7 @@ app.post('/api/citas', async (c) => {
       fechaCita,
       horaInicio,
       body.motivo || 'Consulta General',
-      body.estado || 'pendiente',
+      estadoCita,
       body.esUrgencia ? 1 : 0
     )
     .run();
@@ -692,6 +960,8 @@ app.post('/api/citas', async (c) => {
 
 // Actualizar estado de una cita (Aprobar, Pasar a sillón, Cancelar, Ajustar Horario)
 app.patch('/api/citas/:id/estado', async (c) => {
+  const denied = requireRoles(c, ['superadmin', 'directora_clinica', 'odontologo', 'higienista', 'recepcion']);
+  if (denied) return denied;
   const db = c.env.DB;
   const { id } = c.req.param();
   const { estado, boxNumero, horaInicio, fechaCita, doctorNombre } = await c.req.json();
@@ -709,7 +979,7 @@ app.patch('/api/citas/:id/estado', async (c) => {
   }
   if (fechaCita) {
     query += ', fecha_cita = ?';
-    params.push(fechaCita);
+    params.push(normalizarFechaCitaIso(fechaCita));
   }
   if (doctorNombre) {
     query += ', doctor_nombre = ?';
@@ -726,6 +996,8 @@ app.patch('/api/citas/:id/estado', async (c) => {
 
 // Aprobación de citas en lote (Bulk action)
 app.post('/api/citas/aprobar-lote', async (c) => {
+  const denied = requireRoles(c, ['superadmin', 'directora_clinica', 'odontologo', 'higienista', 'recepcion']);
+  if (denied) return denied;
   const db = c.env.DB;
   const { ids } = await c.req.json();
 
@@ -791,6 +1063,16 @@ app.get('/api/pacientes/cedula/:cedula', async (c) => {
 
   if (!row) {
     return c.json({ error: 'Paciente no encontrado' }, 404);
+  }
+
+  if (!c.get('authUser')) {
+    return c.json({
+      id: row.id,
+      nombres: row.nombres,
+      cedula: row.cedula,
+      telefono: row.telefono,
+      sedeId: row.sede_id,
+    });
   }
 
   return c.json({
@@ -1051,27 +1333,38 @@ app.get('/api/pacientes/:id/radiografias', async (c) => {
     .bind(id)
     .all();
 
-  return c.json(
-    (res?.results || []).map((r: any) => ({
-      id: r.id,
-      pacienteId: r.paciente_id,
-      piezaFdi: r.pieza_fdi,
-      tipo: r.tipo || 'periapical_rvg',
-      r2StorageUrl: r.r2_storage_url,
-      imagenData: r.imagen_data,
-      observaciones: r.observaciones,
-      sha256Hash: r.sha256_hash || null,
-      selladoUtc: r.sellado_utc || r.fecha_toma,
-      doctorFirmante: r.doctor_firmante || 'Dra. María Alejandra Domínguez',
-      fechaToma: r.fecha_toma,
-    }))
+  const items = await Promise.all(
+    (res?.results || []).map(async (r: any) => {
+      let r2Url = r.r2_storage_url as string;
+      if (typeof r2Url === 'string' && r2Url.startsWith('/api/storage/r2/')) {
+        const rawKeyPart = r2Url.slice('/api/storage/r2/'.length).split('?')[0];
+        try {
+          r2Url = await signR2AccessUrl(decodeURIComponent(rawKeyPart), c.env);
+        } catch {}
+      }
+      return {
+        id: r.id,
+        pacienteId: r.paciente_id,
+        piezaFdi: r.pieza_fdi,
+        tipo: r.tipo || 'periapical_rvg',
+        r2StorageUrl: r2Url,
+        imagenData: r.imagen_data,
+        observaciones: r.observaciones,
+        sha256Hash: r.sha256_hash || null,
+        selladoUtc: r.sellado_utc || r.fecha_toma,
+        doctorFirmante: r.doctor_firmante || 'Dra. María Alejandra Domínguez',
+        fechaToma: r.fecha_toma,
+      };
+    })
   );
+
+  return c.json(items);
 });
 
 app.post('/api/pacientes/:id/radiografias', async (c) => {
   const db = c.env.DB;
-  const storage = c.env.STORAGE;
   const { id: pacienteId } = c.req.param();
+  const authUser = c.get('authUser');
 
   try {
     await ensureControlDataTables(db);
@@ -1080,43 +1373,30 @@ app.post('/api/pacientes/:id/radiografias', async (c) => {
     const tipoValido = ['periapical_rvg', 'panoramica', 'foto_intraoral'].includes(b.tipo)
       ? b.tipo
       : 'periapical_rvg';
-    const r2Key = `radiografias/${pacienteId}/${rxId}.jpg`;
-    let r2Url = b.r2StorageUrl || `r2://odontosalud-media/${r2Key}`;
+    const r2Key = typeof b.r2Key === 'string' && b.r2Key ? b.r2Key : `radiografias/${pacienteId}/${rxId}.jpg`;
+    let r2Url = typeof b.r2StorageUrl === 'string' && b.r2StorageUrl ? b.r2StorageUrl : `r2://odontosalud-media/${r2Key}`;
+    if (r2Url.startsWith('/api/storage/r2/')) {
+      r2Url = r2Url.split('?')[0];
+    }
     const observaciones = b.notasDiagnosticas || b.observaciones || 'Captura Sensor RVG 2.0 en sillón';
-    const doctorFirmante = b.doctorFirmante || 'Dra. María Alejandra Domínguez';
+    const doctorFirmante = authUser?.nombres || b.doctorFirmante || 'Dra. María Alejandra Domínguez';
     const selladoUtc = b.selladoUtc || new Date().toISOString();
-    const imagenData = b.imagenData || '';
+    const hasR2Url = typeof b.r2StorageUrl === 'string' && b.r2StorageUrl.startsWith('/api/storage/r2/');
+    const imagenData = hasR2Url ? null : b.imagenData || null;
+
+    if (!hasR2Url && typeof imagenData === 'string' && imagenData.length > 700_000) {
+      return c.json(
+        { success: false, error: 'Imagen excede límite sin streaming R2. Usa PUT /api/storage/r2.' },
+        413
+      );
+    }
 
     // Sello Forense SHA-256 (AGENTS.md §7.2)
     const sha256Hash =
       b.sha256Hash ||
       (await computeServerSha256(
-        `ODONTOSALUD-FORENSIC-V4|radiografia_rvg|${pacienteId}|${doctorFirmante}|${selladoUtc}|${imagenData}`
+        `ODONTOSALUD-FORENSIC-V4|radiografia_rvg|${pacienteId}|${doctorFirmante}|${selladoUtc}|${r2Url}|${imagenData || ''}`
       ));
-
-    // Si el bucket R2 (STORAGE) está activo, almacenar flujo en R2 con metadatos forenses
-    if (storage && imagenData) {
-      try {
-        const base64Clean = imagenData.includes(',') ? imagenData.split(',')[1] : imagenData;
-        const binaryStr = atob(base64Clean);
-        const bytes = new Uint8Array(binaryStr.length);
-        for (let i = 0; i < binaryStr.length; i++) {
-          bytes[i] = binaryStr.charCodeAt(i);
-        }
-        await storage.put(r2Key, bytes.buffer, {
-          httpMetadata: { contentType: 'image/jpeg' },
-          customMetadata: {
-            pacienteId,
-            sha256Hash,
-            selladoUtc,
-            doctorFirmante,
-          },
-        });
-        r2Url = `/api/storage/r2/${encodeURIComponent(r2Key)}`;
-      } catch (r2Err) {
-        console.warn('Fallback D1 para imagen RVG:', r2Err);
-      }
-    }
 
     await db
       .prepare(
@@ -1151,17 +1431,21 @@ app.post('/api/pacientes/:id/radiografias', async (c) => {
       sha256Hash,
     });
 
+    const signedUrl = r2Url.startsWith('/api/storage/r2/')
+      ? await signR2AccessUrl(decodeURIComponent(r2Url.slice('/api/storage/r2/'.length)), c.env)
+      : r2Url;
+
     return c.json({
       success: true,
       id: rxId,
-      r2StorageUrl: r2Url,
+      r2StorageUrl: signedUrl,
       sha256Hash,
       selladoUtc,
       fecha: selladoUtc,
     });
   } catch (err: any) {
     console.error('Error guardando radiografía:', err);
-    return c.json({ success: false, error: err?.message || String(err) }, 500);
+    return c.json({ success: false, error: 'Error al registrar radiografía clínica' }, 500);
   }
 });
 
@@ -1243,7 +1527,7 @@ app.get('/api/presupuestos/resumen', async (c) => {
       COALESCE(SUM(CASE WHEN pg.metodo NOT IN ('efectivo_usd', 'divisas_efectivo', 'efectivo_bs') THEN pg.monto_usd ELSE 0 END), 0) as digital_usd
     FROM pagos pg
     JOIN presupuestos pr ON pg.presupuesto_id = pr.id
-    WHERE date(pg.fecha_pago) = date('now') AND pr.sede_id = 'victoria'
+    WHERE date(pg.fecha_pago) = date('now', '-4 hours') AND pr.sede_id = 'victoria'
   `).bind(currentTasa).first();
 
   // Consulta por sede: Colonia Tovar
@@ -1255,7 +1539,7 @@ app.get('/api/presupuestos/resumen', async (c) => {
       COALESCE(SUM(CASE WHEN pg.metodo NOT IN ('efectivo_usd', 'divisas_efectivo', 'efectivo_bs') THEN pg.monto_usd ELSE 0 END), 0) as digital_usd
     FROM pagos pg
     JOIN presupuestos pr ON pg.presupuesto_id = pr.id
-    WHERE date(pg.fecha_pago) = date('now') AND pr.sede_id = 'tovar'
+    WHERE date(pg.fecha_pago) = date('now', '-4 hours') AND pr.sede_id = 'tovar'
   `).bind(currentTasa).first();
 
   // Presupuestos pendientes por cobrar en general
@@ -1378,9 +1662,19 @@ app.post('/api/presupuestos', async (c) => {
 
 // Registro de Pagos y Conciliación Multimoneda con Prevención de Doble Cobro, Sello SHA-256 y Foto Comprobante
 app.post('/api/presupuestos/cobro', async (c) => {
+  const denied = requireBillingAccess(c);
+  if (denied) return denied;
+
   const db = c.env.DB;
   await ensureControlDataTables(db);
-  const body = await c.req.json();
+
+  let body: any;
+  try {
+    body = await c.req.json();
+  } catch {
+    return c.json({ success: false, error: 'Payload JSON inválido para cobro' }, 400);
+  }
+
   const {
     presupuestoId,
     montoUsd,
@@ -1391,83 +1685,137 @@ app.post('/api/presupuestos/cobro', async (c) => {
     fotoComprobanteData,
     sha256Hash: clientHash,
     selladoUtc: clientUtc,
-  } = body;
+  } = body || {};
+
+  if (!presupuestoId || typeof presupuestoId !== 'string') {
+    return c.json({ success: false, error: 'presupuestoId es obligatorio' }, 400);
+  }
 
   const montoNum = Number(montoUsd);
   if (!montoNum || isNaN(montoNum) || montoNum <= 0) {
     return c.json({ success: false, error: 'El monto ingresado para el cobro debe ser mayor a 0' }, 400);
   }
 
-  // 1. Control estricto anti-duplicados por referencia bancaria (Pago Móvil, Punto de Venta, Transferencia)
+  // 1. Control estricto anti-duplicados global por referencia bancaria (Pago Móvil, Punto de Venta, Transferencia)
   const esEfectivo = metodo === 'efectivo_usd' || metodo === 'efectivo_bs' || metodo === 'divisas_efectivo';
-  if (referencia && referencia.trim() && !esEfectivo) {
-    const refClean = referencia.trim();
-    const existingPago: any = await db.prepare(`
-      SELECT id, monto_usd, fecha_pago FROM pagos
-      WHERE presupuesto_id = ? AND LOWER(TRIM(referencia)) = LOWER(?)
-    `).bind(presupuestoId, refClean).first();
+  const refClean = typeof referencia === 'string' ? referencia.trim() : '';
+  if (refClean && !esEfectivo) {
+    const existingPago: any = await db
+      .prepare(
+        `SELECT id, presupuesto_id, monto_usd, fecha_pago FROM pagos
+         WHERE LOWER(TRIM(referencia)) = LOWER(?)
+           AND metodo NOT IN ('efectivo_usd', 'efectivo_bs', 'divisas_efectivo')`
+      )
+      .bind(refClean)
+      .first();
 
     if (existingPago) {
-      return c.json({
-        success: false,
-        error: `Riesgo de cobro duplicado: La referencia bancaria "${refClean}" ya fue procesada para este presupuesto con el recibo ${existingPago.id}.`,
-        reciboExistenteId: existingPago.id,
-      }, 409);
+      return c.json(
+        {
+          success: false,
+          error: `Riesgo de cobro duplicado: La referencia bancaria "${refClean}" ya fue procesada en el recibo ${existingPago.id}.`,
+          reciboExistenteId: existingPago.id,
+        },
+        409
+      );
     }
   }
 
-  // 2. Obtener presupuesto actual
+  // 2. Obtener presupuesto actual y validar estado / saldo pendiente
   const pre: any = await db.prepare(`SELECT * FROM presupuestos WHERE id = ?`).bind(presupuestoId).first();
   if (!pre) {
     return c.json({ success: false, error: 'Presupuesto no encontrado en el sistema' }, 404);
   }
+  if (pre.estado === 'anulado') {
+    return c.json({ success: false, error: 'No se pueden registrar cobros en un presupuesto anulado' }, 400);
+  }
+  if (pre.estado === 'pagado') {
+    return c.json({ success: false, error: 'Este presupuesto ya se encuentra totalmente pagado' }, 409);
+  }
+
+  const totalUsd = Number(pre.monto_total_usd || 0);
+  const abonadoActual = Number(pre.monto_abonado_usd || 0);
+  const saldoPendiente = Number((totalUsd - abonadoActual).toFixed(2));
+  if (montoNum > saldoPendiente + 0.01) {
+    return c.json(
+      {
+        success: false,
+        error: `El monto ($${montoNum.toFixed(2)}) excede el saldo pendiente ($${saldoPendiente.toFixed(2)}).`,
+      },
+      400
+    );
+  }
 
   const pagoId = `PAG-${Date.now()}`;
-  const tasa = Number(tasaBcv) || 49.85;
-  const montoBs = montoNum * tasa;
+  const clientTasa = Number(tasaBcv);
+  let tasa = clientTasa;
+  if (!clientTasa || isNaN(clientTasa) || clientTasa <= 0) {
+    const tasaInfo = await getOrFetchBcvRate(db, c.env.CACHE);
+    tasa = tasaInfo.tasa;
+  }
+  const montoBs = Number((montoNum * tasa).toFixed(2));
   const tipo = tipoPago || 'completo';
   const selladoUtc = clientUtc || new Date().toISOString();
   const sha256Hash =
     clientHash ||
     (await computeServerSha256(
-      `ODONTOSALUD-FORENSIC-V4|comprobante_pago|${presupuestoId}|${montoNum}|${metodo}|${referencia || 'EFECTIVO'}|${selladoUtc}`
+      `ODONTOSALUD-FORENSIC-V4|comprobante_pago|${presupuestoId}|${montoNum}|${metodo}|${refClean || 'EFECTIVO'}|${selladoUtc}`
     ));
 
-  const nuevoAbonado = Number(pre.monto_abonado_usd || 0) + montoNum;
-  const totalUsd = Number(pre.monto_total_usd || 0);
+  const nuevoAbonado = Number((abonadoActual + montoNum).toFixed(2));
   const nuevoEstado = nuevoAbonado >= totalUsd ? 'pagado' : 'aprobado_parcial';
 
-  // Transacción atómica por lotes (env.DB.batch) según AGENTS.md §1
-  await db.batch([
-    db.prepare(`
-      INSERT INTO pagos (
-        id, presupuesto_id, monto_usd, monto_bs, tasa_bcv, metodo, referencia,
-        tipo_pago, foto_comprobante_data, sha256_hash, sellado_utc, estado
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'confirmado')
-    `).bind(
-      pagoId,
-      presupuestoId,
-      montoNum,
-      montoBs,
-      tasa,
-      metodo,
-      referencia ? referencia.trim() : '',
-      tipo,
-      fotoComprobanteData || null,
-      sha256Hash,
-      selladoUtc
-    ),
-    db.prepare(`
-      UPDATE presupuestos
-      SET monto_abonado_usd = ?, estado = ?
-      WHERE id = ?
-    `).bind(nuevoAbonado, nuevoEstado, presupuestoId),
-  ]);
+  // Transacción atómica por lotes (env.DB.batch) con incremento atómico SQL según AGENTS.md §1
+  try {
+    await db.batch([
+      db
+        .prepare(
+          `INSERT INTO pagos (
+            id, presupuesto_id, monto_usd, monto_bs, tasa_bcv, metodo, referencia,
+            tipo_pago, foto_comprobante_data, sha256_hash, sellado_utc, estado
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'confirmado')`
+        )
+        .bind(
+          pagoId,
+          presupuestoId,
+          montoNum,
+          montoBs,
+          tasa,
+          metodo,
+          refClean,
+          tipo,
+          fotoComprobanteData || null,
+          sha256Hash,
+          selladoUtc
+        ),
+      db
+        .prepare(
+          `UPDATE presupuestos
+           SET monto_abonado_usd = ROUND(COALESCE(monto_abonado_usd, 0) + ?, 2),
+               estado = CASE
+                 WHEN ROUND(COALESCE(monto_abonado_usd, 0) + ?, 2) >= ROUND(monto_total_usd, 2) THEN 'pagado'
+                 ELSE 'aprobado_parcial'
+               END
+           WHERE id = ? AND estado NOT IN ('anulado', 'pagado')`
+        )
+        .bind(montoNum, montoNum, presupuestoId),
+    ]);
+  } catch (err: any) {
+    const msg = String(err?.message || err);
+    if (msg.toLowerCase().includes('unique')) {
+      return c.json(
+        { success: false, error: 'Riesgo de cobro duplicado (restricción única de referencia bancaria).' },
+        409
+      );
+    }
+    throw err;
+  }
 
+  const actor = c.get('authUser')?.nombres || 'Caja Clínico-Financiera';
   await registrarAuditoria(db, {
     modulo: 'cobros',
     accion: nuevoEstado === 'pagado' ? 'LIQUIDACION_TOTAL_PRESUPUESTO' : 'ABONO_REGISTRADO_BOX',
-    actor: 'Caja Clínico-Financiera',
+    actor,
     sedeId: pre.sede_id || c.get('sedeId'),
     entidadId: pagoId,
     detalle: `Cobro ${pagoId} por $${montoNum.toFixed(2)} USD (Bs. ${montoBs.toFixed(2)}) en ${pre.codigo} [${metodo}]`,
@@ -1485,7 +1833,7 @@ app.post('/api/presupuestos/cobro', async (c) => {
     sha256Hash,
     selladoUtc,
     nuevoAbonadoUsd: nuevoAbonado,
-    saldoPendienteUsd: Math.max(0, totalUsd - nuevoAbonado),
+    saldoPendienteUsd: Math.max(0, Number((totalUsd - nuevoAbonado).toFixed(2))),
     estadoPresupuesto: nuevoEstado,
   });
 });
@@ -1595,24 +1943,51 @@ app.get('/api/cierres-diarios', async (c) => {
 });
 
 app.post('/api/cierres-diarios', async (c) => {
+  const denied = requireBillingAccess(c);
+  if (denied) return denied;
+
   const db = c.env.DB;
   await ensureControlDataTables(db);
   const body = await c.req.json();
   const sedeId = body.sedeId || 'ambas';
-  const fecha = body.fecha || new Date().toISOString().split('T')[0];
-  const tasaBcv = Number(body.tasaBcv) || 49.85;
-  const cerradoPor = body.cerradoPor || 'Recepción / Caja';
+  const fecha = normalizarFechaCitaIso(body.fecha);
+  const turno = (body.turno === 'manana' || body.turno === 'tarde' || body.turno === 'dia_completo')
+    ? body.turno
+    : 'dia_completo';
+
+  const existingCierre: any = await db
+    .prepare(`SELECT id FROM cierres_diarios WHERE sede_id = ? AND fecha = ? AND COALESCE(turno, 'dia_completo') = ?`)
+    .bind(sedeId, fecha, turno)
+    .first();
+  if (existingCierre) {
+    return c.json(
+      { success: false, error: `Ya existe un cierre registrado para ${sedeId} en la fecha ${fecha} (turno: ${turno}).` },
+      409
+    );
+  }
+
+  let tasaBcv = Number(body.tasaBcv);
+  if (!tasaBcv || isNaN(tasaBcv) || tasaBcv <= 0) {
+    const tasaInfo = await getOrFetchBcvRate(db, c.env.CACHE);
+    tasaBcv = tasaInfo.tasa;
+  }
+  const authUser = c.get('authUser');
+  const cerradoPor = authUser?.nombres || body.cerradoPor || 'Recepción / Caja';
   const observaciones = body.observaciones || 'Cierre de caja de la jornada';
 
-  // Obtener pagos del día especificado
-  const pagosHoy: any = await db.prepare(`
-    SELECT 
-      pg.*,
-      pr.sede_id as pr_sede_id
-    FROM pagos pg
-    LEFT JOIN presupuestos pr ON pg.presupuesto_id = pr.id
-    WHERE date(pg.fecha_pago) = date(?)
-  `).bind(fecha).all();
+  // Obtener pagos del día especificado filtrados por sede si no es consolidado ('ambas')
+  const pagosHoy: any = await db
+    .prepare(
+      `SELECT 
+        pg.*,
+        COALESCE(pr.sede_id, 'victoria') as pr_sede_id
+      FROM pagos pg
+      LEFT JOIN presupuestos pr ON pg.presupuesto_id = pr.id
+      WHERE date(pg.fecha_pago) = date(?)
+        AND (? = 'ambas' OR COALESCE(pr.sede_id, 'victoria') = ?)`
+    )
+    .bind(fecha, sedeId, sedeId)
+    .all();
 
   const lista = pagosHoy?.results || [];
   let totalUsd = 0;
@@ -1653,33 +2028,57 @@ app.post('/api/cierres-diarios', async (c) => {
 
   const cierreId = `CIE-${fecha}-${Date.now().toString().slice(-4)}`;
 
-  await db.prepare(`
-    INSERT INTO cierres_diarios (
-      id, sede_id, fecha, total_usd, total_bs, tasa_bcv,
-      total_victoria_usd, total_victoria_bs, total_tovar_usd, total_tovar_bs,
-      total_efectivo_usd, total_efectivo_bs, total_pago_movil_bs, total_punto_venta_bs, total_transferencia_bs,
-      cantidad_pagos, cerrado_por, observaciones
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).bind(
-    cierreId,
+  try {
+    await db
+      .prepare(
+        `INSERT INTO cierres_diarios (
+          id, sede_id, fecha, turno, total_usd, total_bs, tasa_bcv,
+          total_victoria_usd, total_victoria_bs, total_tovar_usd, total_tovar_bs,
+          total_efectivo_usd, total_efectivo_bs, total_pago_movil_bs, total_punto_venta_bs, total_transferencia_bs,
+          cantidad_pagos, cerrado_por, observaciones
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .bind(
+        cierreId,
+        sedeId,
+        fecha,
+        turno,
+        totalUsd,
+        totalBs,
+        tasaBcv,
+        totalVictoriaUsd,
+        totalVictoriaBs,
+        totalTovarUsd,
+        totalTovarBs,
+        totalEfectivoUsd,
+        totalEfectivoBs,
+        totalPagoMovilBs,
+        totalPuntoVentaBs,
+        totalTransferenciaBs,
+        lista.length,
+        cerradoPor,
+        observaciones
+      )
+      .run();
+  } catch (err: any) {
+    const msg = String(err?.message || err);
+    if (msg.toLowerCase().includes('unique')) {
+      return c.json(
+        { success: false, error: `Ya existe un cierre registrado para ${sedeId} en la fecha ${fecha} (${turno}).` },
+        409
+      );
+    }
+    throw err;
+  }
+
+  await registrarAuditoria(db, {
+    modulo: 'cierre_caja',
+    accion: 'CIERRE_DIARIO_REGISTRADO',
+    actor: cerradoPor,
     sedeId,
-    fecha,
-    totalUsd,
-    totalBs,
-    tasaBcv,
-    totalVictoriaUsd,
-    totalVictoriaBs,
-    totalTovarUsd,
-    totalTovarBs,
-    totalEfectivoUsd,
-    totalEfectivoBs,
-    totalPagoMovilBs,
-    totalPuntoVentaBs,
-    totalTransferenciaBs,
-    lista.length,
-    cerradoPor,
-    observaciones
-  ).run();
+    entidadId: cierreId,
+    detalle: `Cierre diario ${fecha} (${sedeId}): $${totalUsd.toFixed(2)} USD / Bs. ${totalBs.toFixed(2)} (${lista.length} pagos)`,
+  });
 
   const cierre = {
     id: cierreId,
@@ -1804,9 +2203,13 @@ app.get('/api/tasas/bcv', async (c) => {
 
 // 6. Endpoint para Modificación / Override Manual de Tasa por Administración
 app.post('/api/tasas/bcv', async (c) => {
+  const denied = requireRoles(c, ['superadmin', 'directora_clinica']);
+  if (denied) return denied;
+
   const db = c.env.DB;
   const cache = c.env.CACHE;
   const body = await c.req.json();
+  const actor = c.get('authUser')?.nombres || 'Administración OdontoSalud';
 
   if (body.resetearAutomatico) {
     // Volver a modo automático consultando en vivo
@@ -1815,6 +2218,14 @@ app.post('/api/tasas/bcv', async (c) => {
       .run();
 
     const nuevaTasa = await getOrFetchBcvRate(db, cache, true);
+    await registrarAuditoria(db, {
+      modulo: 'cobros',
+      accion: 'TASA_BCV_MODO_AUTOMATICO',
+      actor,
+      sedeId: c.get('sedeId'),
+      entidadId: 'bcv_usd',
+      detalle: `Tasa BCV restaurada a modo automático (${nuevaTasa.tasa} Bs/USD)`,
+    });
     return c.json({
       success: true,
       mensaje: 'Tasa restaurada al modo automático en línea BCV',
@@ -1828,7 +2239,7 @@ app.post('/api/tasas/bcv', async (c) => {
   }
 
   const motivo = body.motivo || 'Fijación por Administración de Sede';
-  const fijadoPor = body.fijadoPor || 'Administración OdontoSalud';
+  const fijadoPor = c.get('authUser')?.nombres || body.fijadoPor || 'Administración OdontoSalud';
   const fuente = `Manual (${fijadoPor}: ${motivo})`;
   const fechaActualizacion = new Date().toISOString();
 
@@ -1856,6 +2267,15 @@ app.post('/api/tasas/bcv', async (c) => {
     }
   }
 
+  await registrarAuditoria(db, {
+    modulo: 'cobros',
+    accion: 'TASA_BCV_OVERRIDE_MANUAL',
+    actor: fijadoPor,
+    sedeId: c.get('sedeId'),
+    entidadId: 'bcv_usd',
+    detalle: `Tasa BCV fijada manualmente en ${tasaNum} Bs/USD (${motivo})`,
+  });
+
   return c.json({
     success: true,
     tasa: tasaNum,
@@ -1866,9 +2286,16 @@ app.post('/api/tasas/bcv', async (c) => {
   });
 });
 
-// 7. Saneamiento Riguroso de Base de Datos y Prevención de Registros Duplicados
+// 7. Saneamiento Riguroso de Base de Datos (idempotente, se ejecuta una sola vez y NO sobrescribe ediciones reales en D1)
 async function sanearBaseDeDatos(db: D1Database) {
   try {
+    const yaAplicado = (await db
+      .prepare(`SELECT valor FROM configuracion_clinica WHERE clave = 'saneamiento_v4_aplicado'`)
+      .first()) as { valor?: string } | null;
+    if (yaAplicado?.valor === '1') {
+      return;
+    }
+
     // A. Eliminar referencias y citas de prueba basura
     await db.prepare(`DELETE FROM citas WHERE paciente_id = 'pac-1793413900848' OR paciente_id LIKE '%16762318%'`).run();
     await db.prepare(`DELETE FROM registro_tratamientos_realizados WHERE paciente_id = 'pac-1793413900848'`).run();
@@ -1911,85 +2338,25 @@ async function sanearBaseDeDatos(db: D1Database) {
     await db.prepare(`DELETE FROM pacientes WHERE id = 'pac-1793418048527'`).run();
     await db.prepare(`DELETE FROM registro_pacientes_reserva WHERE id = 'pac-1793418048527'`).run();
 
-    // D. Normalización y actualización de veracidad en pacientes clave
-    // 1. Raymond Gilbonio
-    await db.prepare(`
-      UPDATE pacientes SET 
-        cedula = 'V-16.762.319',
-        nombres = 'Raymond',
-        apellidos = 'Gilbonio',
-        sexo = 'Masculino',
-        fecha_nacimiento = '1982-10-15',
-        telefono = '04126841381',
-        email = 'raymond.gilbonio@odontosaludlv.com',
-        condicion_medica_id = 'med-1'
-      WHERE id = 'pac-raymond' OR REPLACE(REPLACE(cedula, '.', ''), '-', '') LIKE '%16762319%'
-    `).run();
-
-    // 2. Carlos Mendoza (Corrección de sexo a Masculino)
-    await db.prepare(`
-      UPDATE pacientes SET 
-        cedula = 'V-17.654.321',
-        nombres = 'Carlos',
-        apellidos = 'Mendoza',
-        sexo = 'Masculino',
-        fecha_nacimiento = '1988-04-12',
-        telefono = '+58 412-1234567',
-        email = 'carlos.mendoza@email.com',
-        condicion_medica_id = 'ninguna'
-      WHERE id = 'pac-carlos' OR REPLACE(REPLACE(cedula, '.', ''), '-', '') LIKE '%17654321%'
-    `).run();
-
-    // 3. Marcos Ramos (Corrección de sexo a Masculino)
-    await db.prepare(`
-      UPDATE pacientes SET 
-        cedula = 'V-22.113.890',
-        nombres = 'Marcos',
-        apellidos = 'Ramos',
-        sexo = 'Masculino',
-        fecha_nacimiento = '1998-11-05',
-        telefono = '+58 424-7890123',
-        email = 'marcos.ramos@email.com',
-        condicion_medica_id = 'ninguna'
-      WHERE id = 'pac-marcos' OR REPLACE(REPLACE(cedula, '.', ''), '-', '') LIKE '%22113890%'
-    `).run();
-
-    // 4. Patricia Velásquez
-    await db.prepare(`
-      UPDATE pacientes SET 
-        cedula = 'V-19.845.221',
-        nombres = 'Patricia',
-        apellidos = 'Velásquez',
-        sexo = 'Femenino',
-        fecha_nacimiento = '1992-09-24',
-        telefono = '+58 414-5550921',
-        email = 'patricia.v@email.com',
-        condicion_medica_id = 'ninguna'
-      WHERE id = 'pac-patricia' OR REPLACE(REPLACE(cedula, '.', ''), '-', '') LIKE '%19845221%'
-    `).run();
-
-    // 5. Dra. María Alejandra Domínguez
-    await db.prepare(`
-      UPDATE pacientes SET 
-        cedula = 'V-20.266.565',
-        sexo = 'Femenino',
-        fecha_nacimiento = '1987-12-19',
-        telefono = '04128365687',
-        email = 'Marialedh2021@gmail.com',
-        condicion_medica_id = 'ninguna'
-      WHERE REPLACE(REPLACE(cedula, '.', ''), '-', '') LIKE '%20266565%'
-    `).run();
-
-    // 6. Elena Blanco
-    await db.prepare(`
-      UPDATE pacientes SET 
-        cedula = 'V-25.115.894',
-        sexo = 'Femenino',
-        fecha_nacimiento = '1995-05-18',
-        email = 'elena.blanco@gmail.com',
-        condicion_medica_id = 'ninguna'
-      WHERE REPLACE(REPLACE(cedula, '.', ''), '-', '') LIKE '%25115894%'
-    `).run();
+    // D. Relleno seguro SOLO si faltan campos base (nunca sobrescribir ediciones hechas en #Data)
+    const seedPatches: Array<[string, string, string, string, string, string, string, string]> = [
+      ['pac-raymond', 'V-16.762.319', 'Raymond', 'Gilbonio', 'Masculino', '1982-10-15', '04126841381', 'raymond.gilbonio@odontosaludlv.com'],
+      ['pac-carlos', 'V-17.654.321', 'Carlos', 'Mendoza', 'Masculino', '1988-04-12', '+58 412-1234567', 'carlos.mendoza@email.com'],
+      ['pac-marcos', 'V-22.113.890', 'Marcos', 'Ramos', 'Masculino', '1998-11-05', '+58 424-7890123', 'marcos.ramos@email.com'],
+      ['pac-patricia', 'V-19.845.221', 'Patricia', 'Velásquez', 'Femenino', '1992-09-24', '+58 414-5550921', 'patricia.v@email.com'],
+    ];
+    for (const [id, ced, nom, ape, sex, fnac, tel, eml] of seedPatches) {
+      await db.prepare(`
+        UPDATE pacientes SET
+          sexo = COALESCE(NULLIF(TRIM(sexo), ''), ?),
+          fecha_nacimiento = COALESCE(NULLIF(TRIM(fecha_nacimiento), ''), ?),
+          telefono = COALESCE(NULLIF(TRIM(telefono), ''), ?),
+          email = COALESCE(NULLIF(TRIM(email), ''), ?),
+          nombres = COALESCE(NULLIF(TRIM(nombres), ''), ?),
+          apellidos = COALESCE(NULLIF(TRIM(apellidos), ''), ?)
+        WHERE id = ? OR cedula = ?
+      `).bind(sex, fnac, tel, eml, nom, ape, id, ced).run();
+    }
 
     // Sincronizar también registro_pacientes_reserva
     await db.prepare(`
@@ -2034,6 +2401,12 @@ async function sanearBaseDeDatos(db: D1Database) {
       ('pre-raymond-01', 'PRE-2026-003', 'pac-raymond', 'victoria', 250.0, 100.0, 49.85, 'Evaluación Integral RVG + Corona Estética Zirconio', 'aprobado_parcial'),
       ('pre-marcos-01', 'PRE-2026-004', 'pac-marcos', 'victoria', 60.0, 60.0, 49.85, 'Tratamiento Ortodoncia Brackets MBT Mensualidad #4', 'pagado'),
       ('pre-mariale-01', 'PRE-2026-005', 'pac-1793421420156', 'victoria', 45.0, 0.0, 49.85, 'Profilaxis Ultrasónica & Pulido Coronario', 'en_espera')
+    `).run();
+
+    await db.prepare(`
+      INSERT INTO configuracion_clinica (clave, valor)
+      VALUES ('saneamiento_v4_aplicado', '1')
+      ON CONFLICT(clave) DO UPDATE SET valor = '1', updated_at = CURRENT_TIMESTAMP
     `).run();
   } catch (err) {
     console.error('Error durante saneamiento de base de datos:', err);
@@ -2611,7 +2984,705 @@ async function _initControlDataTablesInternal(db: D1Database) {
   } catch (err) {
     console.error('Error inicializando configuraciones_sedes:', err);
   }
+
+  // 11. Tabla D1 de Usuarios del Sistema y Control RBAC (Sin PINs en texto plano)
+  await db
+    .prepare(
+      `CREATE TABLE IF NOT EXISTS usuarios_sistema (
+        id TEXT PRIMARY KEY,
+        nombres TEXT NOT NULL,
+        cedula TEXT UNIQUE NOT NULL,
+        email TEXT UNIQUE NOT NULL,
+        telefono TEXT,
+        rol TEXT NOT NULL,
+        sede_asignada TEXT DEFAULT 'victoria',
+        pin_hash TEXT NOT NULL,
+        pin_salt TEXT NOT NULL,
+        avatar TEXT,
+        activo INTEGER DEFAULT 1,
+        permisos_modulos TEXT NOT NULL,
+        ultimo_acceso TEXT,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+      )`
+    )
+    .run();
+
+  try {
+    const usrCount = (await db.prepare(`SELECT COUNT(*) AS total FROM usuarios_sistema`).first()) as any;
+    if (usrCount && Number(usrCount.total) === 0) {
+      const seedUsers: Array<{
+        id: string;
+        nombres: string;
+        cedula: string;
+        email: string;
+        telefono: string;
+        rol: RolUsuarioSistema;
+        sedeAsignada: string;
+        pin: string;
+        permisos: string[];
+        ultimoAcceso: string;
+      }> = [
+        {
+          id: 'usr-1',
+          nombres: 'Dra. María Alejandra Domínguez Hernández',
+          cedula: 'V-14.376.191',
+          email: 'mariadominguez1911@gmail.com',
+          telefono: '+58 424-3119937',
+          rol: 'directora_clinica',
+          sedeAsignada: 'ambas',
+          pin: '1911',
+          permisos: ['dashboard', 'agenda', 'coordinacion', 'odontograma', 'cobros', 'data', 'superadmin', 'reserva'],
+          ultimoAcceso: 'Hoy • Sesión Activa',
+        },
+        {
+          id: 'usr-2',
+          nombres: 'Od. Julianny Rebolledo',
+          cedula: 'V-29.882.418',
+          email: 'rebolledojulianny@gmail.com',
+          telefono: '+58 412-8941313',
+          rol: 'odontologo',
+          sedeAsignada: 'ambas',
+          pin: '2418',
+          permisos: ['dashboard', 'agenda', 'coordinacion', 'odontograma', 'reserva'],
+          ultimoAcceso: 'Hoy • Sede La Victoria',
+        },
+        {
+          id: 'usr-3',
+          nombres: 'Od. Sandra Carreño',
+          cedula: 'V-29.744.716',
+          email: 'carrenosandra254@gmail.com',
+          telefono: '+58 412-0396608',
+          rol: 'odontologo',
+          sedeAsignada: 'tovar',
+          pin: '4716',
+          permisos: ['dashboard', 'agenda', 'coordinacion', 'odontograma', 'reserva'],
+          ultimoAcceso: 'Hoy • Sede Colonia Tovar',
+        },
+        {
+          id: 'usr-4',
+          nombres: 'Hig. Karla Méndez',
+          cedula: 'V-24.119.832',
+          email: 'karla.mendez@odontosalud.ve',
+          telefono: '+58 412-4419021',
+          rol: 'higienista',
+          sedeAsignada: 'victoria',
+          pin: '9832',
+          permisos: ['dashboard', 'agenda', 'coordinacion', 'odontograma'],
+          ultimoAcceso: 'Ayer • Esterilización & Box 01',
+        },
+        {
+          id: 'usr-5',
+          nombres: 'Hig. Daniela Rojas',
+          cedula: 'V-26.401.550',
+          email: 'daniela.rojas@odontosalud.ve',
+          telefono: '+58 414-3328109',
+          rol: 'higienista',
+          sedeAsignada: 'tovar',
+          pin: '1550',
+          permisos: ['dashboard', 'agenda', 'coordinacion', 'odontograma', 'cobros'],
+          ultimoAcceso: 'Ayer • Recepción & Asistencia',
+        },
+        {
+          id: 'usr-6',
+          nombres: 'Ing. Gobernanza SIGMA (SuperAdmin)',
+          cedula: 'V-15.880.001',
+          email: 'admin@odontosalud.ve',
+          telefono: '+58 412-3445491',
+          rol: 'superadmin',
+          sedeAsignada: 'ambas',
+          pin: '2026',
+          permisos: ['dashboard', 'agenda', 'coordinacion', 'odontograma', 'cobros', 'data', 'superadmin', 'reserva'],
+          ultimoAcceso: 'Hoy • Telemetría Edge',
+        },
+        {
+          id: 'usr-7',
+          nombres: 'Recepción & Caja (Prueba)',
+          cedula: 'V-99.000.007',
+          email: 'recepcion@odontosalud.ve',
+          telefono: '+58 412-0000007',
+          rol: 'recepcion',
+          sedeAsignada: 'ambas',
+          pin: '0000',
+          permisos: ['dashboard', 'agenda', 'coordinacion', 'cobros', 'reserva'],
+          ultimoAcceso: 'Cuenta de Prueba • Recepción',
+        },
+      ];
+
+      for (const u of seedUsers) {
+        const { hashHex, saltHex } = await hashPinPbkdf2(u.pin);
+        await db
+          .prepare(
+            `INSERT OR IGNORE INTO usuarios_sistema (
+              id, nombres, cedula, email, telefono, rol, sede_asignada,
+              pin_hash, pin_salt, avatar, activo, permisos_modulos, ultimo_acceso
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 1, ?, ?)`
+          )
+          .bind(
+            u.id,
+            u.nombres,
+            u.cedula,
+            u.email,
+            u.telefono,
+            u.rol,
+            u.sedeAsignada,
+            hashHex,
+            saltHex,
+            JSON.stringify(u.permisos),
+            u.ultimoAcceso
+          )
+          .run();
+      }
+    } else if (usrCount && Number(usrCount.total) > 0) {
+      const hasRec = await db.prepare(`SELECT id FROM usuarios_sistema WHERE id = 'usr-7'`).first();
+      if (!hasRec) {
+        const { hashHex, saltHex } = await hashPinPbkdf2('0000');
+        await db
+          .prepare(
+            `INSERT OR IGNORE INTO usuarios_sistema (
+              id, nombres, cedula, email, telefono, rol, sede_asignada,
+              pin_hash, pin_salt, avatar, activo, permisos_modulos, ultimo_acceso
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 1, ?, ?)`
+          )
+          .bind(
+            'usr-7',
+            'Recepción & Caja (Prueba)',
+            'V-99.000.007',
+            'recepcion@odontosalud.ve',
+            '+58 412-0000007',
+            'recepcion',
+            'ambas',
+            hashHex,
+            saltHex,
+            JSON.stringify(['dashboard', 'agenda', 'coordinacion', 'cobros', 'reserva']),
+            'Cuenta de Prueba • Recepción'
+          )
+          .run();
+      }
+    }
+  } catch (err) {
+    console.warn('Advertencia inicializando usuarios_sistema:', err);
+  }
+
+  // 12. Índices únicos financieros para prevención de doble cobro y doble cierre diario
+  try {
+    await db
+      .prepare(
+        `CREATE UNIQUE INDEX IF NOT EXISTS idx_pagos_referencia_unique
+         ON pagos(LOWER(TRIM(referencia)))
+         WHERE referencia IS NOT NULL
+           AND TRIM(referencia) != ''
+           AND metodo NOT IN ('efectivo_usd', 'efectivo_bs', 'divisas_efectivo')`
+      )
+      .run();
+  } catch (err) {
+    console.warn('No se pudo crear índice único idx_pagos_referencia_unique (posibles datos previos duplicados):', err);
+  }
+
+  try {
+    await db.prepare(`ALTER TABLE cierres_diarios ADD COLUMN turno TEXT DEFAULT 'dia_completo'`).run();
+  } catch (_) {}
+
+  try {
+    await db.prepare(`DROP INDEX IF EXISTS idx_cierres_sede_fecha_unique`).run();
+    await db
+      .prepare(
+        `CREATE UNIQUE INDEX IF NOT EXISTS idx_cierres_sede_fecha_turno_unique
+         ON cierres_diarios(sede_id, fecha, turno)`
+      )
+      .run();
+  } catch (err) {
+    console.warn('No se pudo actualizar índice único idx_cierres_sede_fecha_turno_unique:', err);
+  }
 }
+
+// =========================================================================
+// 7B. AUTENTICACIÓN EN EL BORDE (JWT jose + PBKDF2 + KV + RBAC) Y CATÁLOGO PÚBLICO
+// =========================================================================
+function mapUsuarioDbRow(r: any) {
+  let permisos: string[] = ['dashboard'];
+  try {
+    const parsed = JSON.parse(r.permisos_modulos || '["dashboard"]');
+    if (Array.isArray(parsed)) permisos = parsed.filter((p) => typeof p === 'string');
+  } catch {}
+  return {
+    id: r.id,
+    nombres: r.nombres,
+    cedula: r.cedula,
+    email: r.email,
+    telefono: r.telefono || '',
+    rol: r.rol as RolUsuarioSistema,
+    sedeAsignada: r.sede_asignada || 'victoria',
+    avatar: r.avatar || undefined,
+    activo: Boolean(r.activo),
+    permisosModulos: permisos,
+    ultimoAcceso: r.ultimo_acceso || undefined,
+  };
+}
+
+app.get('/api/auth/profiles', async (c) => {
+  const db = c.env.DB;
+  await ensureControlDataTables(db);
+  const res: any = await db
+    .prepare(
+      `SELECT id, nombres, cedula, rol, sede_asignada, avatar
+       FROM usuarios_sistema
+       WHERE activo = 1
+       ORDER BY id ASC`
+    )
+    .all();
+
+  return c.json({
+    success: true,
+    profiles: (res?.results || []).map((r: any) => ({
+      id: r.id,
+      nombres: r.nombres,
+      cedula: r.cedula,
+      rol: r.rol,
+      sedeAsignada: r.sede_asignada || 'victoria',
+      avatar: r.avatar || undefined,
+    })),
+  });
+});
+
+app.post('/api/auth/login', async (c) => {
+  const db = c.env.DB;
+  const cache = c.env.CACHE;
+  await ensureControlDataTables(db);
+
+  let body: any;
+  try {
+    body = await c.req.json();
+  } catch {
+    return c.json({ success: false, error: 'Payload inválido' }, 400);
+  }
+
+  const identificador = String(body?.identificador || '').trim();
+  const pin = String(body?.pin || '').trim();
+  if (!identificador || !pin) {
+    return c.json({ success: false, error: 'Ingresa tu cédula/correo y PIN clínico.' }, 400);
+  }
+
+  const clientIp = c.req.header('cf-connecting-ip') || c.req.header('x-forwarded-for') || '127.0.0.1';
+  const idNorm = identificador.toLowerCase().replace(/[^a-z0-9@.]/g, '');
+  const loginRlKey = `login_rl:${clientIp}:${idNorm}`;
+
+  if (cache) {
+    try {
+      const fails = Number((await cache.get(loginRlKey)) || '0');
+      if (fails >= 10) {
+        return c.json(
+          { success: false, error: 'Demasiados intentos fallidos. Espera 5 minutos antes de reintentar.' },
+          429
+        );
+      }
+    } catch {}
+  }
+
+  const cleanDigits = identificador.replace(/[^0-9]/g, '');
+  const cleanLower = identificador.toLowerCase();
+
+  const row: any = await db
+    .prepare(
+      `SELECT * FROM usuarios_sistema
+       WHERE LOWER(email) = ?
+          OR (? != '' AND REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(LOWER(cedula), '.', ''), '-', ''), 'v', ''), 'e', ''), ' ', '') = ?)
+       LIMIT 1`
+    )
+    .bind(cleanLower, cleanDigits, cleanDigits)
+    .first();
+
+  if (!row) {
+    if (cache) {
+      try {
+        const prev = Number((await cache.get(loginRlKey)) || '0');
+        await cache.put(loginRlKey, String(prev + 1), { expirationTtl: 300 });
+      } catch {}
+    }
+    return c.json({ success: false, error: 'Credenciales inválidas. Verifica cédula, correo y PIN.' }, 401);
+  }
+
+  if (!row.activo) {
+    return c.json(
+      { success: false, error: `El acceso clínico para ${row.nombres} se encuentra suspendido.` },
+      403
+    );
+  }
+
+  const pinOk = await verifyPinPbkdf2(pin, row.pin_hash, row.pin_salt);
+  if (!pinOk) {
+    if (cache) {
+      try {
+        const prev = Number((await cache.get(loginRlKey)) || '0');
+        await cache.put(loginRlKey, String(prev + 1), { expirationTtl: 300 });
+      } catch {}
+    }
+    return c.json({ success: false, error: 'PIN o contraseña clínica incorrecta.' }, 401);
+  }
+
+  if (cache) {
+    try {
+      await cache.delete(loginRlKey);
+    } catch {}
+  }
+
+  const user = mapUsuarioDbRow(row);
+  const jti = `ses-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`;
+  const token = await signAuthJwt(
+    {
+      sub: user.id,
+      jti,
+      nombres: user.nombres,
+      cedula: user.cedula,
+      email: user.email,
+      rol: user.rol,
+      sedeAsignada: user.sedeAsignada,
+      permisosModulos: user.permisosModulos,
+    },
+    c.env
+  );
+
+  const accesoLabel = `Hoy • ${new Date().toISOString().slice(11, 16)} UTC`;
+  try {
+    await db
+      .prepare(`UPDATE usuarios_sistema SET ultimo_acceso = ? WHERE id = ?`)
+      .bind(accesoLabel, user.id)
+      .run();
+  } catch {}
+
+  if (cache) {
+    try {
+      await cache.put(
+        `session:${jti}`,
+        JSON.stringify({ userId: user.id, rol: user.rol, sede: user.sedeAsignada }),
+        { expirationTtl: 43200 }
+      );
+    } catch {}
+  }
+
+  await registrarAuditoria(db, {
+    modulo: 'seguridad_forense',
+    accion: 'LOGIN_EXITOSO',
+    actor: user.nombres,
+    sedeId: c.get('sedeId'),
+    entidadId: user.id,
+    detalle: `Inicio de sesión autenticado con JWT Edge (${user.rol})`,
+    ipCliente: clientIp,
+  });
+
+  return c.json({
+    success: true,
+    token,
+    user: { ...user, ultimoAcceso: accesoLabel },
+  });
+});
+
+app.get('/api/auth/me', async (c) => {
+  const authUser = c.get('authUser');
+  if (!authUser) {
+    return c.json({ success: false, error: 'No autenticado' }, 401);
+  }
+  const db = c.env.DB;
+  await ensureControlDataTables(db);
+  const row: any = await db.prepare(`SELECT * FROM usuarios_sistema WHERE id = ?`).bind(authUser.sub).first();
+  if (!row || !row.activo) {
+    return c.json({ success: false, error: 'Usuario inválido o suspendido' }, 401);
+  }
+  return c.json({ success: true, user: mapUsuarioDbRow(row) });
+});
+
+app.post('/api/auth/logout', async (c) => {
+  const authUser = c.get('authUser');
+  if (!authUser) {
+    return c.json({ success: false, error: 'No autenticado' }, 401);
+  }
+  const cache = c.env.CACHE;
+  if (cache) {
+    try {
+      await cache.put(`revoked:${authUser.jti}`, '1', { expirationTtl: 43200 });
+      await cache.delete(`session:${authUser.jti}`);
+    } catch {}
+  }
+  await registrarAuditoria(c.env.DB, {
+    modulo: 'seguridad_forense',
+    accion: 'LOGOUT_SESION',
+    actor: authUser.nombres,
+    sedeId: c.get('sedeId'),
+    entidadId: authUser.sub,
+    detalle: `Cierre de sesión y revocación de JWT (${authUser.jti})`,
+  });
+  return c.json({ success: true });
+});
+
+app.get('/api/auth/usuarios', async (c) => {
+  const denied = requireRoles(c, ['superadmin', 'directora_clinica']);
+  if (denied) return denied;
+  const db = c.env.DB;
+  await ensureControlDataTables(db);
+  const res: any = await db.prepare(`SELECT * FROM usuarios_sistema ORDER BY created_at ASC`).all();
+  return c.json({
+    success: true,
+    usuarios: (res?.results || []).map(mapUsuarioDbRow),
+  });
+});
+
+app.post('/api/auth/usuarios', async (c) => {
+  const denied = requireRoles(c, ['superadmin', 'directora_clinica']);
+  if (denied) return denied;
+  const db = c.env.DB;
+  await ensureControlDataTables(db);
+
+  const b = await c.req.json();
+  if (!b?.nombres || !b?.cedula || !b?.email) {
+    return c.json({ success: false, error: 'nombres, cedula y email son obligatorios' }, 400);
+  }
+
+  const id = b.id || `usr-${Date.now()}`;
+  const existing: any = await db.prepare(`SELECT * FROM usuarios_sistema WHERE id = ?`).bind(id).first();
+  const rawPin = typeof b.pinAcceso === 'string' ? b.pinAcceso.trim() : '';
+
+  if (!existing && rawPin.length < 4) {
+    return c.json({ success: false, error: 'El PIN clínico debe tener al menos 4 caracteres' }, 400);
+  }
+
+  let pinHash = existing?.pin_hash || '';
+  let pinSalt = existing?.pin_salt || '';
+  if (rawPin.length >= 4) {
+    const hashed = await hashPinPbkdf2(rawPin);
+    pinHash = hashed.hashHex;
+    pinSalt = hashed.saltHex;
+  }
+
+  const permisos = Array.isArray(b.permisosModulos) && b.permisosModulos.length > 0 ? b.permisosModulos : ['dashboard'];
+  const { canonical: cedulaCanonica } = formatearCedulaVenezolana(b.cedula);
+
+  await db
+    .prepare(
+      `INSERT INTO usuarios_sistema (
+        id, nombres, cedula, email, telefono, rol, sede_asignada,
+        pin_hash, pin_salt, avatar, activo, permisos_modulos, ultimo_acceso
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        nombres = excluded.nombres,
+        cedula = excluded.cedula,
+        email = excluded.email,
+        telefono = excluded.telefono,
+        rol = excluded.rol,
+        sede_asignada = excluded.sede_asignada,
+        pin_hash = excluded.pin_hash,
+        pin_salt = excluded.pin_salt,
+        avatar = COALESCE(excluded.avatar, usuarios_sistema.avatar),
+        activo = excluded.activo,
+        permisos_modulos = excluded.permisos_modulos`
+    )
+    .bind(
+      id,
+      String(b.nombres).trim(),
+      cedulaCanonica,
+      String(b.email).trim().toLowerCase(),
+      String(b.telefono || '').trim(),
+      b.rol || 'odontologo',
+      b.sedeAsignada || 'victoria',
+      pinHash,
+      pinSalt,
+      b.avatar || null,
+      b.activo === false ? 0 : 1,
+      JSON.stringify(permisos),
+      existing ? existing.ultimo_acceso : 'Recién registrado'
+    )
+    .run();
+
+  const saved: any = await db.prepare(`SELECT * FROM usuarios_sistema WHERE id = ?`).bind(id).first();
+  await registrarAuditoria(db, {
+    modulo: 'seguridad_forense',
+    accion: existing ? 'USUARIO_RBAC_ACTUALIZADO' : 'USUARIO_RBAC_CREADO',
+    actor: c.get('authUser')?.nombres || 'SuperAdmin',
+    sedeId: c.get('sedeId'),
+    entidadId: id,
+    detalle: `${existing ? 'Actualizado' : 'Creado'} usuario ${b.nombres} (${b.rol || 'odontologo'})`,
+  });
+
+  return c.json({ success: true, user: mapUsuarioDbRow(saved) });
+});
+
+app.patch('/api/auth/usuarios/:id/estado', async (c) => {
+  const denied = requireRoles(c, ['superadmin', 'directora_clinica']);
+  if (denied) return denied;
+  const db = c.env.DB;
+  await ensureControlDataTables(db);
+  const { id } = c.req.param();
+  const body = await c.req.json();
+  const activo = body?.activo ? 1 : 0;
+
+  if (id === c.get('authUser')?.sub && activo === 0) {
+    return c.json({ success: false, error: 'No puedes suspender tu propia sesión activa.' }, 400);
+  }
+
+  await db.prepare(`UPDATE usuarios_sistema SET activo = ? WHERE id = ?`).bind(activo, id).run();
+  await registrarAuditoria(db, {
+    modulo: 'seguridad_forense',
+    accion: activo ? 'USUARIO_REACTIVADO' : 'USUARIO_SUSPENDIDO',
+    actor: c.get('authUser')?.nombres || 'SuperAdmin',
+    sedeId: c.get('sedeId'),
+    entidadId: id,
+    detalle: `Estado de acceso de usuario ${id} cambiado a ${activo ? 'activo' : 'suspendido'}`,
+  });
+
+  return c.json({ success: true, id, activo: Boolean(activo) });
+});
+
+app.delete('/api/auth/usuarios/:id', async (c) => {
+  const denied = requireRoles(c, ['superadmin', 'directora_clinica']);
+  if (denied) return denied;
+  const db = c.env.DB;
+  await ensureControlDataTables(db);
+  const { id } = c.req.param();
+
+  if (id === c.get('authUser')?.sub) {
+    return c.json({ success: false, error: 'No puedes eliminar tu propio usuario activo.' }, 400);
+  }
+
+  const admins: any = await db
+    .prepare(
+      `SELECT COUNT(*) AS total FROM usuarios_sistema
+       WHERE activo = 1 AND rol IN ('superadmin', 'directora_clinica') AND id != ?`
+    )
+    .bind(id)
+    .first();
+  if (!admins || Number(admins.total) < 1) {
+    return c.json({ success: false, error: 'Debe permanecer al menos un administrador activo.' }, 400);
+  }
+
+  await db.prepare(`DELETE FROM usuarios_sistema WHERE id = ?`).bind(id).run();
+  await registrarAuditoria(db, {
+    modulo: 'seguridad_forense',
+    accion: 'USUARIO_RBAC_ELIMINADO',
+    actor: c.get('authUser')?.nombres || 'SuperAdmin',
+    sedeId: c.get('sedeId'),
+    entidadId: id,
+    detalle: `Usuario ${id} eliminado del padrón RBAC`,
+  });
+
+  return c.json({ success: true, id });
+});
+
+app.get('/api/public/reserva-catalogo', async (c) => {
+  const db = c.env.DB;
+  await ensureControlDataTables(db);
+
+  const [odontologosRes, tratamientosRes, condicionesRes, citasRes]: any = await Promise.all([
+    db.prepare(`SELECT * FROM staff_odontologos ORDER BY updated_at DESC`).all(),
+    db.prepare(`SELECT * FROM catalogo_tratamientos WHERE activo = 1 ORDER BY codigo ASC`).all(),
+    db.prepare(`SELECT * FROM catalogo_condiciones_medicas WHERE activo = 1 ORDER BY codigo_cie ASC`).all(),
+    db
+      .prepare(
+        `SELECT id, sede_id, doctor_nombre, box_numero, fecha_cita, hora_inicio, estado
+         FROM citas
+         WHERE estado IN ('pendiente', 'confirmada', 'en_sillon')
+         ORDER BY fecha_cita DESC, hora_inicio ASC`
+      )
+      .all(),
+  ]);
+
+  return c.json({
+    odontologos: (odontologosRes?.results || []).map((r: any) => {
+      let diasVictoria: string[] = [];
+      let diasTovar: string[] = [];
+      try {
+        if (r.dias_victoria) diasVictoria = JSON.parse(r.dias_victoria);
+      } catch {}
+      try {
+        if (r.dias_tovar) diasTovar = JSON.parse(r.dias_tovar);
+      } catch {}
+      return {
+        id: r.id,
+        nombres: r.nombres,
+        cov: r.cov,
+        especialidad: r.especialidad,
+        sedeId: r.sede_id,
+        boxAsignado: Number(r.box_asignado || 1),
+        turno: r.turno,
+        estado: r.estado,
+        diasVictoria,
+        diasTovar,
+        avatar: r.avatar || undefined,
+      };
+    }),
+    tratamientos: (tratamientosRes?.results || []).map((r: any) => ({
+      id: r.id,
+      codigo: r.codigo,
+      nombre: r.nombre,
+      categoria: r.categoria,
+      descripcion: r.descripcion,
+      duracionMinutos: Number(r.duracion_minutos),
+      costoUsd: Number(r.costo_usd),
+      requiereRx: Boolean(r.requiere_rx),
+      activo: Boolean(r.activo),
+    })),
+    condicionesMedicas: (condicionesRes?.results || []).map((r: any) => ({
+      id: r.id,
+      codigoCie: r.codigo_cie,
+      nombre: r.nombre,
+      categoria: r.categoria,
+      nivelRiesgo: r.nivel_riesgo,
+      activo: Boolean(r.activo),
+    })),
+    citas: (citasRes?.results || []).map((r: any) => ({
+      id: r.id,
+      sedeId: r.sede_id,
+      doctorNombre: r.doctor_nombre,
+      boxNumero: Number(r.box_numero || 1),
+      fechaCita: r.fecha_cita,
+      horaInicio: r.hora_inicio,
+      estado: r.estado,
+    })),
+  });
+});
+
+app.post('/api/public/pacientes/autoregistro', async (c) => {
+  const db = c.env.DB;
+  await ensureControlDataTables(db);
+  const b = await c.req.json();
+  if (!b?.nombres || !b?.cedula) {
+    return c.json({ success: false, error: 'nombres y cedula son obligatorios' }, 400);
+  }
+  const { canonical: cedulaCanonica, cleanDigits } = formatearCedulaVenezolana(b.cedula);
+  const existing: any = await db
+    .prepare(
+      `SELECT id FROM pacientes
+       WHERE REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(LOWER(cedula), '.', ''), '-', ''), 'v', ''), 'e', ''), 'j', ''), 'g', ''), ' ', '') = ?
+       LIMIT 1`
+    )
+    .bind(cleanDigits)
+    .first();
+
+  const id = existing ? existing.id : b.id || `pac-${Date.now()}`;
+  const parts = String(b.nombres).trim().split(' ');
+  const nom = parts[0] || '';
+  const ape = parts.slice(1).join(' ') || '';
+
+  await db
+    .prepare(
+      `INSERT INTO pacientes (id, cedula, nombres, apellidos, telefono, email, sexo, fecha_nacimiento, condicion_medica_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         telefono = COALESCE(NULLIF(excluded.telefono, ''), pacientes.telefono),
+         email = COALESCE(NULLIF(excluded.email, ''), pacientes.email)`
+    )
+    .bind(
+      id,
+      cedulaCanonica,
+      nom,
+      ape,
+      b.telefono || '',
+      b.email || '',
+      b.sexo || 'Femenino',
+      b.fechaNacimiento || null,
+      b.condicionMedicaId || 'ninguna'
+    )
+    .run();
+
+  return c.json({ success: true, id, cedula: cedulaCanonica });
+});
 
 // Endpoints de Configuración Maestra de Sedes (Fuente de la Verdad OdontoSalud)
 app.get('/api/config/sedes', async (c) => {
@@ -2659,6 +3730,8 @@ app.get('/api/config/sedes', async (c) => {
 });
 
 app.put('/api/config/sedes/:id', async (c) => {
+  const denied = requireRoles(c, ['superadmin', 'directora_clinica']);
+  if (denied) return denied;
   const db = c.env.DB;
   await ensureControlDataTables(db);
   const { id } = c.req.param();
@@ -2880,6 +3953,8 @@ app.get('/api/control-data', async (c) => {
 });
 
 app.post('/api/control-data/odontologos', async (c) => {
+  const denied = requireRoles(c, ['superadmin', 'directora_clinica']);
+  if (denied) return denied;
   const db = c.env.DB;
   await ensureControlDataTables(db);
   const b = await c.req.json();
@@ -2946,6 +4021,8 @@ app.post('/api/control-data/odontologos', async (c) => {
 });
 
 app.delete('/api/control-data/odontologos/:id', async (c) => {
+  const denied = requireRoles(c, ['superadmin', 'directora_clinica']);
+  if (denied) return denied;
   const db = c.env.DB;
   await ensureControlDataTables(db);
   const { id } = c.req.param();
@@ -2954,6 +4031,8 @@ app.delete('/api/control-data/odontologos/:id', async (c) => {
 });
 
 app.post('/api/control-data/higienistas', async (c) => {
+  const denied = requireRoles(c, ['superadmin', 'directora_clinica']);
+  if (denied) return denied;
   const db = c.env.DB;
   await ensureControlDataTables(db);
   const b = await c.req.json();
@@ -3011,6 +4090,8 @@ app.post('/api/control-data/higienistas', async (c) => {
 });
 
 app.delete('/api/control-data/higienistas/:id', async (c) => {
+  const denied = requireRoles(c, ['superadmin', 'directora_clinica']);
+  if (denied) return denied;
   const db = c.env.DB;
   await ensureControlDataTables(db);
   const { id } = c.req.param();
@@ -3019,6 +4100,8 @@ app.delete('/api/control-data/higienistas/:id', async (c) => {
 });
 
 app.post('/api/control-data/tratamientos', async (c) => {
+  const denied = requireRoles(c, ['superadmin', 'directora_clinica']);
+  if (denied) return denied;
   const db = c.env.DB;
   await ensureControlDataTables(db);
   const b = await c.req.json();
@@ -3068,6 +4151,8 @@ app.post('/api/control-data/tratamientos', async (c) => {
 });
 
 app.delete('/api/control-data/tratamientos/:id', async (c) => {
+  const denied = requireRoles(c, ['superadmin', 'directora_clinica']);
+  if (denied) return denied;
   const db = c.env.DB;
   await ensureControlDataTables(db);
   const { id } = c.req.param();
@@ -3076,6 +4161,8 @@ app.delete('/api/control-data/tratamientos/:id', async (c) => {
 });
 
 app.post('/api/control-data/pacientes', async (c) => {
+  const denied = requireRoles(c, ['superadmin', 'directora_clinica', 'odontologo', 'higienista', 'recepcion']);
+  if (denied) return denied;
   const db = c.env.DB;
   await ensureControlDataTables(db);
   const b = await c.req.json();
@@ -3164,7 +4251,7 @@ app.post('/api/control-data/pacientes', async (c) => {
         b.fechaNacimiento || '',
         b.condicionMedicaId || 'ninguna',
         b.motivo || 'Consulta General',
-        b.fechaCita || new Date().toISOString().split('T')[0],
+        normalizarFechaCitaIso(b.fechaCita),
         b.horaInicio || '09:00 AM',
         b.doctorNombre || 'Dra. María Alejandra Domínguez',
         b.sedeId || 'victoria',
@@ -3178,6 +4265,8 @@ app.post('/api/control-data/pacientes', async (c) => {
 });
 
 app.delete('/api/control-data/pacientes/:id', async (c) => {
+  const denied = requireRoles(c, ['superadmin', 'directora_clinica']);
+  if (denied) return denied;
   const db = c.env.DB;
   await ensureControlDataTables(db);
   const { id } = c.req.param();
@@ -3187,6 +4276,8 @@ app.delete('/api/control-data/pacientes/:id', async (c) => {
 });
 
 app.post('/api/control-data/condiciones-medicas', async (c) => {
+  const denied = requireRoles(c, ['superadmin', 'directora_clinica']);
+  if (denied) return denied;
   const db = c.env.DB;
   await ensureControlDataTables(db);
   const b = await c.req.json();
@@ -3227,6 +4318,8 @@ app.post('/api/control-data/condiciones-medicas', async (c) => {
 });
 
 app.delete('/api/control-data/condiciones-medicas/:id', async (c) => {
+  const denied = requireRoles(c, ['superadmin', 'directora_clinica']);
+  if (denied) return denied;
   const db = c.env.DB;
   await ensureControlDataTables(db);
   const { id } = c.req.param();
@@ -3339,12 +4432,14 @@ app.get('/api/tratamientos-realizados/odontologo/:id', async (c) => {
     WHERE tr.odontologo_id = ?
   `;
 
+  const queryParams: any[] = [id];
   if (estado && (estado === 'pendiente' || estado === 'liquidado')) {
-    query += ` AND tr.estado_pago_honorario = '${estado}'`;
+    query += ` AND tr.estado_pago_honorario = ?`;
+    queryParams.push(estado);
   }
   query += ` ORDER BY tr.fecha_realizacion DESC`;
 
-  const results = await db.prepare(query).bind(id).all();
+  const results = await db.prepare(query).bind(...queryParams).all();
   const rows = (results.results || []) as any[];
 
   const totalProduccionUsd = rows.reduce((acc: number, r: any) => acc + (r.costoTotalUsd || 0), 0);
@@ -3413,15 +4508,18 @@ app.get('/api/tratamientos-realizados', async (c) => {
     WHERE 1=1
   `;
 
+  const queryParams: any[] = [];
   if (sedeId && sedeId !== 'ambas') {
-    query += ` AND tr.sede_id = '${sedeId}'`;
+    query += ` AND tr.sede_id = ?`;
+    queryParams.push(sedeId);
   }
   if (estado && (estado === 'pendiente' || estado === 'liquidado')) {
-    query += ` AND tr.estado_pago_honorario = '${estado}'`;
+    query += ` AND tr.estado_pago_honorario = ?`;
+    queryParams.push(estado);
   }
   query += ` ORDER BY tr.fecha_realizacion DESC LIMIT 100`;
 
-  const results = await db.prepare(query).all();
+  const results = await db.prepare(query).bind(...queryParams).all();
   return c.json({
     success: true,
     total: results.results?.length || 0,
@@ -3497,6 +4595,9 @@ app.post('/api/tratamientos-realizados', async (c) => {
 
 // PATCH /api/tratamientos-realizados/liquidar-lote
 app.patch('/api/tratamientos-realizados/liquidar-lote', async (c) => {
+  const denied = requireBillingAccess(c);
+  if (denied) return denied;
+
   const db = c.env.DB;
   await ensureControlDataTables(db);
   const b = await c.req.json();
@@ -3507,7 +4608,7 @@ app.patch('/api/tratamientos-realizados/liquidar-lote', async (c) => {
   }
 
   const referencia = b.referencia || `LIQ-${Date.now().toString().slice(-6)}`;
-  const fechaLiquidacion = b.fechaLiquidacion || new Date().toISOString().split('T')[0];
+  const fechaLiquidacion = normalizarFechaCitaIso(b.fechaLiquidacion);
   const comprobanteData = b.comprobanteData || null;
   const sha256Hash = b.sha256Hash || null;
 
@@ -3525,6 +4626,16 @@ app.patch('/api/tratamientos-realizados/liquidar-lote', async (c) => {
 
   await db.batch(stmts);
 
+  await registrarAuditoria(db, {
+    modulo: 'cobros',
+    accion: 'LIQUIDACION_HONORARIOS_LOTE',
+    actor: c.get('authUser')?.nombres || 'Caja / Dirección Clínica',
+    sedeId: c.get('sedeId'),
+    entidadId: referencia,
+    detalle: `Liquidados ${ids.length} honorarios profesionales (Ref: ${referencia})`,
+    sha256Hash: sha256Hash || undefined,
+  });
+
   return c.json({
     success: true,
     liquidados: ids.length,
@@ -3538,6 +4649,8 @@ app.patch('/api/tratamientos-realizados/liquidar-lote', async (c) => {
 
 // DELETE /api/tratamientos-realizados/:id
 app.delete('/api/tratamientos-realizados/:id', async (c) => {
+  const denied = requireRoles(c, ['superadmin', 'directora_clinica']);
+  if (denied) return denied;
   const db = c.env.DB;
   await ensureControlDataTables(db);
   const { id } = c.req.param();
@@ -3549,27 +4662,60 @@ app.delete('/api/tratamientos-realizados/:id', async (c) => {
 // 9. GOBERNANZA EDGE ZERO-SERVER: STREAMING R2, BATCH ATÓMICO, PALETAS Y TELEMETRÍA
 // =========================================================================
 
+const ALLOWED_R2_KEY_REGEX = /^(radiografias|comprobantes|avatares)\/[a-zA-Z0-9._/-]+$/;
+const ALLOWED_R2_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'application/pdf']);
+const MAX_R2_UPLOAD_BYTES = 5 * 1024 * 1024;
+
+function isValidR2Key(rawKey: string): boolean {
+  if (!rawKey || rawKey.includes('..') || rawKey.startsWith('/')) return false;
+  return ALLOWED_R2_KEY_REGEX.test(rawKey);
+}
+
 // 9.1. Streaming Binario Directo a Cloudflare R2 sin retener en RAM (AGENTS.md §1)
 app.put('/api/storage/r2/:key', async (c) => {
   const storage = c.env.STORAGE;
-  const rawKey = decodeURIComponent(c.req.param('key'));
-  const contentType = c.req.header('content-type') || 'image/jpeg';
+  let rawKey = '';
+  try {
+    rawKey = decodeURIComponent(c.req.param('key'));
+  } catch {
+    return c.json({ success: false, error: 'Clave R2 malformada' }, 400);
+  }
+
+  if (!isValidR2Key(rawKey)) {
+    return c.json({ success: false, error: 'Ruta R2 no permitida' }, 400);
+  }
+
+  const rawContentType = (c.req.header('content-type') || '').split(';')[0].trim().toLowerCase();
+  if (!ALLOWED_R2_MIME_TYPES.has(rawContentType)) {
+    return c.json({ success: false, error: 'Tipo MIME no permitido para almacenamiento clínico' }, 415);
+  }
+
+  const contentLengthHeader = c.req.header('content-length');
+  if (contentLengthHeader !== undefined) {
+    const sizeBytes = Number(contentLengthHeader);
+    if (!Number.isFinite(sizeBytes) || sizeBytes > MAX_R2_UPLOAD_BYTES) {
+      return c.json({ success: false, error: 'Archivo excede el límite máximo de 5 MB' }, 413);
+    }
+  }
+
   const sha256Header = c.req.header('x-forensic-sha256') || '';
-  const doctorHeader = c.req.header('x-forensic-doctor') || 'Dra. María Alejandra Domínguez';
+  const doctorHeader = c.get('authUser')?.nombres || c.req.header('x-forensic-doctor') || 'Dra. María Alejandra Domínguez';
 
   if (!storage) {
+    const signedUrl = await signR2AccessUrl(rawKey, c.env);
     return c.json({
       success: true,
       mode: 'd1_hybrid_fallback',
       key: rawKey,
-      url: `r2://odontosalud-media/${rawKey}`,
+      url: signedUrl,
+      sha256Hash: sha256Header,
     });
   }
 
   try {
     // Transmisión directa ReadableStream -> env.STORAGE.put()
     await storage.put(rawKey, c.req.raw.body, {
-      httpMetadata: { contentType },
+      httpMetadata: { contentType: rawContentType },
       customMetadata: {
         sha256Hash: sha256Header,
         doctorFirmante: doctorHeader,
@@ -3577,21 +4723,42 @@ app.put('/api/storage/r2/:key', async (c) => {
       },
     });
 
+    const signedUrl = await signR2AccessUrl(rawKey, c.env);
     return c.json({
       success: true,
       mode: 'r2_readablestream',
       key: rawKey,
-      url: `/api/storage/r2/${encodeURIComponent(rawKey)}`,
+      url: signedUrl,
       sha256Hash: sha256Header,
     });
   } catch (err: any) {
-    return c.json({ success: false, error: err?.message || 'Error en streaming R2' }, 500);
+    console.error('Error en streaming R2:', err);
+    return c.json({ success: false, error: 'Error en streaming R2' }, 500);
   }
 });
 
 app.get('/api/storage/r2/:key', async (c) => {
   const storage = c.env.STORAGE;
-  const rawKey = decodeURIComponent(c.req.param('key'));
+  let rawKey = '';
+  try {
+    rawKey = decodeURIComponent(c.req.param('key'));
+  } catch {
+    return c.json({ error: 'Clave R2 malformada' }, 400);
+  }
+
+  if (!isValidR2Key(rawKey)) {
+    return c.json({ error: 'Ruta R2 no permitida' }, 400);
+  }
+
+  const hasAuthUser = Boolean(c.get('authUser'));
+  const hasValidSig = hasAuthUser
+    ? true
+    : await verifyR2AccessSignature(rawKey, c.req.query('exp'), c.req.query('sig'), c.env);
+
+  if (!hasValidSig) {
+    return c.json({ success: false, error: 'Autenticación o firma temporal requerida para acceder al archivo R2' }, 401);
+  }
+
   if (!storage) {
     return c.json({ error: 'Bucket R2 no disponible en modo local desconectado' }, 404);
   }
@@ -3602,19 +4769,30 @@ app.get('/api/storage/r2/:key', async (c) => {
   const headers = new Headers();
   obj.writeHttpMetadata(headers);
   headers.set('etag', obj.httpEtag);
-  headers.set('Cache-Control', 'public, max-age=31536000, immutable');
+  headers.set('Cache-Control', 'private, max-age=3600');
   if (obj.customMetadata?.sha256Hash) {
     headers.set('X-Forensic-SHA256', obj.customMetadata.sha256Hash);
   }
   return new Response(obj.body, { headers });
 });
 
-// 9.2. Sincronización Transaccional por Lote en Consulta (DB.batch: Odontograma + Presupuesto + Evolución)
+// 9.2. Sincronización Transaccional por Lote en Consulta (DB.batch: Odontograma + Presupuesto + Evolución + Honorarios + Cierre de Cita)
 app.post('/api/consulta/sincronizar-cita', async (c) => {
+  const denied = requireRoles(c, ['superadmin', 'directora_clinica', 'odontologo', 'higienista']);
+  if (denied) return denied;
   const db = c.env.DB;
   await ensureControlDataTables(db);
   const b = await c.req.json();
-  const { pacienteId, sedeId = 'victoria', doctorNombre = 'Dra. María Alejandra Domínguez', piezas = [], presupuesto, evolucion } = b;
+  const {
+    pacienteId,
+    citaId,
+    sedeId = 'victoria',
+    doctorNombre = 'Dra. María Alejandra Domínguez',
+    piezas = [],
+    presupuesto,
+    evolucion,
+    tratamientosRealizados = [],
+  } = b;
 
   if (!pacienteId) {
     return c.json({ success: false, error: 'pacienteId es obligatorio para sincronizar la consulta' }, 400);
@@ -3734,6 +4912,56 @@ app.post('/api/consulta/sincronizar-cita', async (c) => {
     );
   }
 
+  // 4. Registro de tratamientos realizados para cálculo real de honorarios médicos
+  if (Array.isArray(tratamientosRealizados) && tratamientosRealizados.length > 0) {
+    const tasaInfo = await getOrFetchBcvRate(db, c.env.CACHE);
+    const tasaActual = tasaInfo.tasa || 49.85;
+    for (let idx = 0; idx < tratamientosRealizados.length; idx++) {
+      const tr = tratamientosRealizados[idx];
+      if (!tr || !tr.odontologoId || !tr.tratamientoId || !tr.costoTotalUsd) continue;
+      const odoRow: any = await db
+        .prepare(`SELECT porcentaje_honorarios, nombres FROM staff_odontologos WHERE id = ?`)
+        .bind(tr.odontologoId)
+        .first();
+      const pct = Number(odoRow?.porcentaje_honorarios ?? 45);
+      const honUsd = Number(((Number(tr.costoTotalUsd) * pct) / 100).toFixed(2));
+      const honBs = Number((honUsd * tasaActual).toFixed(2));
+      batchStmts.push(
+        db
+          .prepare(
+            `INSERT INTO registro_tratamientos_realizados (
+              id, paciente_id, odontologo_id, tratamiento_id, cita_id, diente_numero, superficie,
+              costo_total_usd, porcentaje_honorario, monto_honorario_usd, monto_honorario_bs,
+              tasa_bcv_aplicada, sede_id, fecha_realizacion, estado_pago_honorario, observaciones
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, date('now', '-4 hours'), 'pendiente', ?)`
+          )
+          .bind(
+            `tr-${Date.now()}-${idx}`,
+            pacienteId,
+            tr.odontologoId,
+            tr.tratamientoId,
+            citaId && !String(citaId).startsWith('direct-') ? citaId : null,
+            tr.dienteNumero || null,
+            tr.superficie || 'General',
+            Number(tr.costoTotalUsd),
+            pct,
+            honUsd,
+            honBs,
+            tasaActual,
+            sedeId,
+            tr.observaciones || `Registrado en cierre de consulta por ${doctorNombre}`
+          )
+      );
+    }
+  }
+
+  // 5. Actualizar estado de la cita a 'completada' si corresponde a una cita real en D1
+  if (citaId && !String(citaId).startsWith('direct-')) {
+    batchStmts.push(
+      db.prepare(`UPDATE citas SET estado = 'completada' WHERE id = ?`).bind(citaId)
+    );
+  }
+
   if (batchStmts.length > 0) {
     await db.batch(batchStmts);
   }
@@ -3788,12 +5016,14 @@ app.get('/api/config/palette', async (c) => {
 });
 
 app.post('/api/config/palette', async (c) => {
+  const denied = requireRoles(c, ['superadmin', 'directora_clinica']);
+  if (denied) return denied;
   const db = c.env.DB;
   const cache = c.env.CACHE;
   await ensureControlDataTables(db);
   const b = await c.req.json();
   const paletteId = b.paletteId || 'palette-14-luxury-plum';
-  const actor = b.actor || 'SuperAdmin / Dirección Médica';
+  const actor = c.get('authUser')?.nombres || b.actor || 'SuperAdmin / Dirección Médica';
 
   await db
     .prepare(
@@ -3902,9 +5132,12 @@ app.get('/api/system/edge-health', async (c) => {
 
 // 9.5. Historial Inmutable de Auditoría y Seguridad (AGENTS.md §3.4)
 app.get('/api/auditoria', async (c) => {
+  const denied = requireRoles(c, ['superadmin', 'directora_clinica']);
+  if (denied) return denied;
   const db = c.env.DB;
   await ensureControlDataTables(db);
-  const limit = parseInt(c.req.query('limit') || '50', 10);
+  const parsedLimit = parseInt(c.req.query('limit') || '50', 10);
+  const limit = Number.isFinite(parsedLimit) ? Math.min(Math.max(1, parsedLimit), 200) : 50;
 
   const res = await db
     .prepare(`SELECT * FROM auditoria_acciones ORDER BY created_at DESC LIMIT ?`)

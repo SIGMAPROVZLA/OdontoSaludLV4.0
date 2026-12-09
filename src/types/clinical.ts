@@ -213,6 +213,7 @@ export interface CierreDiarioItem {
 export interface RegistrarCierreDiarioRequest {
   sedeId: SedeId | 'ambas';
   fecha?: string;
+  turno?: 'manana' | 'tarde' | 'dia_completo';
   tasaBcv: number;
   cerradoPor?: string;
   observaciones?: string;
@@ -530,7 +531,7 @@ export interface UsuarioSistemaItem {
   telefono: string;
   rol: RolUsuarioSistema;
   sedeAsignada: SedeId | 'ambas';
-  pinAcceso: string;
+  pinAcceso?: string;
   passwordHash?: string;
   avatar?: string;
   activo: boolean;

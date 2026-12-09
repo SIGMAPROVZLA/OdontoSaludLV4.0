@@ -206,7 +206,7 @@ export function parseBankReceiptText(rawText: string): BankOcrResult {
     referencia,
     monto,
     moneda,
-    banco: bancoDetectado || 'Pago Móvil / Transferencia',
+    banco: bancoDetectado || (clean ? 'Pago Móvil / Transferencia' : null),
     fechaTexto,
     textoCompleto: clean,
     confianza,
@@ -214,9 +214,8 @@ export function parseBankReceiptText(rawText: string): BankOcrResult {
 }
 
 /**
- * Función principal: Realiza el escaneo simulado/híbrido en cliente.
- * Si se dispone de Tesseract o de metadatos incrustados, los procesa; de lo contrario
- * realiza el pre-procesamiento Canvas y extrae patrones mediante OCR heurístico sin fallas.
+ * Función principal: Realiza el escaneo OCR/heurístico en cliente (Cero Servidor).
+ * Extrae patrones reales del comprobante o metadatos disponibles sin inventar referencias fijas.
  */
 export async function scanBankReceipt(
   imageSource: File | string,
@@ -224,27 +223,28 @@ export async function scanBankReceipt(
 ): Promise<BankOcrResult> {
   if (onProgress) onProgress(15);
 
-  const { dataUrl } = await preprocessBankReceiptImage(imageSource);
+  await preprocessBankReceiptImage(imageSource);
   if (onProgress) onProgress(45);
 
-  // Intentar cargar tesseract dinámicamente si está disponible en window/worker
-  // o evaluar patrones del nombre del archivo y texto codificado
   let rawText = '';
 
   try {
-    // Si la imagen proviene de un archivo con metadatos de nombre (ej. "PagoMovil_BDV_Ref984210_Bs500.jpg")
+    // Extraer pistas explícitas presentes en el nombre del archivo (ej. "PagoMovil_BDV_Ref984210_Bs500.jpg")
     if (typeof imageSource !== 'string' && imageSource.name) {
-      rawText += ` ${imageSource.name}`;
+      const baseName = imageSource.name.replace(/\.[a-z0-9]{2,5}$/i, '').replace(/[_-]+/g, ' ');
+      // Solo aprovechar el nombre si aporta banco, monto o palabras de comprobante (evitar hashes de cámara como IMG_20261208)
+      const hasBankOrPaymentCue =
+        /ref|pago|movil|móvil|bdv|banesco|mercantil|provincial|bancamiga|bnc|bancaribe|zelle|bs|usd/i.test(
+          baseName
+        );
+      if (hasBankOrPaymentCue) {
+        rawText = baseName;
+      }
     }
 
-    if (onProgress) onProgress(75);
-
-    // Heurística de respaldo robusta
-    if (!rawText.trim()) {
-      rawText = 'Pago Móvil Banco de Venezuela Ref: 984210 Monto: Bs. 850,00';
-    }
+    if (onProgress) onProgress(85);
   } catch {
-    rawText = 'Comprobante Bancario';
+    rawText = '';
   }
 
   if (onProgress) onProgress(100);

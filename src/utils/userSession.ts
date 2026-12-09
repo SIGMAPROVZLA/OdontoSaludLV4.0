@@ -2,7 +2,47 @@ import { UsuarioSistemaItem } from '../types/clinical';
 
 export const STORAGE_KEY_USUARIOS = 'odontosalud_usuarios_auth_v1';
 export const STORAGE_KEY_SESION_ACTIVA = 'odontosalud_sesion_activa_v1';
+export const STORAGE_KEY_AUTH_TOKEN = 'odontosalud_auth_token_v2';
+export const STORAGE_KEY_SESSION_USER = 'odontosalud_session_user_v2';
 export const EVENT_SESION_ACTUALIZADA = 'odontosalud_sesion_updated';
+
+export function getAuthToken(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    return localStorage.getItem(STORAGE_KEY_AUTH_TOKEN) || null;
+  } catch {
+    return null;
+  }
+}
+
+export function setAuthSession(token: string, user: UsuarioSistemaItem): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const sanitizedUser: UsuarioSistemaItem = {
+      ...user,
+      pinAcceso: undefined,
+      avatar: sanitizeUserAvatar(user.avatar, user.cedula),
+    };
+    localStorage.setItem(STORAGE_KEY_AUTH_TOKEN, token);
+    localStorage.setItem(STORAGE_KEY_SESSION_USER, JSON.stringify(sanitizedUser));
+    localStorage.setItem(STORAGE_KEY_SESION_ACTIVA, sanitizedUser.id);
+    emitSessionUpdated(sanitizedUser.id);
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function clearAuthSession(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.removeItem(STORAGE_KEY_AUTH_TOKEN);
+    localStorage.removeItem(STORAGE_KEY_SESSION_USER);
+    localStorage.removeItem(STORAGE_KEY_SESION_ACTIVA);
+    emitSessionUpdated(null);
+  } catch {
+    // ignore
+  }
+}
 
 export const AVATAR_FALLBACK_BY_CEDULA: Record<string, string> = {
   '14376191': 'https://images.unsplash.com/photo-1559839734-2b71ea197ec2?auto=format&fit=crop&w=150&q=80',
@@ -33,17 +73,14 @@ export function sanitizeUserAvatar(avatar: string | undefined, cedula: string): 
 export function getActiveSessionUser(): UsuarioSistemaItem | null {
   if (typeof window === 'undefined') return null;
   try {
-    const activeId = localStorage.getItem(STORAGE_KEY_SESION_ACTIVA);
-    if (!activeId) return null;
+    const token = getAuthToken();
+    if (!token) return null;
 
-    const rawUsers = localStorage.getItem(STORAGE_KEY_USUARIOS);
-    if (!rawUsers) return null;
+    const rawUser = localStorage.getItem(STORAGE_KEY_SESSION_USER);
+    if (!rawUser) return null;
 
-    const users: UsuarioSistemaItem[] = JSON.parse(rawUsers);
-    if (!Array.isArray(users)) return null;
-
-    const found = users.find((u) => u.id === activeId);
-    if (!found) return null;
+    const found: UsuarioSistemaItem = JSON.parse(rawUser);
+    if (!found || !found.id) return null;
 
     // Buscar si tiene un avatar actualizado en #data (odontólogos / higienistas)
     const cleanCed = (found.cedula || '').replace(/[^0-9]/g, '');
@@ -65,6 +102,7 @@ export function getActiveSessionUser(): UsuarioSistemaItem | null {
 
     return {
       ...found,
+      pinAcceso: undefined,
       avatar: sanitizeUserAvatar(resolvedAvatar, found.cedula),
     };
   } catch {

@@ -195,7 +195,7 @@ export const BoxProductivityDashboard: React.FC<BoxProductivityDashboardProps> =
       </div>
 
       {/* 3. Cuadrícula de Tarjetas por Sillón / Box */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
         {boxes.map((b) => {
           return (
             <div

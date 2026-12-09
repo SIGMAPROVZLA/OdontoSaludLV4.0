@@ -14,6 +14,7 @@ import { generateForensicSeal } from '../../utils/forensicHash';
 import { triggerClinicalConfetti } from '../../utils/confetti';
 import { scanBankReceipt, BankOcrResult } from '../../utils/bankOcrScanner';
 import { BoxProductivityDashboard } from '../dashboard/BoxProductivityDashboard';
+import { getFechaHoyVenezuelaIso } from '../../utils/dateNormalization';
 
 export const BillingView: React.FC = () => {
   const { sedeActiva, sedeId } = useSede();
@@ -76,6 +77,7 @@ export const BillingView: React.FC = () => {
   const [cajeroNombre, setCajeroNombre] = useState('Recepción Sede Principal');
   const [isSubmittingCierre, setIsSubmittingCierre] = useState(false);
   const [cierreExitoMensaje, setCierreExitoMensaje] = useState<string | null>(null);
+  const [cierreError, setCierreError] = useState<string | null>(null);
   const [observacionesCierre, setObservacionesCierre] = useState('');
 
   // Estado para Modal de Recibo Digital
@@ -140,6 +142,39 @@ export const BillingView: React.FC = () => {
       ]);
 
       setPresupuestos(presupuestosData || []);
+
+      // Auto-seleccionar paciente proveniente de Agenda ("Cobrar")
+      if (typeof window !== 'undefined' && Array.isArray(presupuestosData) && presupuestosData.length > 0) {
+        const targetPacId = localStorage.getItem('odontosalud_selected_paciente_id');
+        const targetCed = localStorage.getItem('odontosalud_selected_paciente_cedula');
+        if (targetPacId || targetCed) {
+          const cleanTargetCed = (targetCed || '').replace(/[^0-9]/g, '');
+          const matchPresupuesto = presupuestosData.find((p) => {
+            const tieneSaldo =
+              (p.saldoPendienteUsd !== undefined
+                ? p.saldoPendienteUsd
+                : Math.max(0, p.montoTotalUsd - p.montoAbonadoUsd)) > 0;
+            if (!tieneSaldo) return false;
+            if (targetPacId && p.pacienteId === targetPacId) return true;
+            if (cleanTargetCed && (p.pacienteCedula || '').replace(/[^0-9]/g, '') === cleanTargetCed) {
+              return true;
+            }
+            return false;
+          });
+          if (matchPresupuesto) {
+            const saldoMatch =
+              matchPresupuesto.saldoPendienteUsd !== undefined
+                ? matchPresupuesto.saldoPendienteUsd
+                : Math.max(0, matchPresupuesto.montoTotalUsd - matchPresupuesto.montoAbonadoUsd);
+            setSelectedPresupuestoId(matchPresupuesto.id);
+            setTipoPago('completo');
+            setMontoUsd(saldoMatch > 0 ? saldoMatch : matchPresupuesto.montoTotalUsd);
+          }
+          localStorage.removeItem('odontosalud_selected_paciente_id');
+          localStorage.removeItem('odontosalud_selected_paciente_cedula');
+        }
+      }
+
       if (resumenData?.success) {
         setResumenCobros({
           cobradoHoyUsd: resumenData.cobradoHoyUsd || 0,
@@ -224,57 +259,39 @@ export const BillingView: React.FC = () => {
     }
   };
 
-  // 1. Reservas de citas por conciliar (citas previas con abono anticipado transferido)
-  const reservasCitasPorConciliar = useMemo(() => [
-    {
-      id: 'res-cita-1',
-      presupuestoId: 'pre-res-1',
-      codigo: 'RES-0912',
-      pacienteNombre: 'Patricia Velásquez',
-      pacienteCedula: 'V-19.845.221',
-      procedimiento: 'Abono Reserva Cita • Urgencia Molar',
-      montoTotalUsd: 20,
-      montoAbonadoUsd: 0,
-      saldoPendienteUsd: 20,
-      sedeId: 'victoria' as const,
-      badgeTexto: 'Reserva $20 • Pago Móvil',
-      referenciaSugerida: 'PM-984210',
-      fechaTexto: 'Hoy 08:30 AM',
-      doctorTratante: 'Dra. María Alejandra Domínguez',
-    },
-    {
-      id: 'res-cita-2',
-      presupuestoId: 'pre-res-2',
-      codigo: 'RES-0914',
-      pacienteNombre: 'Valeria Quintana',
-      pacienteCedula: 'V-26.789.012',
-      procedimiento: 'Abono Reserva Cita • Profilaxis & Estética',
-      montoTotalUsd: 15,
-      montoAbonadoUsd: 0,
-      saldoPendienteUsd: 15,
-      sedeId: 'victoria' as const,
-      badgeTexto: 'Reserva $15 • Transferencia',
-      referenciaSugerida: 'TRANS-77812',
-      fechaTexto: 'Hoy 02:00 PM',
-      doctorTratante: 'Dra. Andrea Morales',
-    },
-    {
-      id: 'res-cita-3',
-      presupuestoId: 'pre-res-3',
-      codigo: 'RES-0915',
-      pacienteNombre: 'Ricardo Gómez',
-      pacienteCedula: 'V-15.342.901',
-      procedimiento: 'Abono Reserva • Control de Carillas',
-      montoTotalUsd: 25,
-      montoAbonadoUsd: 0,
-      saldoPendienteUsd: 25,
-      sedeId: 'tovar' as const,
-      badgeTexto: 'Reserva $25 • Pago Móvil',
-      referenciaSugerida: 'PM-551902',
-      fechaTexto: 'Mañana 09:00 AM',
-      doctorTratante: 'Dra. María Alejandra Domínguez',
-    },
-  ], []);
+  // 1. Reservas y anticipos reales por conciliar desde D1 (cero IDs ficticios que generen 404)
+  const reservasCitasPorConciliar = useMemo(() => {
+    return presupuestos
+      .filter((p) => {
+        const saldo =
+          p.saldoPendienteUsd !== undefined
+            ? p.saldoPendienteUsd
+            : Math.max(0, p.montoTotalUsd - p.montoAbonadoUsd);
+        return saldo > 0 && /reserva|abono|cita/i.test(p.procedimiento || '');
+      })
+      .map((p) => {
+        const saldo =
+          p.saldoPendienteUsd !== undefined
+            ? p.saldoPendienteUsd
+            : Math.max(0, p.montoTotalUsd - p.montoAbonadoUsd);
+        return {
+          id: p.id,
+          presupuestoId: p.id,
+          codigo: p.codigo,
+          pacienteNombre: p.pacienteNombre || 'Paciente',
+          pacienteCedula: p.pacienteCedula || '',
+          procedimiento: p.procedimiento || 'Abono de Reserva / Cita',
+          montoTotalUsd: p.montoTotalUsd,
+          montoAbonadoUsd: p.montoAbonadoUsd,
+          saldoPendienteUsd: saldo,
+          sedeId: p.sedeId,
+          badgeTexto: `Reserva $${saldo.toFixed(0)} • Pendiente`,
+          referenciaSugerida: p.referenciaReservaCita || '',
+          fechaTexto: p.createdAt ? p.createdAt.split('T')[0] : 'Hoy',
+          doctorTratante: 'Staff OdontoSalud',
+        };
+      });
+  }, [presupuestos]);
 
   // Manejar selección de una reserva de cita para conciliar en Box
   const seleccionarReservaParaCobro = (res: any) => {
@@ -471,10 +488,18 @@ export const BillingView: React.FC = () => {
   const handleEjecutarCierreDiario = async () => {
     setIsSubmittingCierre(true);
     setCierreExitoMensaje(null);
+    setCierreError(null);
     try {
-      const etiquetaTurno = turnoParaCierre === 'manana' ? 'Turno Mañana (Pre-Cierre)' : turnoParaCierre === 'tarde' ? 'Turno Tarde' : 'Día Completo';
+      const etiquetaTurno =
+        turnoParaCierre === 'manana'
+          ? 'Turno Mañana (Pre-Cierre)'
+          : turnoParaCierre === 'tarde'
+          ? 'Turno Tarde'
+          : 'Día Completo';
       const res = await ApiClient.registrarCierreDiario({
         sedeId: filtroSedeFinanciera,
+        fecha: getFechaHoyVenezuelaIso(),
+        turno: turnoParaCierre,
         tasaBcv,
         cerradoPor: `${cajeroNombre} • ${etiquetaTurno}`,
         observaciones: `[${etiquetaTurno}] ${observacionesCierre.trim() || 'Arqueo de caja conforme'}`,
@@ -492,10 +517,10 @@ export const BillingView: React.FC = () => {
         ]);
         setTimeout(() => setCierreExitoMensaje(null), 7000);
       } else {
-        setErrorCobro(res.error || 'Error al registrar el cierre diario.');
+        setCierreError(res.error || 'Error al registrar el cierre diario.');
       }
     } catch (err: any) {
-      setErrorCobro(err?.message || 'Error de comunicación al procesar el cierre.');
+      setCierreError(err?.message || 'Error de comunicación al procesar el cierre.');
     } finally {
       setIsSubmittingCierre(false);
     }
@@ -511,7 +536,7 @@ export const BillingView: React.FC = () => {
 
   // 2. Pacientes saliendo de Box Hoy (presupuestos en espera o activos hoy)
   const itemsBoxHoy = useMemo(() => {
-    const hoyIso = new Date().toISOString().split('T')[0];
+    const hoyIso = getFechaHoyVenezuelaIso();
     const matchHoy = presupuestosVigentes.filter(
       (p) => p.estado === 'en_espera' || (p.createdAt && p.createdAt.includes(hoyIso))
     );
@@ -715,10 +740,10 @@ export const BillingView: React.FC = () => {
           TARJETA HERO KPI: CONTROL FINANCIERO CON SELECTOR DE SEDE Y CIERRE DIARIO
          ========================================================================= */}
       <div className="bg-dental-deep-navy rounded-2xl p-4 text-surface-clean-white shadow-md relative overflow-hidden border border-primary">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs">
+        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-2.5 text-xs">
           {/* Botón / Selector de Sede sobre el Título Control Financiero */}
           <div className="flex items-center gap-2 flex-wrap">
-            <div className="flex items-center gap-1 bg-white/10 backdrop-blur-xs p-1 rounded-xl border border-white/20 shadow-inner">
+            <div className="flex items-center flex-wrap gap-1 bg-white/10 backdrop-blur-xs p-1 rounded-xl border border-white/20 shadow-inner">
               <span className="material-symbols-outlined text-[17px] text-vibrant-cyan pl-1">
                 account_balance
               </span>
@@ -744,11 +769,14 @@ export const BillingView: React.FC = () => {
             </div>
           </div>
 
-          <div className="flex items-center gap-2 self-start sm:self-auto flex-wrap">
+          <div className="flex items-center gap-2 self-start xl:self-auto flex-wrap">
             {/* Botón de Cierre de Caja Diario */}
             <button
               type="button"
-              onClick={() => setModalCierreDiario(true)}
+              onClick={() => {
+                setCierreError(null);
+                setModalCierreDiario(true);
+              }}
               className="inline-flex items-center gap-1.5 bg-emerald-500 hover:bg-emerald-600 text-white px-3 py-1 rounded-xl font-bold transition-all text-xs active:scale-95 shadow-xs border border-emerald-400/40 cursor-pointer"
               title="Registrar Cierre Diario de Caja en D1"
             >
@@ -1135,7 +1163,7 @@ export const BillingView: React.FC = () => {
                   </div>
                 )}
 
-                <div className="flex items-center justify-between pt-2 border-t border-primary/10 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-primary/10 text-xs">
                   <span className="text-secondary">
                     Total: <strong className="text-dental-deep-navy">${presupuestoSeleccionado.montoTotalUsd} USD</strong> | Ya Abonado: <strong className="text-status-success">${presupuestoSeleccionado.montoAbonadoUsd} USD</strong>
                   </span>
@@ -1311,29 +1339,55 @@ export const BillingView: React.FC = () => {
               )}
 
               {ocrResultado && (
-                <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 flex flex-col gap-1.5">
-                  <div className="flex items-center justify-between text-xs font-black text-emerald-900">
+                <div
+                  className={`p-2.5 rounded-xl border flex flex-col gap-1.5 ${
+                    ocrResultado.referencia || ocrResultado.monto
+                      ? 'bg-emerald-50 border-emerald-200'
+                      : 'bg-amber-50 border-amber-200'
+                  }`}
+                >
+                  <div
+                    className={`flex items-center justify-between text-xs font-black ${
+                      ocrResultado.referencia || ocrResultado.monto ? 'text-emerald-900' : 'text-amber-900'
+                    }`}
+                  >
                     <span className="flex items-center gap-1">
-                      <span className="material-symbols-outlined text-[16px] text-emerald-600">check_circle</span>
-                      Datos extraídos automáticamente (OCR)
+                      <span
+                        className={`material-symbols-outlined text-[16px] ${
+                          ocrResultado.referencia || ocrResultado.monto ? 'text-emerald-600' : 'text-amber-600'
+                        }`}
+                      >
+                        {ocrResultado.referencia || ocrResultado.monto ? 'check_circle' : 'info'}
+                      </span>
+                      {ocrResultado.referencia || ocrResultado.monto
+                        ? 'Datos extraídos automáticamente (OCR)'
+                        : 'Imagen comprimida (sin referencia automática en archivo)'}
                     </span>
-                    <span className="text-[10px] px-1.5 py-0.2 rounded bg-emerald-200/80 text-emerald-800 uppercase">
-                      {ocrResultado.banco || 'Bancario'}
-                    </span>
+                    {ocrResultado.banco && (
+                      <span className="text-[10px] px-1.5 py-0.2 rounded bg-emerald-200/80 text-emerald-800 uppercase">
+                        {ocrResultado.banco}
+                      </span>
+                    )}
                   </div>
-                  <div className="flex items-center justify-between text-[11px] text-emerald-800 font-semibold flex-wrap gap-2 pt-0.5">
+                  <div className="flex items-center justify-between text-[11px] font-semibold flex-wrap gap-2 pt-0.5">
                     {ocrResultado.referencia && (
-                      <span>
+                      <span className="text-emerald-800">
                         Ref: <strong className="font-mono font-black">{ocrResultado.referencia}</strong>
                       </span>
                     )}
                     {ocrResultado.monto && (
-                      <span>
+                      <span className="text-emerald-800">
                         Monto: <strong className="font-mono font-black">{ocrResultado.monto.toFixed(2)} {ocrResultado.moneda || 'Bs'}</strong>
                       </span>
                     )}
-                    <span className="text-[10px] text-emerald-700 font-bold ml-auto">
-                      ✓ Autocompletado en formulario
+                    <span
+                      className={`text-[10px] font-bold ml-auto ${
+                        ocrResultado.referencia || ocrResultado.monto ? 'text-emerald-700' : 'text-amber-800'
+                      }`}
+                    >
+                      {ocrResultado.referencia || ocrResultado.monto
+                        ? '✓ Autocompletado en formulario'
+                        : 'Ingresa el número de referencia y monto manualmente'}
                     </span>
                   </div>
                 </div>
@@ -1438,8 +1492,8 @@ export const BillingView: React.FC = () => {
                 No hay pagos registrados hoy en esta sede.
               </div>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs border-collapse">
+              <div className="overflow-x-auto scrollbar-thin">
+                <table className="w-full min-w-[680px] text-left text-xs border-collapse">
                   <thead>
                     <tr className="border-b border-border-subtle text-[11px] text-secondary font-bold">
                       <th className="py-2.5 px-3">Fecha & Recibo</th>
@@ -1999,7 +2053,7 @@ export const BillingView: React.FC = () => {
 
               <div className="flex justify-between items-center text-[11px] text-secondary">
                 <span>Fecha Contable:</span>
-                <strong className="text-dental-deep-navy">{new Date().toISOString().split('T')[0]}</strong>
+                <strong className="text-dental-deep-navy">{getFechaHoyVenezuelaIso()}</strong>
               </div>
 
               <div className="flex justify-between items-center text-[11px] text-secondary">
@@ -2044,10 +2098,20 @@ export const BillingView: React.FC = () => {
               />
             </div>
 
+            {cierreError && (
+              <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-bold flex items-center gap-1.5">
+                <span className="material-symbols-outlined text-[16px] shrink-0">error</span>
+                <span>{cierreError}</span>
+              </div>
+            )}
+
             <div className="flex gap-2 pt-1">
               <button
                 type="button"
-                onClick={() => setModalCierreDiario(false)}
+                onClick={() => {
+                  setCierreError(null);
+                  setModalCierreDiario(false);
+                }}
                 className="flex-1 py-3 rounded-xl bg-surface-subtle-ice text-secondary font-bold text-xs hover:bg-border-subtle transition-all active:scale-95 cursor-pointer"
               >
                 Cancelar

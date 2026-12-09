@@ -14,6 +14,8 @@ import {
 
 export interface SolicitudCita {
   id: string;
+  pacienteId?: string;
+  sedeId?: SedeId;
   pacienteNombre: string;
   pacienteCedula: string;
   pacienteTelefono: string;
@@ -518,14 +520,15 @@ export const AppointmentCoordinationView: React.FC<AppointmentCoordinationViewPr
         todasCitasCrudas = [...citasD1];
       }
 
-      // Cargar solicitudes de reserva desde LocalStorage
+      // Cargar solicitudes de reserva desde LocalStorage filtradas por la sede activa
       try {
         const localSaved = localStorage.getItem('odontosalud_data_citas');
         if (localSaved) {
           const parsed = JSON.parse(localSaved);
           if (Array.isArray(parsed)) {
             parsed.forEach((lc: any) => {
-              if (!todasCitasCrudas.some((rc: any) => rc.id === lc.id)) {
+              const sameSede = !lc.sedeId || lc.sedeId === sedeId;
+              if (sameSede && !todasCitasCrudas.some((rc: any) => rc.id === lc.id)) {
                 todasCitasCrudas.push(lc);
               }
             });
@@ -536,6 +539,8 @@ export const AppointmentCoordinationView: React.FC<AppointmentCoordinationViewPr
       if (todasCitasCrudas.length > 0) {
         const d1Mapeadas: SolicitudCita[] = todasCitasCrudas.map((c, idx) => ({
           id: c.id,
+          pacienteId: c.pacienteId || c.paciente_id || undefined,
+          sedeId: c.sedeId || c.sede_id || sedeId,
           pacienteNombre: c.pacienteNombre || c.paciente_nombre || 'Paciente',
           pacienteCedula: c.pacienteCedula || c.paciente_cedula || 'V-00.000.000',
           pacienteTelefono: c.pacienteTelefono || c.paciente_telefono || '+58 412-0000000',
@@ -568,9 +573,10 @@ export const AppointmentCoordinationView: React.FC<AppointmentCoordinationViewPr
         }));
 
         setSolicitudes((prev) => {
-          // Deduplicar estrictamente por cédula y por ID para evitar duplicados en la lista
+          // Deduplicar estrictamente por cédula y por ID; nunca mezclar seeds demo de La Victoria dentro de Colonia Tovar
+          const baseSeedPrev = sedeId === 'victoria' ? prev : prev.filter((item) => item.sedeId === sedeId);
           const vistasCedula = new Set<string>();
-          const listaUnificada = [...d1Mapeadas, ...prev];
+          const listaUnificada = [...d1Mapeadas, ...baseSeedPrev];
           const unicos: SolicitudCita[] = [];
 
           for (const item of listaUnificada) {
@@ -583,6 +589,8 @@ export const AppointmentCoordinationView: React.FC<AppointmentCoordinationViewPr
           }
           return unicos;
         });
+      } else if (sedeId !== 'victoria') {
+        setSolicitudes([]);
       }
     } catch {
       // Fallback
@@ -1101,7 +1109,7 @@ export const AppointmentCoordinationView: React.FC<AppointmentCoordinationViewPr
           1. HEADER PRINCIPAL Y BOTONES DE AYER, HOY, MAÑANA
          ========================================================================= */}
       <section className="bg-surface-clean-white rounded-3xl p-4 sm:p-5 shadow-soft-elevated border border-border-subtle relative overflow-hidden">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-3">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 mb-3">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-2xl bg-dental-deep-navy text-white flex items-center justify-center shrink-0 shadow-sm">
               <span className="material-symbols-outlined text-[22px] text-vibrant-cyan">fact_check</span>
@@ -1133,7 +1141,7 @@ export const AppointmentCoordinationView: React.FC<AppointmentCoordinationViewPr
         </div>
 
         {/* Botones de Fecha: Ayer, Hoy, Mañana */}
-        <div className="p-1.5 rounded-2xl bg-surface-subtle-ice border border-border-subtle grid grid-cols-2 sm:grid-cols-4 gap-1.5 shadow-2xs">
+        <div className="p-1.5 rounded-2xl bg-surface-subtle-ice border border-border-subtle grid grid-cols-2 xl:grid-cols-4 gap-1.5 shadow-2xs">
           <button
             type="button"
             onClick={() => setFiltroDia('ayer')}
@@ -1405,7 +1413,7 @@ export const AppointmentCoordinationView: React.FC<AppointmentCoordinationViewPr
                   3. Cambiar Horario (a la izquierda de Aprobar)
                   4. Aprobar Cita
                  =================================================================== */}
-              <div className="pt-2 border-t border-border-subtle/70 flex items-center justify-between gap-1.5 pl-1">
+              <div className="pt-2 border-t border-border-subtle/70 flex flex-wrap items-center justify-between gap-2 pl-1">
                 {/* Botón 1, 2 y 3: Canales de contacto & Historia Clínica */}
                 <div className="flex items-center gap-1.5 flex-wrap">
                   {/* Botón 1: WhatsApp con Enlace de Confirmación al Paciente */}
@@ -1443,7 +1451,7 @@ export const AppointmentCoordinationView: React.FC<AppointmentCoordinationViewPr
                 </div>
 
                 {/* Botón 3 y 4: Gestión Odontológica (Segmentada por RBAC) */}
-                <div className="flex items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
                   {canEditDoctorCita(activeUser, sol.doctorSugerido) ? (
                     <>
                       {/* Botón 3: Cambiar Horario (va al lado izquierdo de Aprobar Cita) */}
@@ -1603,6 +1611,15 @@ export const AppointmentCoordinationView: React.FC<AppointmentCoordinationViewPr
         solicitud={modalHistoriaPaciente}
         onClose={() => setModalHistoriaPaciente(null)}
         onIrAFichaCompleta={(pacienteId) => {
+          if (typeof window !== 'undefined') {
+            if (modalHistoriaPaciente?.id) {
+              localStorage.setItem('odontosalud_selected_cita_id', modalHistoriaPaciente.id);
+            }
+            const targetPacId = modalHistoriaPaciente?.pacienteId || pacienteId;
+            if (targetPacId) {
+              localStorage.setItem('odontosalud_selected_paciente_id', targetPacId);
+            }
+          }
           setModalHistoriaPaciente(null);
           if (onNavigateTab) {
             onNavigateTab('odontograma');

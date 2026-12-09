@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { normalizarFechaInput } from '../src/utils/dateNormalization';
+import {
+  formatearFechaLegibleIso,
+  getFechaHoyVenezuelaIso,
+  normalizarFechaCitaIso,
+  normalizarFechaInput,
+} from '../src/utils/dateNormalization';
+import { parseBankReceiptText } from '../src/utils/bankOcrScanner';
 import { computeSha256Hex, generateForensicSeal } from '../src/utils/forensicHash';
 import app, { type Bindings } from '../src/server/index';
 
@@ -14,6 +20,38 @@ describe('dateNormalization', () => {
     expect(normalizarFechaInput('2026-11-22')).toBe('2026-11-22');
     expect(normalizarFechaInput('')).toBe('');
     expect(normalizarFechaInput(undefined)).toBe('');
+  });
+
+  it('calcula fecha Venezuela UTC-04:00 sin salto prematuro tras 8:00 PM', () => {
+    // 2026-12-10 01:00:00Z = 2026-12-09 21:00:00 hora Venezuela
+    const utcLateNight = new Date('2026-12-10T01:00:00.000Z');
+    expect(getFechaHoyVenezuelaIso(utcLateNight)).toBe('2026-12-09');
+  });
+
+  it('normaliza fechas de cita en texto ("LUN 14 Oct") y formatea ISO legible', () => {
+    const refNow = new Date('2026-10-10T15:00:00.000Z');
+    expect(normalizarFechaCitaIso('LUN 14 Oct', refNow)).toBe('2026-10-14');
+    expect(normalizarFechaCitaIso('2026-12-09', refNow)).toBe('2026-12-09');
+    expect(formatearFechaLegibleIso('2026-12-09')).toBe('MIÉ 9 Dic');
+  });
+});
+
+describe('bankOcrScanner (Bloque B P0)', () => {
+  it('no inventa referencia falsa 984210 cuando no hay texto reconocible', () => {
+    const emptyRes = parseBankReceiptText('');
+    expect(emptyRes.referencia).toBeNull();
+    expect(emptyRes.monto).toBeNull();
+    expect(emptyRes.banco).toBeNull();
+    expect(emptyRes.confianza).toBe('baja');
+  });
+
+  it('extrae referencia, monto y banco desde texto bancario venezolano válido', () => {
+    const res = parseBankReceiptText('Pago Móvil BDV Ref: 45120987 Monto: Bs. 1.250,50');
+    expect(res.referencia).toBe('45120987');
+    expect(res.monto).toBe(1250.5);
+    expect(res.moneda).toBe('BS');
+    expect(res.banco).toBe('Banco de Venezuela');
+    expect(res.confianza).toBe('alta');
   });
 });
 

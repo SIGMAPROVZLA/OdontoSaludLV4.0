@@ -371,9 +371,9 @@ export const ClinicalScheduleMatrix: React.FC<ClinicalScheduleMatrixProps> = ({
       {/* =========================================================================
           3. BARRA DE TURNOS (MAÑANA / TARDE / DÍA COMPLETO) + AJUSTES
          ========================================================================= */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2 p-2 rounded-2xl bg-surface-subtle-ice border border-border-subtle">
+      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-2 p-2 rounded-2xl bg-surface-subtle-ice border border-border-subtle">
         {/* Selector de Turnos */}
-        <div className="flex items-center gap-1 p-0.5 bg-white rounded-xl border border-border-subtle self-start">
+        <div className="flex items-center flex-wrap gap-1 p-0.5 bg-white rounded-xl border border-border-subtle self-start">
           <button
             type="button"
             onClick={() => onCambiarTurno('manana')}
@@ -623,7 +623,7 @@ export const ClinicalScheduleMatrix: React.FC<ClinicalScheduleMatrixProps> = ({
           5. TABLA HORARIA MATRICIAL CON INDICADOR DE HORARIO VERTICAL 90°
              (ULTRA-COMPACTA PARA MÁXIMA LEGIBILIDAD EN TELÉFONOS MÓVILES)
          ========================================================================= */}
-      <div className="w-full overflow-x-auto rounded-2xl border border-border-subtle bg-white shadow-2xs">
+      <div className="w-full overflow-x-auto scrollbar-thin rounded-2xl border border-border-subtle bg-white shadow-2xs">
         <table className="w-full border-collapse text-left">
           {/* Cabecera de la Tabla: HORA VERTICAL + Headers de Boxes */}
           <thead>
@@ -1086,7 +1086,7 @@ export const ClinicalScheduleMatrix: React.FC<ClinicalScheduleMatrixProps> = ({
                                 Línea 1: Tratamiento y Duración en NEGRITAS 
                                 Línea 2: Nombre del paciente, edad y nivel de riesgo */}
                             {openAsignarSlot?.boxNumero === box.numero && openAsignarSlot?.hora === hora && (
-                              <div className="absolute left-0 top-full mt-1.5 z-50 w-72 sm:w-80 bg-white rounded-2xl shadow-xl border border-border-subtle p-2 max-h-64 overflow-y-auto animate-in fade-in zoom-in-95 duration-150 divide-y divide-border-subtle/50">
+                              <div className="absolute left-0 sm:left-auto sm:right-0 lg:left-0 top-full mt-1.5 z-50 w-72 sm:w-80 max-w-[calc(100vw-3rem)] bg-white rounded-2xl shadow-xl border border-border-subtle p-2 max-h-64 overflow-y-auto scrollbar-thin animate-in fade-in zoom-in-95 duration-150 divide-y divide-border-subtle/50">
                                 <div className="px-2 py-1 text-[9px] font-black uppercase tracking-wider text-secondary flex items-center justify-between bg-surface-subtle-ice rounded-lg mb-1.5">
                                   <span>Solicitudes de Reserva ({citasDisponiblesParaAsignar.length})</span>
                                   <span className="text-[8.5px] font-bold text-primary">Orden cronológico</span>

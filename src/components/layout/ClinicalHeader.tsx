@@ -13,7 +13,8 @@ interface ClinicalHeaderProps {
 }
 
 export const ClinicalHeader: React.FC<ClinicalHeaderProps> = ({ onNavigateTab }) => {
-  const { tasaBcv, hayNoLeidas } = useTasaCambio();
+  const { tasaBcv, notificaciones } = useTasaCambio();
+  const unreadCount = notificaciones.filter((n) => !n.leido).length;
   const [notificationModalOpen, setNotificationModalOpen] = useState(false);
   const [isVisible, setIsVisible] = useState(true);
   const [activeUser, setActiveUser] = useState<ReturnType<typeof getActiveSessionUser>>(() =>
@@ -93,76 +94,60 @@ export const ClinicalHeader: React.FC<ClinicalHeaderProps> = ({ onNavigateTab })
           </div>
         </div>
 
-        {/* Derecha: Login / Perfil + Campanita de Notificación + Icono de VictorIA Pro */}
+        {/* Derecha: Foto de Perfil con Bordes Verdes Animados e Indicador Numérico de Notificaciones */}
         <div className="flex items-center gap-1.5 shrink-0">
-          {/* Botón de Acceso a Vista Independiente de Login / Perfil Activo */}
-          <button
-            type="button"
-            onClick={() => (onNavigateTab ? onNavigateTab('login') : (window.location.hash = 'login'))}
-            className="relative w-10 h-10 flex items-center justify-center rounded-xl bg-surface-subtle-ice hover:bg-surface-container text-dental-deep-navy border border-border-subtle shadow-2xs transition-all active:scale-90 cursor-pointer overflow-visible"
-            title={
-              activeUser
-                ? `${activeUser.nombres} • Sesión Activa (#login)`
-                : 'Iniciar Sesión / Validar Credenciales (#login)'
-            }
-          >
-            {activeUser ? (
-              <>
-                {activeUser.avatar && !avatarError ? (
+          <div className="relative shrink-0">
+            {activeUser && (
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute -inset-1 rounded-2xl border-2 border-emerald-400 animate-active-profile-ring"
+              />
+            )}
+            <button
+              type="button"
+              onClick={() => (onNavigateTab ? onNavigateTab('login') : (window.location.hash = 'login'))}
+              className={`relative z-10 w-10 h-10 flex items-center justify-center rounded-xl transition-all active:scale-90 cursor-pointer overflow-hidden ${
+                activeUser
+                  ? 'border-2 border-emerald-500 bg-surface-subtle-ice shadow-[0_0_0_2px_rgba(16,185,129,0.18)]'
+                  : 'border border-border-subtle bg-surface-subtle-ice hover:bg-surface-container text-dental-deep-navy shadow-2xs'
+              }`}
+              title={
+                activeUser
+                  ? `${activeUser.nombres} • Perfil Activo (#login)`
+                  : 'Iniciar Sesión / Validar Credenciales (#login)'
+              }
+            >
+              {activeUser ? (
+                activeUser.avatar && !avatarError ? (
                   <img
                     src={activeUser.avatar}
                     alt={activeUser.nombres}
                     onError={() => setAvatarError(true)}
-                    className="w-full h-full rounded-xl object-cover"
+                    className="w-full h-full object-cover"
                   />
                 ) : (
-                  <span className="w-full h-full rounded-xl bg-dental-deep-navy text-white font-display font-black text-xs flex items-center justify-center">
+                  <span className="w-full h-full bg-dental-deep-navy text-white font-display font-black text-xs flex items-center justify-center">
                     {getInitials(activeUser.nombres)}
                   </span>
-                )}
-                <span className="absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full bg-emerald-500 ring-2 ring-white shadow-2xs" />
-              </>
-            ) : (
-              <span className="material-symbols-outlined text-[21px] text-primary">account_circle</span>
-            )}
-          </button>
+                )
+              ) : (
+                <span className="material-symbols-outlined text-[21px] text-primary">account_circle</span>
+              )}
+            </button>
 
-          {/* Campanita de Notificación Ultra Llamativa (Tasa BCV + Avisos) */}
-          <button
-            type="button"
-            aria-label="Avisos, Tasa BCV y Citas Pendientes"
-            onClick={() => setNotificationModalOpen(true)}
-            className="relative w-10 h-10 flex items-center justify-center rounded-xl bg-amber-400/20 hover:bg-amber-400/30 text-amber-900 border border-amber-400/60 shadow-xs ring-2 ring-amber-400/30 transition-all active:scale-90 cursor-pointer group"
-            title={`Avisos OdontoSalud • Tasa BCV: ${Number(tasaBcv).toFixed(2)} Bs/$`}
-          >
-            <span className="material-symbols-outlined text-[23px] text-amber-700 group-hover:rotate-12 transition-transform duration-300">
-              {hayNoLeidas ? 'notifications_active' : 'notifications'}
-            </span>
-            {hayNoLeidas ? (
-              <span className="absolute -top-1 -right-1 flex h-4 w-4 items-center justify-center pointer-events-none">
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-status-danger opacity-75" />
-                <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-status-danger ring-2 ring-white shadow-xs" />
-              </span>
-            ) : (
-              <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-amber-500 ring-2 ring-white shadow-2xs" />
-            )}
-          </button>
-
-          {/* Icono de VictorIA Pro (Estandarizado a w-10 h-10 como la campana) */}
-          <button
-            type="button"
-            aria-label="Abrir Asistente VictorIA Pro"
-            onClick={() => window.dispatchEvent(new CustomEvent('open-victoria-assistant'))}
-            className="relative w-10 h-10 flex items-center justify-center rounded-xl bg-primary bg-gradient-to-br from-dental-ambient-bg via-dental-deep-navy to-primary text-white border border-primary/40 shadow-xs hover:brightness-110 active:scale-90 transition-all cursor-pointer group"
-            title="VictorIA Pro • Asistente Clínico Inteligente"
-          >
-            <span className="material-symbols-outlined text-[22px] text-secondary-fixed group-hover:rotate-12 transition-transform duration-300">
-              smart_toy
-            </span>
-            <span className="absolute -bottom-1 -right-1 px-1 py-0 rounded bg-dental-deep-navy border border-secondary-fixed/50 text-[8px] font-black uppercase tracking-tighter text-secondary-fixed leading-tight shadow-2xs">
-              PRO
-            </span>
-          </button>
+            {/* Indicador numérico de notificaciones en la esquina inferior derecha del avatar */}
+            <button
+              type="button"
+              aria-label={`Avisos y Tasa BCV (${unreadCount} sin leer)`}
+              onClick={() => setNotificationModalOpen(true)}
+              className={`absolute -bottom-1.5 -right-1.5 z-20 min-w-[20px] h-5 px-1 rounded-full text-[10px] font-black leading-none flex items-center justify-center text-white ring-2 ring-white shadow-sm cursor-pointer active:scale-90 transition-transform ${
+                unreadCount > 0 ? 'bg-status-danger' : 'bg-amber-500'
+              }`}
+              title={`Avisos OdontoSalud (${unreadCount} sin leer) • Tasa BCV: ${Number(tasaBcv).toFixed(2)} Bs/$`}
+            >
+              {unreadCount > 99 ? '99+' : unreadCount}
+            </button>
+          </div>
         </div>
       </div>
 

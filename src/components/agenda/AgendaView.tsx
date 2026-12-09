@@ -778,7 +778,7 @@ export const AgendaView: React.FC<AgendaViewProps> = ({ onNavigateTab }) => {
               />
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-1.5">
               {HORARIOS_BLOQUE.map((hora) => {
                 const ocupado = horariosOcupadosQuick.has(hora);
                 const activo = quickHora === hora;
@@ -816,7 +816,7 @@ export const AgendaView: React.FC<AgendaViewProps> = ({ onNavigateTab }) => {
             </div>
           </div>
 
-          <div className="flex items-center justify-between pt-1">
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
             <label className="flex items-center gap-1.5 text-xs font-bold text-status-danger cursor-pointer">
               <input
                 type="checkbox"
@@ -837,7 +837,7 @@ export const AgendaView: React.FC<AgendaViewProps> = ({ onNavigateTab }) => {
       )}
 
       {/* Bloque 3: Resumen de Ocupación por Sillón en Tiempo Real */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
         {sillonesEstado.map(({ boxNum, enAtencion, siguiente }) => (
           <div
             key={boxNum}
@@ -1005,7 +1005,7 @@ export const AgendaView: React.FC<AgendaViewProps> = ({ onNavigateTab }) => {
 
         {calendarMode === 'semana' ? (
           <>
-            <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
+            <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-2">
               {weekDays.map((d) => {
                 const isSelected = !showAllDates && selectedDayIso === d.iso;
                 const dayCitas = citas.filter(
@@ -1426,7 +1426,17 @@ export const AgendaView: React.FC<AgendaViewProps> = ({ onNavigateTab }) => {
                       </button>
                       <button
                         type="button"
-                        onClick={() => onNavigateTab?.('cobros')}
+                        onClick={() => {
+                          if (typeof window !== 'undefined') {
+                            if (cita.pacienteId) {
+                              localStorage.setItem('odontosalud_selected_paciente_id', cita.pacienteId);
+                            }
+                            if (cita.pacienteCedula) {
+                              localStorage.setItem('odontosalud_selected_paciente_cedula', cita.pacienteCedula);
+                            }
+                          }
+                          onNavigateTab?.('cobros');
+                        }}
                         className="px-2.5 py-1 rounded-lg bg-surface-subtle-ice border border-border-subtle text-dental-deep-navy text-[11px] font-bold flex items-center gap-1 active:scale-95 cursor-pointer"
                       >
                         <span className="material-symbols-outlined text-[14px] text-emerald-700">

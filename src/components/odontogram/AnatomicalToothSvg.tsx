@@ -89,7 +89,7 @@ export const AnatomicalToothSvg: React.FC<AnatomicalToothSvgProps> = ({
   };
 
   const dimensions =
-    size === 'lg' ? 'w-24 h-24' : size === 'sm' ? 'w-6 h-6' : 'w-7 h-7';
+    size === 'lg' ? 'w-24 h-24' : size === 'sm' ? 'w-7 h-7' : 'w-8 h-8 sm:w-10 sm:h-10';
 
   // Halo e iluminación según procedimiento general
   const getCardBorder = () => {
@@ -122,8 +122,8 @@ export const AnatomicalToothSvg: React.FC<AnatomicalToothSvgProps> = ({
   return (
     <div
       onClick={() => onSelectTooth?.(fdi)}
-      className={`p-1 rounded-xl flex flex-col items-center justify-between transition-all select-none cursor-pointer relative ${
-        size === 'lg' ? 'p-3' : 'h-16'
+      className={`p-1 rounded-xl flex flex-col items-center justify-between gap-0.5 transition-all select-none cursor-pointer relative ${
+        size === 'lg' ? 'p-3' : 'min-h-[76px] sm:min-h-[84px] h-auto py-1.5'
       } ${getCardBorder()} ${isAbsent ? 'opacity-40' : ''}`}
       title={`Pieza FDI ${fdi} - ${getSubLabel()}`}
     >
@@ -262,7 +262,7 @@ export const AnatomicalToothSvg: React.FC<AnatomicalToothSvgProps> = ({
         </div>
       )}
 
-      <span className={`text-[9px] ${getLabelColor()}`}>{getSubLabel()}</span>
+      <span className={`text-[9px] truncate max-w-full px-0.5 leading-tight ${getLabelColor()}`}>{getSubLabel()}</span>
     </div>
   );
 };

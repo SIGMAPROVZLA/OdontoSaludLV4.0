@@ -1,11 +1,13 @@
 import React, { useState, useEffect } from 'react';
 import { RolUsuarioSistema, UsuarioSistemaItem } from '../../types/clinical';
-import { compressImage } from '../../utils/imageCompression';
 import { TabId } from '../layout/BottomNavigation';
+import { ApiClient } from '../../services/api';
+import { SquarePhotoAdjusterModal } from '../common/SquarePhotoAdjusterModal';
 import {
-  STORAGE_KEY_USUARIOS,
-  STORAGE_KEY_SESION_ACTIVA,
-  emitSessionUpdated,
+  EVENT_SESION_ACTUALIZADA,
+  getActiveSessionUser,
+  getAuthToken,
+  setAuthSession,
   getInitials,
   sanitizeUserAvatar,
 } from '../../utils/userSession';
@@ -92,179 +94,31 @@ const ROLES_CONFIG: Record<
   },
 };
 
-const USUARIOS_INICIALES: UsuarioSistemaItem[] = [
-  {
-    id: 'usr-1',
-    nombres: 'Dra. María Alejandra Domínguez Hernández',
-    cedula: 'V-14.376.191',
-    email: 'mariadominguez1911@gmail.com',
-    telefono: '+58 424-3119937',
-    rol: 'directora_clinica',
-    sedeAsignada: 'ambas',
-    pinAcceso: '1911',
-    avatar: sanitizeUserAvatar(undefined, 'V-14.376.191'),
-    activo: true,
-    ultimoAcceso: 'Hoy • Sesión Activa',
-    permisosModulos: ['dashboard', 'agenda', 'coordinacion', 'odontograma', 'cobros', 'data', 'superadmin', 'reserva'],
-  },
-  {
-    id: 'usr-2',
-    nombres: 'Od. Julianny Rebolledo',
-    cedula: 'V-29.882.418',
-    email: 'rebolledojulianny@gmail.com',
-    telefono: '+58 412-8941313',
-    rol: 'odontologo',
-    sedeAsignada: 'ambas',
-    pinAcceso: '2418',
-    avatar: sanitizeUserAvatar(undefined, 'V-24.180.521'),
-    activo: true,
-    ultimoAcceso: 'Hoy • Sede La Victoria',
-    permisosModulos: ['dashboard', 'agenda', 'coordinacion', 'odontograma', 'reserva'],
-  },
-  {
-    id: 'usr-3',
-    nombres: 'Od. Sandra Carreño',
-    cedula: 'V-29.744.716',
-    email: 'carrenosandra254@gmail.com',
-    telefono: '+58 412-0396608',
-    rol: 'odontologo',
-    sedeAsignada: 'tovar',
-    pinAcceso: '4716',
-    avatar: sanitizeUserAvatar(undefined, 'V-14.716.701'),
-    activo: true,
-    ultimoAcceso: 'Hoy • Sede Colonia Tovar',
-    permisosModulos: ['dashboard', 'agenda', 'coordinacion', 'odontograma', 'reserva'],
-  },
-  {
-    id: 'usr-4',
-    nombres: 'Hig. Karla Méndez',
-    cedula: 'V-24.119.832',
-    email: 'karla.mendez@odontosalud.ve',
-    telefono: '+58 412-4419021',
-    rol: 'higienista',
-    sedeAsignada: 'victoria',
-    pinAcceso: '9832',
-    activo: true,
-    ultimoAcceso: 'Ayer • Esterilización & Box 01',
-    permisosModulos: ['dashboard', 'agenda', 'coordinacion', 'odontograma'],
-  },
-  {
-    id: 'usr-5',
-    nombres: 'Hig. Daniela Rojas',
-    cedula: 'V-26.401.550',
-    email: 'daniela.rojas@odontosalud.ve',
-    telefono: '+58 414-3328109',
-    rol: 'higienista',
-    sedeAsignada: 'tovar',
-    pinAcceso: '1550',
-    activo: true,
-    ultimoAcceso: 'Ayer • Recepción & Asistencia',
-    permisosModulos: ['dashboard', 'agenda', 'coordinacion', 'odontograma', 'cobros'],
-  },
-  {
-    id: 'usr-6',
-    nombres: 'Ing. Gobernanza SIGMA (SuperAdmin)',
-    cedula: 'V-15.880.001',
-    email: 'admin@odontosalud.ve',
-    telefono: '+58 412-3445491',
-    rol: 'superadmin',
-    sedeAsignada: 'ambas',
-    pinAcceso: '2026',
-    activo: true,
-    ultimoAcceso: 'Hoy • Telemetría Edge',
-    permisosModulos: ['dashboard', 'agenda', 'coordinacion', 'odontograma', 'cobros', 'data', 'superadmin', 'reserva'],
-  },
-];
-
-async function computeJwtEdgeSignature(user: UsuarioSistemaItem): Promise<string> {
-  try {
-    if (typeof window !== 'undefined' && window.crypto?.subtle) {
-      const payload = `${user.id}|${user.cedula}|${user.rol}|${user.sedeAsignada}|2026`;
-      const buf = new TextEncoder().encode(payload);
-      const hashBuffer = await window.crypto.subtle.digest('SHA-256', buf);
-      const hashArray = Array.from(new Uint8Array(hashBuffer));
-      return hashArray.map((b) => b.toString(16).padStart(2, '0')).join('').slice(0, 24).toUpperCase();
-    }
-  } catch {
-    // Fallback determinista
-  }
-  return `EDGE-${user.id.toUpperCase()}-SHA256-OK`;
-}
-
 export const UserAuthenticationCard: React.FC<UserAuthenticationCardProps> = ({
   onNavigateTab,
   onAuditEvent,
 }) => {
-  const [usuarios, setUsuarios] = useState<UsuarioSistemaItem[]>(() => {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY_USUARIOS);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-      }
-    } catch {
-      // ignore
-    }
-    return USUARIOS_INICIALES;
-  });
+  const [usuarios, setUsuarios] = useState<UsuarioSistemaItem[]>([]);
+  const [usuarioActivo, setUsuarioActivo] = useState<UsuarioSistemaItem | null>(() => getActiveSessionUser());
 
-  // Sincronizar avatares desde la data de odontólogos e higienistas si fueron actualizados en #data
-  useEffect(() => {
-    try {
-      const rawOdo = localStorage.getItem('odontosalud_data_odontologos_v1');
-      const rawHig = localStorage.getItem('odontosalud_data_higienistas_v1');
-      const odos = rawOdo ? JSON.parse(rawOdo) : [];
-      const higs = rawHig ? JSON.parse(rawHig) : [];
-
-      setUsuarios((prev) =>
-        prev.map((u) => {
-          const cleanU = u.cedula.replace(/[^0-9]/g, '');
-          const matchOdo = Array.isArray(odos)
-            ? odos.find((o: any) => String(o.cedula || '').replace(/[^0-9]/g, '') === cleanU)
-            : null;
-          if (matchOdo && matchOdo.avatar) {
-            return { ...u, avatar: matchOdo.avatar };
-          }
-          const matchHig = Array.isArray(higs)
-            ? higs.find((h: any) => String(h.cedula || '').replace(/[^0-9]/g, '') === cleanU)
-            : null;
-          if (matchHig && matchHig.avatar) {
-            return { ...u, avatar: sanitizeUserAvatar(matchHig.avatar, u.cedula) };
-          }
-          return { ...u, avatar: sanitizeUserAvatar(u.avatar, u.cedula) };
-        })
+  const cargarUsuarios = async () => {
+    const res = await ApiClient.getUsuariosSistema();
+    if (res.success) {
+      setUsuarios(
+        res.usuarios.map((u) => ({
+          ...u,
+          avatar: sanitizeUserAvatar(u.avatar, u.cedula),
+        }))
       );
-    } catch {
-      // ignore
     }
+  };
+
+  useEffect(() => {
+    cargarUsuarios();
+    const syncSession = () => setUsuarioActivo(getActiveSessionUser());
+    window.addEventListener(EVENT_SESION_ACTUALIZADA, syncSession);
+    return () => window.removeEventListener(EVENT_SESION_ACTUALIZADA, syncSession);
   }, []);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY_USUARIOS, JSON.stringify(usuarios));
-    } catch {
-      // ignore
-    }
-  }, [usuarios]);
-
-  const [usuarioActivoId, setUsuarioActivoId] = useState<string>(() => {
-    try {
-      return localStorage.getItem(STORAGE_KEY_SESION_ACTIVA) || 'usr-1';
-    } catch {
-      return 'usr-1';
-    }
-  });
-
-  const usuarioActivo = usuarios.find((u) => u.id === usuarioActivoId) || usuarios[0] || null;
-  const [jwtSignature, setJwtSignature] = useState<string>('VALIDANDO...');
-
-  useEffect(() => {
-    if (usuarioActivo) {
-      localStorage.setItem(STORAGE_KEY_SESION_ACTIVA, usuarioActivo.id);
-      emitSessionUpdated(usuarioActivo.id);
-      computeJwtEdgeSignature(usuarioActivo).then(setJwtSignature);
-    }
-  }, [usuarioActivo]);
 
   // Estado del validador de Login en vivo
   const [loginIdentificador, setLoginIdentificador] = useState('');
@@ -287,6 +141,7 @@ export const UserAuthenticationCard: React.FC<UserAuthenticationCardProps> = ({
   const [formSede, setFormSede] = useState<'victoria' | 'tovar' | 'ambas'>('victoria');
   const [formPin, setFormPin] = useState('');
   const [formAvatar, setFormAvatar] = useState('');
+  const [photoAdjustSource, setPhotoAdjustSource] = useState<string | null>(null);
   const [formActivo, setFormActivo] = useState(true);
   const [formPermisos, setFormPermisos] = useState<string[]>([
     'dashboard',
@@ -322,26 +177,24 @@ export const UserAuthenticationCard: React.FC<UserAuthenticationCardProps> = ({
     setFormTelefono(u.telefono);
     setFormRol(u.rol);
     setFormSede(u.sedeAsignada);
-    setFormPin(u.pinAcceso);
+    setFormPin('');
     setFormAvatar(u.avatar || '');
     setFormActivo(u.activo);
     setFormPermisos(u.permisosModulos || ROLES_CONFIG[u.rol].defaultPermisos);
     setShowUserForm(true);
   };
 
-  const handleSubirFotoUsuario = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleSubirFotoUsuario = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
-    try {
-      const compressed = await compressImage(file, { maxWidth: 480, maxHeight: 480, quality: 0.82 });
-      setFormAvatar(compressed);
-    } catch {
-      const reader = new FileReader();
-      reader.onload = () => {
-        if (typeof reader.result === 'string') setFormAvatar(reader.result);
-      };
-      reader.readAsDataURL(file);
-    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setPhotoAdjustSource(reader.result);
+      }
+    };
+    reader.readAsDataURL(file);
   };
 
   const handleTogglePermiso = (moduloId: string) => {
@@ -350,105 +203,104 @@ export const UserAuthenticationCard: React.FC<UserAuthenticationCardProps> = ({
     );
   };
 
-  const handleGuardarUsuario = (e: React.FormEvent) => {
+  const handleGuardarUsuario = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!formNombres.trim() || !formCedula.trim() || !formPin.trim()) return;
+    if (!formNombres.trim() || !formCedula.trim()) return;
+    if (!editUserId && formPin.trim().length < 4) {
+      setLoginFeedback({ type: 'error', message: 'El PIN debe tener al menos 4 caracteres.' });
+      return;
+    }
 
-    const nuevoItem: UsuarioSistemaItem = {
-      id: editUserId || `usr-${Date.now()}`,
+    const res = await ApiClient.guardarUsuarioSistema({
+      id: editUserId || undefined,
       nombres: formNombres.trim(),
       cedula: formCedula.trim(),
       email: formEmail.trim() || 'usuario@odontosalud.ve',
       telefono: formTelefono.trim(),
       rol: formRol,
       sedeAsignada: formSede,
-      pinAcceso: formPin.trim(),
+      pinAcceso: formPin.trim() || undefined,
       avatar: formAvatar.trim() || undefined,
       activo: formActivo,
-      ultimoAcceso: editUserId ? 'Actualizado hoy' : 'Recién registrado',
       permisosModulos: formPermisos.length > 0 ? formPermisos : ['dashboard'],
-    };
+    });
 
-    if (editUserId) {
-      setUsuarios((prev) => prev.map((u) => (u.id === editUserId ? nuevoItem : u)));
-    } else {
-      setUsuarios((prev) => [nuevoItem, ...prev]);
+    if (!res.success || !res.user) {
+      setLoginFeedback({
+        type: 'error',
+        message: res.error || 'No se pudo guardar el usuario en D1.',
+      });
+      return;
     }
 
+    await cargarUsuarios();
+    if (usuarioActivo && res.user.id === usuarioActivo.id) {
+      const tok = getAuthToken();
+      if (tok) setAuthSession(tok, res.user);
+    }
     setLoginFeedback({
       type: 'success',
       message: editUserId
-        ? `Credenciales y permisos de ${nuevoItem.nombres} actualizados correctamente.`
-        : `Usuario ${nuevoItem.nombres} incorporado al padrón de acceso RBAC.`,
+        ? `Credenciales y permisos de ${res.user.nombres} actualizados en D1.`
+        : `Usuario ${res.user.nombres} incorporado al padrón RBAC en D1.`,
     });
     limpiarFormulario();
     setShowUserForm(false);
     if (onAuditEvent) onAuditEvent();
   };
 
-  const handleAutenticarCredenciales = (e: React.FormEvent) => {
+  const handleAutenticarCredenciales = async (e: React.FormEvent) => {
     e.preventDefault();
-    const cleanInput = loginIdentificador.trim().toLowerCase();
-    const cleanCedulaInput = loginIdentificador.replace(/[^0-9]/g, '');
+    const res = await ApiClient.login(loginIdentificador, loginPin);
 
-    const encontrado = usuarios.find((u) => {
-      const matchEmail = u.email.toLowerCase() === cleanInput;
-      const matchNombre = u.nombres.toLowerCase().includes(cleanInput) && cleanInput.length >= 4;
-      const matchCedula =
-        cleanCedulaInput.length >= 5 && u.cedula.replace(/[^0-9]/g, '').includes(cleanCedulaInput);
-      return matchEmail || matchCedula || matchNombre;
-    });
-
-    if (!encontrado) {
+    if (!res.success || !res.token || !res.user) {
       setLoginFeedback({
         type: 'error',
-        message: 'Usuario no encontrado por cédula, correo o nombre en el padrón autorizado.',
+        message: res.error || 'Credenciales inválidas. Verifica cédula/correo y PIN.',
       });
       return;
     }
 
-    if (!encontrado.activo) {
-      setLoginFeedback({
-        type: 'error',
-        message: `El acceso de ${encontrado.nombres} se encuentra suspendido temporalmente.`,
-      });
-      return;
+    setAuthSession(res.token, res.user);
+    setUsuarioActivo(res.user);
+    await cargarUsuarios();
+    if (usuarioActivo && res.user.id === usuarioActivo.id) {
+      const tok = getAuthToken();
+      if (tok) setAuthSession(tok, res.user);
     }
-
-    if (encontrado.pinAcceso !== loginPin.trim()) {
-      setLoginFeedback({
-        type: 'error',
-        message: 'PIN / Contraseña clínica incorrecta. Verifica las credenciales asignadas.',
-      });
-      return;
-    }
-
-    setUsuarioActivoId(encontrado.id);
-    setUsuarios((prev) =>
-      prev.map((u) =>
-        u.id === encontrado.id ? { ...u, ultimoAcceso: `Hoy • ${new Date().toLocaleTimeString('es-VE', { hour: '2-digit', minute: '2-digit' })}` } : u
-      )
-    );
     setLoginFeedback({
       type: 'success',
-      message: `Sesión autenticada en el borde para ${encontrado.nombres} (${ROLES_CONFIG[encontrado.rol].label}).`,
+      message: `Sesión autenticada en el borde para ${res.user.nombres} (${ROLES_CONFIG[res.user.rol].label}).`,
     });
     setLoginPin('');
+    if (onAuditEvent) onAuditEvent();
   };
 
-  const handleToggleEstadoUsuario = (u: UsuarioSistemaItem) => {
-    setUsuarios((prev) =>
-      prev.map((item) => (item.id === u.id ? { ...item, activo: !item.activo } : item))
-    );
-  };
-
-  const handleEliminarUsuario = (u: UsuarioSistemaItem) => {
-    if (usuarios.length <= 1) return;
-    setUsuarios((prev) => prev.filter((item) => item.id !== u.id));
-    if (usuarioActivoId === u.id) {
-      const restante = usuarios.find((item) => item.id !== u.id);
-      if (restante) setUsuarioActivoId(restante.id);
+  const handleToggleEstadoUsuario = async (u: UsuarioSistemaItem) => {
+    const res = await ApiClient.toggleEstadoUsuarioSistema(u.id, !u.activo);
+    if (!res.success) {
+      setLoginFeedback({
+        type: 'error',
+        message: res.error || 'No se pudo cambiar el estado del usuario.',
+      });
+      return;
     }
+    await cargarUsuarios();
+    if (onAuditEvent) onAuditEvent();
+  };
+
+  const handleEliminarUsuario = async (u: UsuarioSistemaItem) => {
+    if (usuarios.length <= 1) return;
+    const res = await ApiClient.eliminarUsuarioSistema(u.id);
+    if (!res.success) {
+      setLoginFeedback({
+        type: 'error',
+        message: res.error || 'No se pudo eliminar el usuario.',
+      });
+      return;
+    }
+    await cargarUsuarios();
+    if (onAuditEvent) onAuditEvent();
   };
 
   const usuariosFiltrados = usuarios.filter((u) => {
@@ -520,13 +372,23 @@ export const UserAuthenticationCard: React.FC<UserAuthenticationCardProps> = ({
             />
           </label>
           {formAvatar && (
-            <button
-              type="button"
-              onClick={() => setFormAvatar('')}
-              className="px-2.5 py-2 rounded-xl bg-white border border-border-subtle text-status-danger hover:bg-status-danger/10 text-xs font-bold transition-all cursor-pointer"
-            >
-              Quitar
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => setPhotoAdjustSource(formAvatar)}
+                className="px-2.5 py-2 rounded-xl bg-white border border-border-subtle text-primary hover:bg-surface-container text-xs font-bold transition-all cursor-pointer flex items-center gap-1"
+              >
+                <span className="material-symbols-outlined text-[15px]">crop</span>
+                <span>Ajustar</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setFormAvatar('')}
+                className="px-2.5 py-2 rounded-xl bg-white border border-border-subtle text-status-danger hover:bg-status-danger/10 text-xs font-bold transition-all cursor-pointer"
+              >
+                Quitar
+              </button>
+            </>
           )}
         </div>
       </div>
@@ -610,7 +472,7 @@ export const UserAuthenticationCard: React.FC<UserAuthenticationCardProps> = ({
           />
         </div>
 
-        <div className="sm:col-span-3">
+        <div className="sm:col-span-6 lg:col-span-3">
           <label className="text-[10px] font-bold text-dental-deep-navy uppercase block mb-1">
             Sede Autorizada *
           </label>
@@ -625,17 +487,17 @@ export const UserAuthenticationCard: React.FC<UserAuthenticationCardProps> = ({
           </select>
         </div>
 
-        <div className="sm:col-span-2">
+        <div className="sm:col-span-6 lg:col-span-2">
           <label className="text-[10px] font-bold text-dental-deep-navy uppercase block mb-1">
-            PIN / Clave *
+            {editUserId ? 'Nuevo PIN (opcional)' : 'PIN / Clave *'}
           </label>
           <input
-            type="text"
-            required
-            maxLength={12}
+            type="password"
+            required={!editUserId}
+            maxLength={16}
             value={formPin}
             onChange={(e) => setFormPin(e.target.value)}
-            placeholder="Ej. 1911"
+            placeholder={editUserId ? 'Conservar actual' : 'Mín. 4 dígitos'}
             className="w-full h-10 px-3 rounded-xl bg-amber-50 border border-amber-300 font-mono text-xs font-black text-dental-deep-navy focus:bg-white focus:border-primary outline-none"
           />
         </div>
@@ -764,10 +626,10 @@ export const UserAuthenticationCard: React.FC<UserAuthenticationCardProps> = ({
       {/* =====================================================================
           BLOQUE SUPERIOR: SESIÓN ACTIVA EN VIVO + VALIDADOR DE LOGIN (2 COLUMNAS)
          ===================================================================== */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
         {/* Columna Izquierda (7 cols): Credencial de Sesión Activa y Módulos Habilitados */}
         {usuarioActivo && (
-          <div className="lg:col-span-7 p-4 sm:p-5 rounded-2xl bg-gradient-to-br from-dental-deep-navy via-[#132338] to-dental-deep-navy text-white border border-primary/40 shadow-md flex flex-col justify-between gap-3.5 min-w-0">
+          <div className="xl:col-span-7 p-4 sm:p-5 rounded-2xl bg-gradient-to-br from-dental-deep-navy via-[#132338] to-dental-deep-navy text-white border border-primary/40 shadow-md flex flex-col justify-between gap-3.5 min-w-0">
             <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 min-w-0">
               <div className="flex items-start gap-3.5 min-w-0 flex-1">
                 <UserAvatarThumb
@@ -810,10 +672,10 @@ export const UserAuthenticationCard: React.FC<UserAuthenticationCardProps> = ({
 
               <div className="bg-black/30 px-3 py-2 rounded-xl border border-white/10 text-left sm:text-right shrink-0">
                 <span className="text-[9px] uppercase font-bold text-slate-400 block">
-                  Token Web Crypto SHA-256
+                  Token JWT Edge HS256
                 </span>
                 <span className="font-mono text-[11px] font-extrabold text-emerald-300 break-all">
-                  {jwtSignature.slice(0, 16)}…
+                  SESIÓN VERIFICADA
                 </span>
                 <span className="text-[9px] text-slate-300 block">TTL KV: 12h Activo</span>
               </div>
@@ -868,7 +730,7 @@ export const UserAuthenticationCard: React.FC<UserAuthenticationCardProps> = ({
               <span className="text-[10px] font-mono font-bold text-secondary">PIN de 4 dígitos</span>
             </div>
             <p className="text-[11px] text-secondary mt-0.5">
-              Ingresa cédula o correo y el PIN asignado (ej. Dra. María: <code className="font-mono font-bold text-dental-deep-navy">1911</code>, Od. Julianny: <code className="font-mono font-bold text-dental-deep-navy">2418</code>)
+              Ingresa cédula o correo institucional y tu PIN clínico para validar la sesión en el borde.
             </p>
 
             <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 mt-3">
@@ -976,7 +838,7 @@ export const UserAuthenticationCard: React.FC<UserAuthenticationCardProps> = ({
       </div>
 
       {/* Grid de Sub-Tarjetas de Usuarios (el formulario se despliega inmediatamente debajo de la sub-tarjeta a modificar) */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
         {usuariosFiltrados.map((u) => {
           const isCurrentSession = usuarioActivo?.id === u.id;
           const isEditingThis = showUserForm && editUserId === u.id;
@@ -1050,10 +912,10 @@ export const UserAuthenticationCard: React.FC<UserAuthenticationCardProps> = ({
 
                 {/* Credenciales y Permisos Resumidos */}
                 <div className="bg-white p-2.5 rounded-xl border border-border-subtle/80 text-[11px] flex flex-col gap-1.5">
-                  <div className="flex items-center justify-between text-secondary">
-                    <span className="truncate">{u.email}</span>
-                    <span className="font-mono font-black text-dental-deep-navy bg-amber-50 px-2 py-0.5 rounded border border-amber-200 shrink-0">
-                      PIN: {u.pinAcceso}
+                  <div className="flex items-center justify-between gap-2 text-secondary min-w-0">
+                    <span className="truncate min-w-0 flex-1">{u.email}</span>
+                    <span className="font-mono font-black text-dental-deep-navy bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200 shrink-0">
+                      PIN: •••• (PBKDF2)
                     </span>
                   </div>
                   <div className="flex items-center gap-1 flex-wrap pt-1 border-t border-border-subtle/50">
@@ -1073,15 +935,16 @@ export const UserAuthenticationCard: React.FC<UserAuthenticationCardProps> = ({
               </div>
 
               {/* Pie de Acciones de la Sub-Tarjeta */}
-              <div className="flex items-center justify-between gap-1.5 pt-2 border-t border-border-subtle/70">
+              <div className="flex flex-wrap items-center justify-between gap-1.5 pt-2 border-t border-border-subtle/70">
                 <button
                   type="button"
                   disabled={!u.activo || isCurrentSession}
                   onClick={() => {
-                    setUsuarioActivoId(u.id);
+                    setLoginIdentificador(u.cedula);
+                    setLoginPin('');
                     setLoginFeedback({
                       type: 'success',
-                      message: `Sesión conmutada a ${u.nombres} (${rolInfo.label}).`,
+                      message: `Cédula de ${u.nombres} cargada. Ingresa su PIN arriba para cambiar de operador.`,
                     });
                   }}
                   className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold flex items-center gap-1 transition-all ${
@@ -1095,7 +958,7 @@ export const UserAuthenticationCard: React.FC<UserAuthenticationCardProps> = ({
                   <span className="material-symbols-outlined text-[14px]">
                     {isCurrentSession ? 'verified' : 'switch_account'}
                   </span>
-                  <span>{isCurrentSession ? 'Sesión Activa' : 'Activar Sesión'}</span>
+                  <span>{isCurrentSession ? 'Sesión Activa' : 'Cambiar con PIN'}</span>
                 </button>
 
                 <div className="flex items-center gap-1">
@@ -1133,6 +996,17 @@ export const UserAuthenticationCard: React.FC<UserAuthenticationCardProps> = ({
           );
         })}
       </div>
+
+      <SquarePhotoAdjusterModal
+        isOpen={Boolean(photoAdjustSource)}
+        imageSource={photoAdjustSource}
+        title="Ajustar Foto Cuadrada de Usuario"
+        onCancel={() => setPhotoAdjustSource(null)}
+        onConfirm={(croppedDataUrl) => {
+          setFormAvatar(croppedDataUrl);
+          setPhotoAdjustSource(null);
+        }}
+      />
     </section>
   );
 };

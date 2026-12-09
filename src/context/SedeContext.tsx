@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { SedeId, SedeInfo } from '../types/clinical';
 import { ApiClient } from '../services/api';
+import { EVENT_SESION_ACTUALIZADA, getActiveSessionUser } from '../utils/userSession';
 
 export const SEDES_DEFAULT: Record<SedeId, SedeInfo> = {
   victoria: {
@@ -89,8 +90,22 @@ const SedeContext = createContext<SedeContextType | undefined>(undefined);
 const LOCAL_STORAGE_SEDE_KEY = 'odontosalud_sede_activa';
 const LOCAL_STORAGE_CONFIG_KEY = 'odontosalud_sedes_config_cache';
 
+const parseSedeFromUrl = (): SedeId | null => {
+  if (typeof window === 'undefined') return null;
+  const hashQuery = window.location.hash.includes('?') ? window.location.hash.split('?')[1] : '';
+  const hashParams = new URLSearchParams(hashQuery);
+  const searchParams = new URLSearchParams(window.location.search);
+  const candidate = (hashParams.get('sede') || searchParams.get('sede') || '').toLowerCase().trim();
+  if (candidate === 'victoria' || candidate === 'tovar') {
+    return candidate;
+  }
+  return null;
+};
+
 export const SedeProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [sedeId, setSedeId] = useState<SedeId>(() => {
+    const fromUrl = parseSedeFromUrl();
+    if (fromUrl) return fromUrl;
     if (typeof window !== 'undefined') {
       const guardada = localStorage.getItem(LOCAL_STORAGE_SEDE_KEY) as SedeId;
       if (guardada && (guardada === 'victoria' || guardada === 'tovar')) {
@@ -98,6 +113,10 @@ export const SedeProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     }
     return 'victoria';
+  });
+
+  const [doctorActivo, setDoctorActivo] = useState<string>(() => {
+    return getActiveSessionUser()?.nombres || 'Dra. María Alejandra Domínguez';
   });
 
   const [sedes, setSedes] = useState<Record<SedeId, SedeInfo>>(() => {
@@ -182,8 +201,23 @@ export const SedeProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return res;
   };
 
+  useEffect(() => {
+    const syncSedeFromHash = () => {
+      const fromUrl = parseSedeFromUrl();
+      if (fromUrl) setSedeId(fromUrl);
+    };
+    const syncDoctorSession = () => {
+      setDoctorActivo(getActiveSessionUser()?.nombres || 'Dra. María Alejandra Domínguez');
+    };
+    window.addEventListener('hashchange', syncSedeFromHash);
+    window.addEventListener(EVENT_SESION_ACTUALIZADA, syncDoctorSession);
+    return () => {
+      window.removeEventListener('hashchange', syncSedeFromHash);
+      window.removeEventListener(EVENT_SESION_ACTUALIZADA, syncDoctorSession);
+    };
+  }, []);
+
   const sedeActiva = sedes[sedeId] || SEDES_DEFAULT[sedeId];
-  const doctorActivo = 'Dra. María Alejandra Domínguez';
 
   return (
     <SedeContext.Provider

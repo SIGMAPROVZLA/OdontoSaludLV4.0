@@ -103,14 +103,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigateTab }) =
       <section className="bg-surface-clean-white rounded-2xl p-3.5 shadow-sm border border-border-subtle relative overflow-hidden">
         <div className="absolute -right-6 -bottom-6 w-28 h-28 rounded-full bg-electric-blue/5 pointer-events-none" />
         <div className="flex items-stretch gap-3.5 relative z-10">
-          {/* Imagen casi de la altura total de la tarjeta, bien visible y sin indicador en esquina */}
-          <div className="w-20 sm:w-24 self-stretch shrink-0 rounded-2xl overflow-hidden shadow-sm ring-1 ring-primary/20 bg-surface-subtle-ice flex items-center justify-center">
+          {/* Fotografía cuadrada 1:1 de la Dra. en vista INICIO */}
+          <div className="w-24 h-24 sm:w-28 sm:h-28 aspect-square self-center shrink-0 rounded-2xl overflow-hidden shadow-sm ring-1 ring-primary/20 bg-surface-subtle-ice flex items-center justify-center">
             {greetingAvatar && !avatarError ? (
               <img
                 alt={activeUser?.nombres || doctorActivoData?.nombres || doctorActivo}
                 src={greetingAvatar}
                 onError={() => setAvatarError(true)}
-                className="w-full h-full object-cover object-top"
+                className="w-full h-full object-cover object-center"
               />
             ) : (
               <span className="w-full h-full bg-dental-deep-navy text-white font-display font-black text-xl flex items-center justify-center">
@@ -299,7 +299,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigateTab }) =
           </span>
           <span className="text-[11px] text-secondary">Acceso 1-toque</span>
         </div>
-        <div className="grid grid-cols-4 gap-2">
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
           <button
             type="button"
             onClick={() => onNavigateTab('reserva')}
@@ -368,7 +368,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigateTab }) =
           <span className="text-xs text-secondary">{sedeActiva.nombre}</span>
         </div>
 
-        <div className="grid grid-cols-4 gap-2">
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
           {(pulse?.boxes || []).map((b) => (
             <div
               key={b.boxNumero}
@@ -467,8 +467,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigateTab }) =
                   <div className="flex items-center gap-1.5">
                     <button
                       type="button"
-                      onClick={() => onNavigateTab('odontograma')}
-                      className="px-2.5 py-1 rounded-lg bg-surface-clean-white border border-border-subtle text-secondary font-bold text-xs active:scale-95"
+                      onClick={() => {
+                        if (typeof window !== 'undefined') {
+                          localStorage.setItem('odontosalud_selected_cita_id', cita.id);
+                          if (cita.pacienteId) {
+                            localStorage.setItem('odontosalud_selected_paciente_id', cita.pacienteId);
+                          }
+                        }
+                        onNavigateTab('odontograma');
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-surface-clean-white border border-border-subtle text-secondary font-bold text-xs active:scale-95 cursor-pointer"
                     >
                       Ficha
                     </button>

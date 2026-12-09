@@ -143,7 +143,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({ onNavigateTab })
       {/* =========================================================================
           SELECTOR DE PESTAÑAS INDEPENDIENTES DE LA VISTA SUPERADMIN
          ========================================================================= */}
-      <section className="bg-surface-clean-white rounded-2xl p-2 shadow-sm border border-border-subtle flex items-center justify-between gap-2 overflow-x-auto">
+      <section className="bg-surface-clean-white rounded-2xl p-2 shadow-sm border border-border-subtle flex items-center justify-between gap-2 overflow-x-auto scrollbar-thin">
         <div className="flex items-center gap-1.5 min-w-max">
           <button
             type="button"
@@ -253,7 +253,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({ onNavigateTab })
             </span>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
             {palettes.map((pal) => {
               const isSelected = pal.id === activePaletteId;
               return (

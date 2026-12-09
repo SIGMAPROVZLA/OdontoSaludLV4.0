@@ -22,16 +22,229 @@ import {
   AuditoriaAccionItem,
   EdgeHealthMetrics,
   CorporatePaletteId,
+  UsuarioSistemaItem,
+  RolUsuarioSistema,
 } from '../types/clinical';
+import { getAuthToken } from '../utils/userSession';
 
 const API_BASE_URL = '/api';
 
+export interface PublicStaffProfile {
+  id: string;
+  nombres: string;
+  cedula: string;
+  rol: RolUsuarioSistema;
+  sedeAsignada: SedeId | 'ambas';
+  avatar?: string;
+}
+
 export class ApiClient {
-  private static getHeaders(sedeId?: SedeId): HeadersInit {
-    return {
-      'Content-Type': 'application/json',
+  private static getHeaders(sedeId?: SedeId, includeJsonContentType = true): Record<string, string> {
+    const headers: Record<string, string> = {
       'x-sede-id': sedeId || 'victoria',
     };
+    if (includeJsonContentType) {
+      headers['Content-Type'] = 'application/json';
+    }
+    const token = getAuthToken();
+    if (token) {
+      headers['Authorization'] = `Bearer ${token}`;
+    }
+    return headers;
+  }
+
+  // 0. Autenticación Edge JWT + RBAC + Catálogo Público
+  static async getAuthProfiles(): Promise<PublicStaffProfile[]> {
+    try {
+      const res = await fetch(`${API_BASE_URL}/auth/profiles`, {
+        headers: this.getHeaders(undefined, false),
+      });
+      if (!res.ok) return [];
+      const data = (await res.json()) as { profiles?: PublicStaffProfile[] };
+      return Array.isArray(data?.profiles) ? data.profiles : [];
+    } catch {
+      return [];
+    }
+  }
+
+  static async login(
+    identificador: string,
+    pin: string
+  ): Promise<{ success: boolean; token?: string; user?: UsuarioSistemaItem; error?: string }> {
+    try {
+      const res = await fetch(`${API_BASE_URL}/auth/login`, {
+        method: 'POST',
+        headers: this.getHeaders(),
+        body: JSON.stringify({ identificador, pin }),
+      });
+      const data = (await res.json()) as {
+        success?: boolean;
+        token?: string;
+        user?: UsuarioSistemaItem;
+        error?: string;
+      };
+      if (!res.ok || !data?.success) {
+        return { success: false, error: data?.error || 'Credenciales inválidas' };
+      }
+      return { success: true, token: data.token, user: data.user };
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'Error de conexión al validar credenciales' };
+    }
+  }
+
+  static async getCurrentUser(): Promise<{ ok: boolean; status: number; user?: UsuarioSistemaItem }> {
+    try {
+      const res = await fetch(`${API_BASE_URL}/auth/me`, {
+        headers: this.getHeaders(undefined, false),
+      });
+      if (!res.ok) return { ok: false, status: res.status };
+      const data = (await res.json()) as { success?: boolean; user?: UsuarioSistemaItem };
+      return { ok: Boolean(data?.success && data.user), status: res.status, user: data.user };
+    } catch {
+      return { ok: false, status: 0 };
+    }
+  }
+
+  static async logout(): Promise<{ success: boolean }> {
+    try {
+      const res = await fetch(`${API_BASE_URL}/auth/logout`, {
+        method: 'POST',
+        headers: this.getHeaders(),
+      });
+      return { success: res.ok };
+    } catch {
+      return { success: false };
+    }
+  }
+
+  static async getUsuariosSistema(): Promise<{ success: boolean; usuarios: UsuarioSistemaItem[]; error?: string }> {
+    try {
+      const res = await fetch(`${API_BASE_URL}/auth/usuarios`, {
+        headers: this.getHeaders(undefined, false),
+      });
+      const data = (await res.json()) as { success?: boolean; usuarios?: UsuarioSistemaItem[]; error?: string };
+      if (!res.ok || !data?.success) {
+        return { success: false, usuarios: [], error: data?.error || 'No autorizado para listar usuarios' };
+      }
+      return { success: true, usuarios: data.usuarios || [] };
+    } catch (err: any) {
+      return { success: false, usuarios: [], error: err?.message || 'Error de red' };
+    }
+  }
+
+  static async guardarUsuarioSistema(
+    payload: Partial<UsuarioSistemaItem>
+  ): Promise<{ success: boolean; user?: UsuarioSistemaItem; error?: string }> {
+    try {
+      const res = await fetch(`${API_BASE_URL}/auth/usuarios`, {
+        method: 'POST',
+        headers: this.getHeaders(),
+        body: JSON.stringify(payload),
+      });
+      const data = (await res.json()) as { success?: boolean; user?: UsuarioSistemaItem; error?: string };
+      if (!res.ok || !data?.success) {
+        return { success: false, error: data?.error || 'Error guardando usuario RBAC' };
+      }
+      return { success: true, user: data.user };
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'Error de conexión' };
+    }
+  }
+
+  static async toggleEstadoUsuarioSistema(
+    id: string,
+    activo: boolean
+  ): Promise<{ success: boolean; error?: string }> {
+    try {
+      const res = await fetch(`${API_BASE_URL}/auth/usuarios/${encodeURIComponent(id)}/estado`, {
+        method: 'PATCH',
+        headers: this.getHeaders(),
+        body: JSON.stringify({ activo }),
+      });
+      const data = (await res.json()) as { success?: boolean; error?: string };
+      if (!res.ok || !data?.success) {
+        return { success: false, error: data?.error || 'Error actualizando estado de usuario' };
+      }
+      return { success: true };
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'Error de conexión' };
+    }
+  }
+
+  static async eliminarUsuarioSistema(id: string): Promise<{ success: boolean; error?: string }> {
+    try {
+      const res = await fetch(`${API_BASE_URL}/auth/usuarios/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        headers: this.getHeaders(undefined, false),
+      });
+      const data = (await res.json()) as { success?: boolean; error?: string };
+      if (!res.ok || !data?.success) {
+        return { success: false, error: data?.error || 'Error eliminando usuario' };
+      }
+      return { success: true };
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'Error de conexión' };
+    }
+  }
+
+  static async getPublicBookingCatalog(): Promise<{
+    odontologos: OdontologoItem[];
+    tratamientos: TratamientoItem[];
+    condicionesMedicas: CondicionMedicaItem[];
+    citas: Cita[];
+  } | null> {
+    try {
+      const res = await fetch(`${API_BASE_URL}/public/reserva-catalogo`, {
+        headers: this.getHeaders(undefined, false),
+      });
+      if (!res.ok) return null;
+      return await res.json();
+    } catch {
+      return null;
+    }
+  }
+
+  static async autoregistrarPaciente(item: PacienteItem): Promise<{ success: boolean; id: string; error?: string }> {
+    try {
+      const res = await fetch(`${API_BASE_URL}/public/pacientes/autoregistro`, {
+        method: 'POST',
+        headers: this.getHeaders(item.sedeId === 'ambas' ? 'victoria' : item.sedeId),
+        body: JSON.stringify(item),
+      });
+      const data = (await res.json()) as { success?: boolean; id?: string; error?: string };
+      if (!res.ok || !data?.success) {
+        return { success: false, id: '', error: data?.error || 'Error en autoregistro de paciente' };
+      }
+      return { success: true, id: data.id || item.id };
+    } catch (err: any) {
+      return { success: false, id: '', error: err?.message || 'Error de conexión' };
+    }
+  }
+
+  static async uploadToR2Stream(
+    key: string,
+    blob: Blob,
+    meta?: { sha256Hash?: string; doctorFirmante?: string; sedeId?: SedeId }
+  ): Promise<{ success: boolean; key?: string; url?: string; error?: string }> {
+    try {
+      const headers = this.getHeaders(meta?.sedeId, false);
+      headers['Content-Type'] = blob.type || 'image/jpeg';
+      if (meta?.sha256Hash) headers['x-forensic-sha256'] = meta.sha256Hash;
+      if (meta?.doctorFirmante) headers['x-forensic-doctor'] = meta.doctorFirmante;
+
+      const res = await fetch(`${API_BASE_URL}/storage/r2/${encodeURIComponent(key)}`, {
+        method: 'PUT',
+        headers,
+        body: blob,
+      });
+      const data = (await res.json()) as { success?: boolean; key?: string; url?: string; error?: string };
+      if (!res.ok || !data?.success) {
+        return { success: false, error: data?.error || 'Error subiendo archivo a R2' };
+      }
+      return { success: true, key: data.key || key, url: data.url };
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'Error de conexión con almacenamiento R2' };
+    }
   }
 
   static async getDashboardPulse(sedeId: SedeId): Promise<DashboardPulse> {
@@ -78,10 +291,13 @@ export class ApiClient {
           code: conflict?.code || 'SLOT_CONFLICT',
         };
       }
-      if (!res.ok) throw new Error('Error al crear cita');
+      if (!res.ok) {
+        const errData = (await res.json().catch(() => ({}))) as { error?: string };
+        return { success: false, id: '', error: errData?.error || 'Error al crear cita' };
+      }
       return await res.json();
-    } catch {
-      return { success: true, id: `cita-${Date.now()}` };
+    } catch (err: any) {
+      return { success: false, id: '', error: err?.message || 'Error de conexión al crear cita' };
     }
   }
 
@@ -93,34 +309,40 @@ export class ApiClient {
     horaInicio?: string,
     fechaCita?: string,
     doctorNombre?: string
-  ): Promise<{ success: boolean }> {
+  ): Promise<{ success: boolean; error?: string }> {
     try {
       const res = await fetch(`${API_BASE_URL}/citas/${id}/estado`, {
         method: 'PATCH',
         headers: this.getHeaders(sedeId),
         body: JSON.stringify({ estado, boxNumero, horaInicio, fechaCita, doctorNombre }),
       });
-      if (!res.ok) throw new Error('Error al actualizar estado');
+      if (!res.ok) {
+        const errData = (await res.json().catch(() => ({}))) as { error?: string };
+        return { success: false, error: errData?.error || 'Error al actualizar estado' };
+      }
       return await res.json();
-    } catch {
-      return { success: true };
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'Error de conexión al actualizar estado' };
     }
   }
 
   static async aprobarCitasLote(
     ids: string[],
     sedeId: SedeId
-  ): Promise<{ success: boolean; count: number }> {
+  ): Promise<{ success: boolean; count: number; error?: string }> {
     try {
       const res = await fetch(`${API_BASE_URL}/citas/aprobar-lote`, {
         method: 'POST',
         headers: this.getHeaders(sedeId),
         body: JSON.stringify({ ids }),
       });
-      if (!res.ok) throw new Error('Error al aprobar citas en lote');
+      if (!res.ok) {
+        const errData = (await res.json().catch(() => ({}))) as { error?: string };
+        return { success: false, count: 0, error: errData?.error || 'Error al aprobar citas en lote' };
+      }
       return await res.json();
-    } catch {
-      return { success: true, count: ids.length };
+    } catch (err: any) {
+      return { success: false, count: 0, error: err?.message || 'Error de conexión al aprobar citas' };
     }
   }
 
@@ -132,7 +354,63 @@ export class ApiClient {
       if (!res.ok) throw new Error('Error al cargar odontograma');
       return await res.json();
     } catch {
-      return this.getMockOdontograma();
+      return [];
+    }
+  }
+
+  static async sincronizarConsultaCita(payload: {
+    pacienteId: string;
+    citaId?: string;
+    sedeId: SedeId;
+    doctorNombre: string;
+    piezas: ToothRecord[];
+    presupuesto?: {
+      id?: string;
+      codigo?: string;
+      montoTotalUsd: number;
+      tasaBcvReferencia: number;
+      procedimiento: string;
+    };
+    evolucion?: {
+      citaId?: string;
+      odontologoId?: string;
+      piezaFdi?: number;
+      texto: string;
+      indicacionesReceta?: string;
+      fotoPrescripcionData?: string;
+      tipoAdjunto?: 'receta' | 'indicaciones' | 'reposo';
+      esNotaComplementaria?: boolean;
+    };
+    tratamientosRealizados?: Array<{
+      odontologoId: string;
+      tratamientoId: string;
+      tratamientoNombre: string;
+      tratamientoCodigo?: string;
+      dienteNumero?: number;
+      superficie?: string;
+      costoTotalUsd: number;
+      observaciones?: string;
+    }>;
+  }): Promise<{
+    success: boolean;
+    totalOperacionesBatch?: number;
+    presupuestoId?: string;
+    evolucionId?: string;
+    error?: string;
+  }> {
+    try {
+      const res = await fetch(`${API_BASE_URL}/consulta/sincronizar-cita`, {
+        method: 'POST',
+        headers: this.getHeaders(payload.sedeId),
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) {
+        const errData = (await res.json().catch(() => ({}))) as { error?: string };
+        return { success: false, error: errData?.error || 'Error al sincronizar consulta en D1' };
+      }
+      return await res.json();
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'Error de red sincronizando consulta' };
     }
   }
 
@@ -140,7 +418,7 @@ export class ApiClient {
     pacienteId: string,
     pieza: ToothRecord,
     sedeId?: SedeId
-  ): Promise<{ success: boolean }> {
+  ): Promise<{ success: boolean; error?: string }> {
     try {
       const res = await fetch(`${API_BASE_URL}/pacientes/${pacienteId}/odontograma`, {
         method: 'POST',
@@ -154,10 +432,13 @@ export class ApiClient {
           actualizadoPor: pieza.actualizadoPor,
         }),
       });
-      if (!res.ok) throw new Error('Error al guardar pieza');
+      if (!res.ok) {
+        const errData = (await res.json().catch(() => ({}))) as { error?: string };
+        return { success: false, error: errData?.error || 'Error al guardar pieza' };
+      }
       return await res.json();
-    } catch {
-      return { success: true };
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'Error de conexión al guardar pieza' };
     }
   }
 
@@ -190,17 +471,20 @@ export class ApiClient {
       evolucionPadreId?: string;
     },
     sedeId?: SedeId
-  ): Promise<{ success: boolean; id: string; sha256Hash?: string; selladoUtc?: string }> {
+  ): Promise<{ success: boolean; id: string; sha256Hash?: string; selladoUtc?: string; error?: string }> {
     try {
       const res = await fetch(`${API_BASE_URL}/pacientes/${pacienteId}/evoluciones`, {
         method: 'POST',
         headers: this.getHeaders(sedeId),
         body: JSON.stringify(data),
       });
-      if (!res.ok) throw new Error('Error al guardar evolución');
+      if (!res.ok) {
+        const errData = (await res.json().catch(() => ({}))) as { error?: string };
+        return { success: false, id: '', error: errData?.error || 'Error al guardar evolución' };
+      }
       return await res.json();
-    } catch {
-      return { success: true, id: `evo-${Date.now()}`, sha256Hash: data.sha256Hash, selladoUtc: data.selladoUtc };
+    } catch (err: any) {
+      return { success: false, id: '', error: err?.message || 'Error de conexión al guardar evolución' };
     }
   }
 
@@ -222,6 +506,7 @@ export class ApiClient {
       piezaFdi?: number;
       tipo?: 'periapical_rvg' | 'panoramica' | 'foto_intraoral';
       r2StorageUrl?: string;
+      r2Key?: string;
       imagenData?: string;
       observaciones?: string;
       sha256Hash?: string;
@@ -229,17 +514,20 @@ export class ApiClient {
       doctorFirmante?: string;
     },
     sedeId?: SedeId
-  ): Promise<{ success: boolean; id: string; sha256Hash?: string; selladoUtc?: string }> {
+  ): Promise<{ success: boolean; id: string; r2StorageUrl?: string; sha256Hash?: string; selladoUtc?: string; error?: string }> {
     try {
       const res = await fetch(`${API_BASE_URL}/pacientes/${pacienteId}/radiografias`, {
         method: 'POST',
         headers: this.getHeaders(sedeId),
         body: JSON.stringify(data),
       });
-      if (!res.ok) throw new Error('Error al guardar radiografía');
+      if (!res.ok) {
+        const errData = (await res.json().catch(() => ({}))) as { error?: string };
+        return { success: false, id: '', error: errData?.error || 'Error al guardar radiografía' };
+      }
       return await res.json();
-    } catch {
-      return { success: true, id: `rx-${Date.now()}`, sha256Hash: data.sha256Hash, selladoUtc: data.selladoUtc };
+    } catch (err: any) {
+      return { success: false, id: '', error: err?.message || 'Error de conexión al guardar radiografía' };
     }
   }
 
@@ -402,7 +690,9 @@ export class ApiClient {
   // 5. Integración Oficial en Línea de Tasa BCV
   static async getTasaBcv(refresh = false): Promise<TasaCambioInfo> {
     try {
-      const res = await fetch(`${API_BASE_URL}/tasas/bcv${refresh ? '?refresh=true' : ''}`);
+      const res = await fetch(`${API_BASE_URL}/tasas/bcv${refresh ? '?refresh=true' : ''}`, {
+        headers: this.getHeaders(undefined, false),
+      });
       if (!res.ok) throw new Error('Error al consultar tasa BCV');
       return await res.json();
     } catch {
@@ -424,7 +714,7 @@ export class ApiClient {
   }): Promise<TasaCambioInfo> {
     const res = await fetch(`${API_BASE_URL}/tasas/bcv`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: this.getHeaders(),
       body: JSON.stringify(datos),
     });
     if (!res.ok) throw new Error('Error al fijar tasa manual');
@@ -434,7 +724,7 @@ export class ApiClient {
   static async resetearTasaAutomatica(): Promise<TasaCambioInfo> {
     const res = await fetch(`${API_BASE_URL}/tasas/bcv`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: this.getHeaders(),
       body: JSON.stringify({ resetearAutomatico: true }),
     });
     if (!res.ok) throw new Error('Error al restaurar tasa automática');
@@ -451,7 +741,9 @@ export class ApiClient {
     citas?: Cita[];
   } | null> {
     try {
-      const res = await fetch(`${API_BASE_URL}/control-data`);
+      const res = await fetch(`${API_BASE_URL}/control-data`, {
+        headers: this.getHeaders(undefined, false),
+      });
       if (!res.ok) return null;
       return await res.json();
     } catch {
@@ -459,56 +751,78 @@ export class ApiClient {
     }
   }
 
-  static async eliminarCita(id: string): Promise<{ success: boolean }> {
+  static async eliminarCita(id: string): Promise<{ success: boolean; error?: string }> {
     try {
-      const res = await fetch(`${API_BASE_URL}/citas/${id}`, { method: 'DELETE' });
-      return { success: res.ok };
-    } catch {
+      const res = await fetch(`${API_BASE_URL}/citas/${id}`, {
+        method: 'DELETE',
+        headers: this.getHeaders(undefined, false),
+      });
+      if (!res.ok) {
+        const errData = (await res.json().catch(() => ({}))) as { error?: string };
+        return { success: false, error: errData?.error || 'Error al eliminar cita' };
+      }
       return { success: true };
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'Error de conexión al eliminar cita' };
     }
   }
 
-  static async guardarCondicionMedica(item: CondicionMedicaItem): Promise<{ success: boolean; id: string }> {
+  static async guardarCondicionMedica(item: CondicionMedicaItem): Promise<{ success: boolean; id: string; error?: string }> {
     try {
       const res = await fetch(`${API_BASE_URL}/control-data/condiciones-medicas`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: this.getHeaders(),
         body: JSON.stringify(item),
       });
-      if (!res.ok) throw new Error('Error D1');
+      if (!res.ok) {
+        const errData = (await res.json().catch(() => ({}))) as { error?: string };
+        return { success: false, id: '', error: errData?.error || 'Error al guardar condición médica' };
+      }
       return await res.json();
-    } catch {
-      return { success: true, id: item.id };
+    } catch (err: any) {
+      return { success: false, id: '', error: err?.message || 'Error de conexión' };
     }
   }
 
-  static async eliminarCondicionMedica(id: string): Promise<{ success: boolean }> {
+  static async eliminarCondicionMedica(id: string): Promise<{ success: boolean; error?: string }> {
     try {
-      await fetch(`${API_BASE_URL}/control-data/condiciones-medicas/${id}`, { method: 'DELETE' });
+      const res = await fetch(`${API_BASE_URL}/control-data/condiciones-medicas/${id}`, {
+        method: 'DELETE',
+        headers: this.getHeaders(undefined, false),
+      });
+      if (!res.ok) {
+        const errData = (await res.json().catch(() => ({}))) as { error?: string };
+        return { success: false, error: errData?.error || 'Error al eliminar condición médica' };
+      }
       return { success: true };
-    } catch {
-      return { success: true };
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'Error de conexión' };
     }
   }
 
-  static async guardarPaciente(item: PacienteItem): Promise<{ success: boolean; id: string }> {
+  static async guardarPaciente(item: PacienteItem): Promise<{ success: boolean; id: string; error?: string }> {
     try {
       const res = await fetch(`${API_BASE_URL}/control-data/pacientes`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: this.getHeaders(item.sedeId === 'ambas' ? 'victoria' : item.sedeId),
         body: JSON.stringify(item),
       });
-      if (!res.ok) throw new Error('Error D1');
+      if (!res.ok) {
+        const errData = (await res.json().catch(() => ({}))) as { error?: string };
+        return { success: false, id: '', error: errData?.error || 'Error al guardar paciente' };
+      }
       return await res.json();
-    } catch {
-      return { success: true, id: item.id };
+    } catch (err: any) {
+      return { success: false, id: '', error: err?.message || 'Error de conexión' };
     }
   }
 
   static async buscarPacientePorCedula(cedula: string): Promise<PacienteItem | null> {
     try {
       const clean = cedula.replace(/[^0-9]/g, '');
-      const res = await fetch(`${API_BASE_URL}/pacientes/cedula/${clean}`);
+      const res = await fetch(`${API_BASE_URL}/pacientes/cedula/${clean}`, {
+        headers: this.getHeaders(undefined, false),
+      });
       if (!res.ok) return null;
       return await res.json();
     } catch {
@@ -516,81 +830,118 @@ export class ApiClient {
     }
   }
 
-  static async eliminarPaciente(id: string): Promise<{ success: boolean }> {
+  static async eliminarPaciente(id: string): Promise<{ success: boolean; error?: string }> {
     try {
-      await fetch(`${API_BASE_URL}/control-data/pacientes/${id}`, { method: 'DELETE' });
+      const res = await fetch(`${API_BASE_URL}/control-data/pacientes/${id}`, {
+        method: 'DELETE',
+        headers: this.getHeaders(undefined, false),
+      });
+      if (!res.ok) {
+        const errData = (await res.json().catch(() => ({}))) as { error?: string };
+        return { success: false, error: errData?.error || 'Error al eliminar paciente' };
+      }
       return { success: true };
-    } catch {
-      return { success: true };
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'Error de conexión' };
     }
   }
 
-  static async guardarOdontologo(item: OdontologoItem): Promise<{ success: boolean; id: string }> {
+  static async guardarOdontologo(item: OdontologoItem): Promise<{ success: boolean; id: string; error?: string }> {
     try {
       const res = await fetch(`${API_BASE_URL}/control-data/odontologos`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: this.getHeaders(item.sedeId === 'ambas' ? 'victoria' : item.sedeId),
         body: JSON.stringify(item),
       });
-      if (!res.ok) throw new Error('Error D1');
+      if (!res.ok) {
+        const errData = (await res.json().catch(() => ({}))) as { error?: string };
+        return { success: false, id: '', error: errData?.error || 'Error al guardar odontólogo' };
+      }
       return await res.json();
-    } catch {
-      return { success: true, id: item.id };
+    } catch (err: any) {
+      return { success: false, id: '', error: err?.message || 'Error de conexión' };
     }
   }
 
-  static async eliminarOdontologo(id: string): Promise<{ success: boolean }> {
+  static async eliminarOdontologo(id: string): Promise<{ success: boolean; error?: string }> {
     try {
-      await fetch(`${API_BASE_URL}/control-data/odontologos/${id}`, { method: 'DELETE' });
+      const res = await fetch(`${API_BASE_URL}/control-data/odontologos/${id}`, {
+        method: 'DELETE',
+        headers: this.getHeaders(undefined, false),
+      });
+      if (!res.ok) {
+        const errData = (await res.json().catch(() => ({}))) as { error?: string };
+        return { success: false, error: errData?.error || 'Error al eliminar odontólogo' };
+      }
       return { success: true };
-    } catch {
-      return { success: true };
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'Error de conexión' };
     }
   }
 
-  static async guardarHigienista(item: HigienistaItem): Promise<{ success: boolean; id: string }> {
+  static async guardarHigienista(item: HigienistaItem): Promise<{ success: boolean; id: string; error?: string }> {
     try {
       const res = await fetch(`${API_BASE_URL}/control-data/higienistas`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: this.getHeaders(item.sedeId === 'ambas' ? 'victoria' : item.sedeId),
         body: JSON.stringify(item),
       });
-      if (!res.ok) throw new Error('Error D1');
+      if (!res.ok) {
+        const errData = (await res.json().catch(() => ({}))) as { error?: string };
+        return { success: false, id: '', error: errData?.error || 'Error al guardar higienista' };
+      }
       return await res.json();
-    } catch {
-      return { success: true, id: item.id };
+    } catch (err: any) {
+      return { success: false, id: '', error: err?.message || 'Error de conexión' };
     }
   }
 
-  static async eliminarHigienista(id: string): Promise<{ success: boolean }> {
+  static async eliminarHigienista(id: string): Promise<{ success: boolean; error?: string }> {
     try {
-      await fetch(`${API_BASE_URL}/control-data/higienistas/${id}`, { method: 'DELETE' });
+      const res = await fetch(`${API_BASE_URL}/control-data/higienistas/${id}`, {
+        method: 'DELETE',
+        headers: this.getHeaders(undefined, false),
+      });
+      if (!res.ok) {
+        const errData = (await res.json().catch(() => ({}))) as { error?: string };
+        return { success: false, error: errData?.error || 'Error al eliminar higienista' };
+      }
       return { success: true };
-    } catch {
-      return { success: true };
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'Error de conexión' };
     }
   }
 
-  static async guardarTratamiento(item: TratamientoItem): Promise<{ success: boolean; id: string }> {
+  static async guardarTratamiento(item: TratamientoItem): Promise<{ success: boolean; id: string; error?: string }> {
     try {
       const res = await fetch(`${API_BASE_URL}/control-data/tratamientos`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: this.getHeaders(),
         body: JSON.stringify(item),
       });
-      if (!res.ok) throw new Error('Error D1');
+      if (!res.ok) {
+        const errData = (await res.json().catch(() => ({}))) as { error?: string };
+        return { success: false, id: '', error: errData?.error || 'Error al guardar tratamiento' };
+      }
       return await res.json();
-    } catch {
-      return { success: true, id: item.id };
+    } catch (err: any) {
+      return { success: false, id: '', error: err?.message || 'Error de conexión' };
     }
   }
 
-  static async eliminarTratamiento(id: string): Promise<{ success: boolean }> {
+  static async eliminarTratamiento(id: string): Promise<{ success: boolean; error?: string }> {
     try {
-      await fetch(`${API_BASE_URL}/control-data/tratamientos/${id}`, { method: 'DELETE' });
+      const res = await fetch(`${API_BASE_URL}/control-data/tratamientos/${id}`, {
+        method: 'DELETE',
+        headers: this.getHeaders(undefined, false),
+      });
+      if (!res.ok) {
+        const errData = (await res.json().catch(() => ({}))) as { error?: string };
+        return { success: false, error: errData?.error || 'Error al eliminar tratamiento' };
+      }
       return { success: true };
-    } catch {
-      return { success: true };
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'Error de conexión' };
     }
   }
 
@@ -602,31 +953,17 @@ export class ApiClient {
     tratamientos: TratamientoRealizadoItem[];
   }> {
     try {
-      const res = await fetch(`${API_BASE_URL}/tratamientos-realizados/paciente/${encodeURIComponent(pacienteId)}`);
+      const res = await fetch(`${API_BASE_URL}/tratamientos-realizados/paciente/${encodeURIComponent(pacienteId)}`, {
+        headers: this.getHeaders(undefined, false),
+      });
       if (!res.ok) throw new Error('Error al consultar historial del paciente');
       return await res.json();
     } catch {
       return {
-        success: true,
+        success: false,
         pacienteId,
-        total: 1,
-        tratamientos: [
-          {
-            id: 'tr-fallback-1',
-            pacienteId,
-            odontologoId: 'odo-1',
-            odontologoNombre: 'Dra. María Alejandra Domínguez',
-            tratamientoId: 'trat-1',
-            tratamientoCodigo: 'OD-101',
-            tratamientoNombre: 'Evaluación Integral & Diagnóstico Digital RVG',
-            costoTotalUsd: 25,
-            porcentajeHonorario: 50,
-            montoHonorarioUsd: 12.5,
-            estadoPagoHonorario: 'pendiente',
-            sedeId: 'victoria',
-            fechaRealizacion: new Date().toISOString(),
-          },
-        ],
+        total: 0,
+        tratamientos: [],
       };
     }
   }
@@ -647,12 +984,15 @@ export class ApiClient {
   }> {
     try {
       const query = estado ? `?estado=${estado}` : '';
-      const res = await fetch(`${API_BASE_URL}/tratamientos-realizados/odontologo/${encodeURIComponent(odontologoId)}${query}`);
+      const res = await fetch(
+        `${API_BASE_URL}/tratamientos-realizados/odontologo/${encodeURIComponent(odontologoId)}${query}`,
+        { headers: this.getHeaders(undefined, false) }
+      );
       if (!res.ok) throw new Error('Error al consultar honorarios del odontólogo');
       return await res.json();
     } catch {
       return {
-        success: true,
+        success: false,
         odontologoId,
         resumen: {
           totalProcedimientos: 0,
@@ -679,12 +1019,14 @@ export class ApiClient {
       if (params?.estado) queryParams.append('estado', params.estado);
       const queryStr = queryParams.toString() ? `?${queryParams.toString()}` : '';
 
-      const res = await fetch(`${API_BASE_URL}/tratamientos-realizados${queryStr}`);
+      const res = await fetch(`${API_BASE_URL}/tratamientos-realizados${queryStr}`, {
+        headers: this.getHeaders((params?.sedeId as SedeId) || undefined, false),
+      });
       if (!res.ok) throw new Error('Error al consultar tratamientos realizados');
       return await res.json();
     } catch {
       return {
-        success: true,
+        success: false,
         total: 0,
         tratamientos: [],
       };
@@ -700,23 +1042,36 @@ export class ApiClient {
     montoHonorarioBs: number;
     tasaBcv: number;
     mensaje: string;
+    error?: string;
   }> {
     try {
       const res = await fetch(`${API_BASE_URL}/tratamientos-realizados`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: this.getHeaders(data.sedeId),
         body: JSON.stringify(data),
       });
-      if (!res.ok) throw new Error('Error al registrar procedimiento en D1');
+      if (!res.ok) {
+        const errData = (await res.json().catch(() => ({}))) as { error?: string };
+        return {
+          success: false,
+          id: '',
+          montoHonorarioUsd: 0,
+          montoHonorarioBs: 0,
+          tasaBcv: 0,
+          mensaje: errData?.error || 'Error al registrar procedimiento en D1',
+          error: errData?.error || 'Error al registrar procedimiento en D1',
+        };
+      }
       return await res.json();
-    } catch {
+    } catch (err: any) {
       return {
-        success: true,
-        id: `tr-${Date.now()}`,
-        montoHonorarioUsd: (data.costoTotalUsd || 0) * 0.4,
-        montoHonorarioBs: (data.costoTotalUsd || 0) * 0.4 * 42.5,
-        tasaBcv: 42.5,
-        mensaje: 'Guardado localmente (contingencia)',
+        success: false,
+        id: '',
+        montoHonorarioUsd: 0,
+        montoHonorarioBs: 0,
+        tasaBcv: 0,
+        mensaje: err?.message || 'Error de conexión',
+        error: err?.message || 'Error de conexión',
       };
     }
   }
@@ -731,69 +1086,88 @@ export class ApiClient {
     comprobanteData?: string;
     sha256Hash?: string;
     mensaje: string;
+    error?: string;
   }> {
     try {
       const res = await fetch(`${API_BASE_URL}/tratamientos-realizados/liquidar-lote`, {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
+        headers: this.getHeaders(),
         body: JSON.stringify(request),
       });
-      if (!res.ok) throw new Error('Error al liquidar honorarios en D1');
+      if (!res.ok) {
+        const errData = (await res.json().catch(() => ({}))) as { error?: string };
+        return {
+          success: false,
+          liquidados: 0,
+          referencia: request.referencia,
+          fechaLiquidacion: request.fechaLiquidacion || '',
+          mensaje: errData?.error || 'Error al liquidar honorarios en D1',
+          error: errData?.error || 'Error al liquidar honorarios en D1',
+        };
+      }
       return await res.json();
-    } catch {
+    } catch (err: any) {
       return {
-        success: true,
-        liquidados: request.ids.length,
+        success: false,
+        liquidados: 0,
         referencia: request.referencia,
-        fechaLiquidacion: request.fechaLiquidacion || new Date().toISOString(),
-        comprobanteData: request.comprobanteData,
-        sha256Hash: request.sha256Hash,
-        mensaje: 'Liquidado en modo contingencia',
+        fechaLiquidacion: request.fechaLiquidacion || '',
+        mensaje: err?.message || 'Error de conexión',
+        error: err?.message || 'Error de conexión',
       };
     }
   }
 
-  static async eliminarTratamientoRealizado(id: string): Promise<{ success: boolean }> {
+  static async eliminarTratamientoRealizado(id: string): Promise<{ success: boolean; error?: string }> {
     try {
-      await fetch(`${API_BASE_URL}/tratamientos-realizados/${id}`, { method: 'DELETE' });
+      const res = await fetch(`${API_BASE_URL}/tratamientos-realizados/${id}`, {
+        method: 'DELETE',
+        headers: this.getHeaders(undefined, false),
+      });
+      if (!res.ok) {
+        const errData = (await res.json().catch(() => ({}))) as { error?: string };
+        return { success: false, error: errData?.error || 'Error al eliminar procedimiento' };
+      }
       return { success: true };
-    } catch {
-      return { success: true };
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'Error de conexión' };
     }
   }
 
   // 9. Gobernanza Edge Zero-Server: Salud de la Arquitectura, Paletas Corporativas y Auditoría
   static async getEdgeHealthMetrics(): Promise<EdgeHealthMetrics> {
     try {
-      const res = await fetch(`${API_BASE_URL}/system/edge-health`);
+      const res = await fetch(`${API_BASE_URL}/system/edge-health`, {
+        headers: this.getHeaders(undefined, false),
+      });
       if (!res.ok) throw new Error('Error al consultar salud Edge');
       return await res.json();
     } catch {
       return {
-        status: 'healthy',
-        anycastLatencyMs: 6,
+        status: 'degraded',
+        anycastLatencyMs: 0,
         slaTargetMs: 50,
-        slaCompliant: true,
+        slaCompliant: false,
         d1Stats: {
-          connected: true,
-          totalPacientes: 6,
-          totalCitas: 8,
-          totalPresupuestos: 5,
-          totalPagos: 3,
-          totalCierresDiarios: 1,
-          totalAuditorias: 4,
-          totalSellosForenses: 4,
+          connected: false,
+          totalPacientes: 0,
+          totalCitas: 0,
+          totalPresupuestos: 0,
+          totalPagos: 0,
+          totalCierresDiarios: 0,
+          totalAuditorias: 0,
+          totalSellosForenses: 0,
         },
         kvStats: {
-          available: true,
+          available: false,
           activePalette: 'palette-14-luxury-plum',
-          bcvCached: true,
-          rateLimiterActive: true,
+          bcvCached: false,
+          rateLimiterActive: false,
         },
         r2Stats: {
-          available: true,
-          streamingMode: 'ReadableStream Zero-RAM',
-          totalRadiografias: 2,
+          available: false,
+          streamingMode: 'D1 Hybrid Fallback',
+          totalRadiografias: 0,
         },
         timestamp: new Date().toISOString(),
       };
@@ -802,7 +1176,9 @@ export class ApiClient {
 
   static async getActivePalette(): Promise<CorporatePaletteId> {
     try {
-      const res = await fetch(`${API_BASE_URL}/config/palette`);
+      const res = await fetch(`${API_BASE_URL}/config/palette`, {
+        headers: this.getHeaders(undefined, false),
+      });
       if (!res.ok) throw new Error('Error al leer paleta');
       const data = (await res.json()) as any;
       return (data.activePalette as CorporatePaletteId) || 'palette-14-luxury-plum';
@@ -815,7 +1191,7 @@ export class ApiClient {
     try {
       const res = await fetch(`${API_BASE_URL}/config/palette`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: this.getHeaders(),
         body: JSON.stringify({ paletteId, actor }),
       });
       return res.ok;
@@ -826,7 +1202,9 @@ export class ApiClient {
 
   static async getAuditoriaAcciones(limit = 50): Promise<AuditoriaAccionItem[]> {
     try {
-      const res = await fetch(`${API_BASE_URL}/auditoria?limit=${limit}`);
+      const res = await fetch(`${API_BASE_URL}/auditoria?limit=${limit}`, {
+        headers: this.getHeaders(undefined, false),
+      });
       if (!res.ok) return [];
       return await res.json();
     } catch {
@@ -933,60 +1311,12 @@ export class ApiClient {
     ];
   }
 
-  private static getMockOdontograma(): ToothRecord[] {
-    const teeth: ToothRecord[] = [];
-    const allFdi = [
-      18, 17, 16, 15, 14, 13, 12, 11,
-      21, 22, 23, 24, 25, 26, 27, 28,
-      48, 47, 46, 45, 44, 43, 42, 41,
-      31, 32, 33, 34, 35, 36, 37, 38,
-    ];
-
-    allFdi.forEach((fdi) => {
-      let isAbsent = false;
-      let surfaces: ToothRecord['surfaces'] = {
-        V: 'sano',
-        M: 'sano',
-        O: 'sano',
-        D: 'sano',
-        L: 'sano',
-      };
-      let diag = 'Esmalte íntegro, sin patologías';
-
-      if (fdi === 18 || fdi === 28 || fdi === 48 || fdi === 38) {
-        isAbsent = true;
-        diag = 'Pieza ausente / No erupcionada';
-      } else if (fdi === 16) {
-        surfaces = { V: 'sano', M: 'sano', O: 'caries', D: 'sano', L: 'sano' };
-        diag = 'Caries activa oclusal profunda grado III con riesgo pulpar';
-      } else if (fdi === 15 || fdi === 46) {
-        surfaces = { V: 'sano', M: 'sano', O: 'resina', D: 'sano', L: 'sano' };
-        diag = 'Restauración oclusal adaptada';
-      } else if (fdi === 24) {
-        surfaces = { V: 'sano', M: 'resina', O: 'resina', D: 'sano', L: 'sano' };
-        diag = 'Resina compuesta mesio-oclusal (MO)';
-      } else if (fdi === 12 || fdi === 27) {
-        surfaces = { V: 'corona', M: 'corona', O: 'corona', D: 'corona', L: 'corona' };
-        diag = 'Corona completa en porcelana / Disilicato';
-      }
-
-      teeth.push({
-        numeroFdi: fdi,
-        nombre: `Pieza FDI ${fdi}`,
-        surfaces,
-        isAbsent,
-        diagnostico: diag,
-        actualizadoPor: 'Dra. María Alejandra Domínguez',
-      });
-    });
-
-    return teeth;
-  }
-
   // 15. Configuración Maestra de Sedes (Fuente de la Verdad)
   static async getSedesConfig(): Promise<{ success: boolean; sedes: SedeInfo[] }> {
     try {
-      const res = await fetch(`${API_BASE_URL}/config/sedes`);
+      const res = await fetch(`${API_BASE_URL}/config/sedes`, {
+        headers: this.getHeaders(undefined, false),
+      });
       if (!res.ok) throw new Error('Error al obtener sedes');
       return await res.json();
     } catch {
@@ -998,7 +1328,7 @@ export class ApiClient {
     try {
       const res = await fetch(`${API_BASE_URL}/config/sedes/${id}`, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        headers: this.getHeaders(id as SedeId),
         body: JSON.stringify(config),
       });
       if (!res.ok) throw new Error('Error al guardar configuración de sede');

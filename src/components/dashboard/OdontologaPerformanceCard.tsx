@@ -562,7 +562,7 @@ export const OdontologaPerformanceCard: React.FC<OdontologaPerformanceCardProps>
       {/* ===================================================================
           CABECERA DE LA TARJETA
          =================================================================== */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-border-subtle pb-4">
+      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4 border-b border-border-subtle pb-4">
         <div className="flex items-center gap-3">
           <div className="w-12 h-12 rounded-2xl bg-dental-deep-navy text-white flex items-center justify-center shadow-sm shrink-0">
             <span className="material-symbols-outlined text-[26px] text-vibrant-cyan">clinical_notes</span>
@@ -583,7 +583,7 @@ export const OdontologaPerformanceCard: React.FC<OdontologaPerformanceCardProps>
         </div>
 
         {/* Resumen rápido de totales de la selección: Recaudación, Honorarios en Amarillo y Dividendos Netos en Verde */}
-        <div className="flex items-center gap-2 sm:gap-2.5 bg-surface-subtle-ice p-2 sm:p-2.5 rounded-2xl border border-border-subtle self-start lg:self-auto shrink-0 flex-wrap">
+        <div className="flex items-center gap-2 sm:gap-2.5 bg-surface-subtle-ice p-2 sm:p-2.5 rounded-2xl border border-border-subtle self-start xl:self-auto flex-wrap max-w-full">
           <div className="px-2 text-center sm:text-left">
             <span className="text-[9.5px] font-bold text-secondary uppercase block">Pacientes</span>
             <span className="text-sm sm:text-base font-display font-black text-dental-deep-navy leading-none">
@@ -743,7 +743,7 @@ export const OdontologaPerformanceCard: React.FC<OdontologaPerformanceCardProps>
         </div>
 
         {/* FILA 2 (ABAJO): Selector de Temporalidad (Día en curso, Semana Lun-Sáb, Mes día 1 a actual) */}
-        <div className="bg-surface-clean-white p-1.5 rounded-xl border border-border-subtle grid grid-cols-1 sm:grid-cols-3 gap-1.5 shadow-2xs">
+        <div className="bg-surface-clean-white p-1.5 rounded-xl border border-border-subtle grid grid-cols-1 md:grid-cols-3 gap-1.5 shadow-2xs">
           {[
             { id: 'dia', label: 'Día en curso', sub: fechaHoyTexto },
             { id: 'semana', label: 'Semana en curso (Lun - Sáb)', sub: rangoSemanaTexto },

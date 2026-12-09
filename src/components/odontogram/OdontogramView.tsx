@@ -96,6 +96,7 @@ export const OdontogramView: React.FC<OdontogramViewProps> = ({ onNavigateTab })
   const [tempCostoUsd, setTempCostoUsd] = useState<number>(0);
   const [isSavingPresupuesto, setIsSavingPresupuesto] = useState(false);
   const [mensajePresupuestoExito, setMensajePresupuestoExito] = useState<string | null>(null);
+  const [presupuestoFijadoId, setPresupuestoFijadoId] = useState<string | null>(null);
 
   // Evolución Clínica de la Cita con Foto de Prescripción/Reposo
   const [evoluciones, setEvoluciones] = useState<EvolucionClinicaItem[]>([]);
@@ -117,6 +118,7 @@ export const OdontogramView: React.FC<OdontogramViewProps> = ({ onNavigateTab })
   const [isUploadingRx, setIsUploadingRx] = useState(false);
   const [isSavingRx, setIsSavingRx] = useState(false);
   const [mensajeRxExito, setMensajeRxExito] = useState<string | null>(null);
+  const [mensajeRxError, setMensajeRxError] = useState<string | null>(null);
   const [notaRx, setNotaRx] = useState('Inspección apical RVG 2.0 en sillón');
   const [piezaRx, setPiezaRx] = useState<string>('16');
 
@@ -140,22 +142,21 @@ export const OdontogramView: React.FC<OdontogramViewProps> = ({ onNavigateTab })
     }
   };
 
-  // Guardado manual del Odontograma FDI
+  // Guardado manual del Odontograma FDI en lote atómico
   const handleGuardarOdontogramaManual = async () => {
     if (!selectedCita) return;
     try {
       const nowIso = new Date().toISOString();
-      for (const t of teeth) {
-        await ApiClient.guardarPiezaOdontograma(
-          selectedCita.pacienteId,
-          {
-            ...t,
-            updatedAt: nowIso,
-            actualizadoPor: doctorActivo,
-          },
-          sedeId
-        );
-      }
+      await ApiClient.sincronizarConsultaCita({
+        pacienteId: selectedCita.pacienteId,
+        sedeId: (selectedCita.sedeId as any) || sedeId,
+        doctorNombre: selectedCita.doctorNombre || doctorActivo,
+        piezas: teeth.map((t) => ({
+          ...t,
+          updatedAt: nowIso,
+          actualizadoPor: doctorActivo,
+        })),
+      });
     } catch (err) {
       console.error('Error al guardar odontograma manual:', err);
     }
@@ -170,52 +171,114 @@ export const OdontogramView: React.FC<OdontogramViewProps> = ({ onNavigateTab })
     });
   }, [teeth]);
 
-  // Cierre Integral del Formulario con Guardado en D1
+  // Cierre Integral del Formulario con Guardado Atómico (DB.batch) en D1
   const handleConfirmarYGuardarTodo = async () => {
     if (!selectedCita) return;
     setIsGuardandoTodo(true);
     try {
       const nowIso = new Date().toISOString();
-      // 1. Guardar piezas del odontograma
-      for (const t of teeth) {
-        await ApiClient.guardarPiezaOdontograma(
-          selectedCita.pacienteId,
-          {
-            ...t,
-            updatedAt: nowIso,
-            actualizadoPor: doctorActivo,
-          },
-          sedeId
-        );
+      const targetSede = (selectedCita.sedeId as any) || sedeId;
+      const doctorFirmante = selectedCita.doctorNombre || doctorActivo;
+
+      // 0. Guardar radiografía pendiente si fue capturada pero aún no sellada
+      if (rxPendienteGuardar) {
+        await handleGuardarRadiografia();
       }
 
-      // 2. Guardar Presupuesto Concertado en D1 si hay items
-      if (itemsPresupuesto.length > 0) {
-        const resumenProcedimientos = itemsPresupuesto
-          .map((it) => `${it.nombre}${it.dienteFdi ? ` (#${it.dienteFdi})` : ''}`)
-          .join(' + ');
+      // Resolver ID del odontólogo tratante para acumulación real de honorarios médicos
+      const odoMatch =
+        staffOdontologos.find(
+          (o) => o.nombres.trim().toLowerCase() === doctorFirmante.trim().toLowerCase()
+        ) || staffOdontologos[0];
+      const odontologoIdReal = odoMatch?.id || 'odo-1';
 
-        await ApiClient.crearPresupuesto({
-          pacienteId: selectedCita.pacienteId,
-          sedeId,
-          montoTotalUsd: totalPresupuestoUsd,
-          tasaBcvReferencia: tasaBcv,
-          procedimiento: resumenProcedimientos,
-        });
+      // Mapear ítems del presupuesto a tratamientos realizados para el módulo de Honorarios
+      const tratamientosRealizados = itemsPresupuesto.map((it) => ({
+        odontologoId: odontologoIdReal,
+        tratamientoId: it.tratamientoId,
+        tratamientoNombre: it.nombre,
+        tratamientoCodigo: it.codigo,
+        dienteNumero: it.dienteFdi,
+        superficie: it.dienteFdi ? 'Clínica' : 'General',
+        costoTotalUsd: it.costoUsd,
+        observaciones: `Cierre consulta ${selectedCita.fechaCita} (${it.nombre})`,
+      }));
+
+      // Preparar presupuesto solo si no fue fijado previamente en la misma consulta
+      const debeGuardarPresupuesto = !presupuestoFijadoId && itemsPresupuesto.length > 0;
+      const presupuestoPayload = debeGuardarPresupuesto
+        ? {
+            montoTotalUsd: totalPresupuestoUsd,
+            tasaBcvReferencia: tasaBcv,
+            procedimiento: itemsPresupuesto
+              .map((it) => `${it.nombre}${it.dienteFdi ? ` (#${it.dienteFdi})` : ''}`)
+              .join(' + '),
+          }
+        : undefined;
+
+      // Preparar evolución clínica pendiente si el doctor redactó nota
+      const textoEvo = textoNuevaEvolucion.trim();
+      const evolucionPayload = textoEvo
+        ? {
+            citaId: !selectedCita.id.startsWith('direct-') ? selectedCita.id : undefined,
+            odontologoId: odontologoIdReal,
+            texto: textoEvo,
+            indicacionesReceta: indicacionesReceta.trim(),
+            fotoPrescripcionData: fotoPrescripcion || undefined,
+            tipoAdjunto: tipoAdjuntoEvolucion,
+            esNotaComplementaria: evoluciones.length > 0,
+          }
+        : undefined;
+
+      // 1 & 2. Sincronización atómica en D1 vía DB.batch (Odontograma + Presupuesto + Evolución + Honorarios + Cierre de Cita)
+      const syncRes = await ApiClient.sincronizarConsultaCita({
+        pacienteId: selectedCita.pacienteId,
+        citaId: selectedCita.id,
+        sedeId: targetSede,
+        doctorNombre: doctorFirmante,
+        piezas: teeth.map((t) => ({
+          ...t,
+          updatedAt: nowIso,
+          actualizadoPor: doctorFirmante,
+        })),
+        presupuesto: presupuestoPayload,
+        evolucion: evolucionPayload,
+        tratamientosRealizados,
+      });
+
+      if (syncRes.presupuestoId) {
+        setPresupuestoFijadoId(syncRes.presupuestoId);
       }
 
-      // 3. Persistir Asistente asignado
+      if (textoEvo && syncRes.success) {
+        setTextoNuevaEvolucion('');
+        setIndicacionesReceta('');
+        setFotoPrescripcion(null);
+        setModoNuevaEvolucion(false);
+      }
+
+      // 3. Persistir Asistente asignado y actualizar datos frescos en UI
       localStorage.setItem(`asistente_cita_${selectedCita.id}`, asistenteSeleccionadoId);
-
-      // 4. Actualizar estado de la cita a "completada"
       setCitasAprobadas((prev) =>
         prev.map((c) => (c.id === selectedCita.id ? { ...c, estado: 'completada' } : c))
       );
 
+      // Refrescar evoluciones e historial de tratamientos desde D1
+      const [nuevasEvos, nuevoHist] = await Promise.all([
+        ApiClient.getEvoluciones(selectedCita.pacienteId, targetSede),
+        ApiClient.getTratamientosRealizadosPaciente(selectedCita.pacienteId),
+      ]);
+      setEvoluciones(nuevasEvos || []);
+      if (nuevoHist?.success) {
+        setHistorialTratamientos(nuevoHist.tratamientos || []);
+      }
+
+      window.dispatchEvent(new CustomEvent('odontosalud_data_updated', { detail: { tipo: 'consulta' } }));
+
       triggerClinicalConfetti();
       setShowModalConfirmarCierre(false);
       setMensajeCierreExito(
-        `¡Atención clínica de ${selectedCita.pacienteNombre} cerrada y archivada en Cloudflare D1 exitosamente!`
+        `¡Atención clínica de ${selectedCita.pacienteNombre} cerrada y archivada en Cloudflare D1 (${syncRes.totalOperacionesBatch || 1} ops batch)!`
       );
       setTimeout(() => setMensajeCierreExito(null), 6000);
     } catch (err) {
@@ -283,61 +346,90 @@ export const OdontogramView: React.FC<OdontogramViewProps> = ({ onNavigateTab })
           }
         } catch {}
 
-        if (rawCitas.length > 0) {
-          // Filtrar citas aprobadas, en sillón o completadas para atención clínica
-          const citasValidas = rawCitas
-            .filter(
-              (c: any) =>
-                c.estado === 'confirmada' ||
-                c.estado === 'aprobada' ||
-                c.estado === 'en_sillon' ||
-                c.estado === 'completada'
-            )
-            .map((c: any) => ({
-              id: c.id,
-              sedeId: c.sedeId || c.sede_id || 'victoria',
-              pacienteId: c.pacienteId || c.paciente_id || `pac-${c.id}`,
-              pacienteNombre: c.pacienteNombre || c.paciente_nombre || 'Paciente Citado',
-              pacienteCedula: c.pacienteCedula || c.paciente_cedula || 'V-00.000.000',
-              pacienteTelefono: c.pacienteTelefono || c.paciente_telefono || '+58 412-0000000',
-              pacienteEmail: c.pacienteEmail || c.paciente_email || '',
-              pacienteSexo: c.pacienteSexo || c.paciente_sexo || 'Femenino',
-              pacienteFechaNacimiento: c.pacienteFechaNacimiento || c.paciente_fecha_nacimiento || '',
-              condicionMedicaId: c.condicionMedicaId || c.condicion_medica_id || 'ninguna',
-              motivoConsulta: c.motivo || c.motivoConsulta || 'Consulta Odontológica General',
-              fechaCita: c.fechaCita || c.fecha_cita || 'Hoy',
-              horaInicio: c.horaInicio || c.hora_inicio || '09:00 AM',
-              doctorNombre: c.doctorNombre || c.doctor_nombre || doctorActivo,
-              boxNumero: c.boxNumero || c.box_numero || 1,
-              estado: c.estado || 'confirmada',
-              avatarUrl:
-                (typeof window !== 'undefined'
-                  ? localStorage.getItem(`paciente_avatar_${c.pacienteCedula || c.paciente_cedula || c.pacienteId || c.id}`)
-                  : null) ||
-                c.avatarUrl ||
-                c.avatar_url ||
-                (c.pacienteSexo === 'Masculino'
-                  ? 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=150&q=80'
-                  : 'https://images.unsplash.com/photo-1544005313-94ddf0286df2?auto=format&fit=crop&w=150&q=80'),
-            }));
+        const pacientesDir = Array.isArray(data?.pacientes) ? data.pacientes : [];
+        const citasNoCanceladas: CitaAprobadaConsulta[] = rawCitas
+          .filter((c: any) => c.estado !== 'cancelada')
+          .map((c: any) => ({
+            id: c.id,
+            sedeId: c.sedeId || c.sede_id || 'victoria',
+            pacienteId: c.pacienteId || c.paciente_id || `pac-${c.id}`,
+            pacienteNombre: c.pacienteNombre || c.paciente_nombre || 'Paciente Citado',
+            pacienteCedula: c.pacienteCedula || c.paciente_cedula || 'V-00.000.000',
+            pacienteTelefono: c.pacienteTelefono || c.paciente_telefono || '+58 412-0000000',
+            pacienteEmail: c.pacienteEmail || c.paciente_email || '',
+            pacienteSexo: c.pacienteSexo || c.paciente_sexo || 'Femenino',
+            pacienteFechaNacimiento: c.pacienteFechaNacimiento || c.paciente_fecha_nacimiento || '',
+            condicionMedicaId: c.condicionMedicaId || c.condicion_medica_id || 'ninguna',
+            motivoConsulta: c.motivo || c.motivoConsulta || 'Consulta Odontológica General',
+            fechaCita: c.fechaCita || c.fecha_cita || 'Hoy',
+            horaInicio: c.horaInicio || c.hora_inicio || '09:00 AM',
+            doctorNombre: c.doctorNombre || c.doctor_nombre || doctorActivo,
+            boxNumero: c.boxNumero || c.box_numero || 1,
+            estado: c.estado || 'confirmada',
+            avatarUrl:
+              (typeof window !== 'undefined'
+                ? localStorage.getItem(`paciente_avatar_${c.pacienteCedula || c.paciente_cedula || c.pacienteId || c.id}`)
+                : null) ||
+              c.avatarUrl ||
+              c.avatar_url ||
+              (c.pacienteSexo === 'Masculino'
+                ? 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=150&q=80'
+                : 'https://images.unsplash.com/photo-1544005313-94ddf0286df2?auto=format&fit=crop&w=150&q=80'),
+          }));
 
+        // Permitir abrir también cualquier paciente del directorio sin cita previa en Ficha
+        const idsConCita = new Set(citasNoCanceladas.map((c) => c.pacienteId));
+        const fichasDirectorio: CitaAprobadaConsulta[] = pacientesDir
+          .filter((p: any) => p?.id && !idsConCita.has(p.id))
+          .map((p: any) => ({
+            id: `direct-${p.id}`,
+            sedeId: sedeId,
+            pacienteId: p.id,
+            pacienteNombre: p.nombres || 'Paciente Registrado',
+            pacienteCedula: p.cedula || 'V-00.000.000',
+            pacienteTelefono: p.telefono || '+58 412-0000000',
+            pacienteEmail: p.email || '',
+            pacienteSexo: p.sexo || 'Femenino',
+            pacienteFechaNacimiento: p.fechaNacimiento || '',
+            condicionMedicaId: p.condicionMedicaId || 'ninguna',
+            motivoConsulta: p.motivo || 'Historia Clínica Directa',
+            fechaCita: 'Directorio',
+            horaInicio: 'Sillón',
+            doctorNombre: doctorActivo,
+            boxNumero: 1,
+            estado: 'confirmada',
+            avatarUrl:
+              (typeof window !== 'undefined'
+                ? localStorage.getItem(`paciente_avatar_${p.cedula || p.id}`)
+                : null) ||
+              p.avatarUrl ||
+              undefined,
+          }));
+
+        const citasValidas = [...citasNoCanceladas, ...fichasDirectorio];
+
+        if (citasValidas.length > 0) {
           setCitasAprobadas(citasValidas);
 
-          // Extraer fechas únicas con citas aprobadas
+          // Extraer fechas únicas con pacientes disponibles
           const fechasUnicas = Array.from(new Set(citasValidas.map((c: CitaAprobadaConsulta) => c.fechaCita)));
           setFechasDisponibles(fechasUnicas);
 
           if (fechasUnicas.length > 0) {
             const targetCitaId =
               typeof window !== 'undefined' ? localStorage.getItem('odontosalud_selected_cita_id') : null;
-            const citaObjetivo = targetCitaId
-              ? citasValidas.find((c: CitaAprobadaConsulta) => c.id === targetCitaId)
-              : null;
+            const targetPacienteId =
+              typeof window !== 'undefined' ? localStorage.getItem('odontosalud_selected_paciente_id') : null;
+            const citaObjetivo =
+              (targetCitaId && citasValidas.find((c: CitaAprobadaConsulta) => c.id === targetCitaId)) ||
+              (targetPacienteId && citasValidas.find((c: CitaAprobadaConsulta) => c.pacienteId === targetPacienteId)) ||
+              null;
 
             if (citaObjetivo) {
               setFechaConsulta(citaObjetivo.fechaCita);
               setSelectedCitaId(citaObjetivo.id);
               localStorage.removeItem('odontosalud_selected_cita_id');
+              localStorage.removeItem('odontosalud_selected_paciente_id');
             } else {
               setFechaConsulta(fechasUnicas[0]);
               const primeraCita = citasValidas.find((c: CitaAprobadaConsulta) => c.fechaCita === fechasUnicas[0]);
@@ -411,6 +503,19 @@ export const OdontogramView: React.FC<OdontogramViewProps> = ({ onNavigateTab })
   useEffect(() => {
     if (!selectedCita?.pacienteId) return;
 
+    // Limpiar borradores clínicos previos para evitar contaminación entre pacientes
+    setItemsPresupuesto([]);
+    setPresupuestoFijadoId(null);
+    setTempPiezaFdi('');
+    setTextoNuevaEvolucion('');
+    setIndicacionesReceta('');
+    setFotoPrescripcion(null);
+    setRxPendienteGuardar(null);
+    setMensajePresupuestoExito(null);
+    setMensajeEvolucionExito(null);
+    setMensajeRxExito(null);
+    setMensajeRxError(null);
+
     let isMounted = true;
     setLoadingTeeth(true);
 
@@ -458,11 +563,27 @@ export const OdontogramView: React.FC<OdontogramViewProps> = ({ onNavigateTab })
     };
   }, [selectedCita?.pacienteId, sedeId]);
 
-  // Manejo de modificación en tiempo real de una pieza dental del odontograma FDI
+  // Sincronizar asistente clínica asignada a la cita activa
+  useEffect(() => {
+    if (!selectedCita?.id) return;
+    try {
+      const savedAsistente = localStorage.getItem(`asistente_cita_${selectedCita.id}`);
+      if (savedAsistente) {
+        setAsistenteSeleccionadoId(savedAsistente);
+      } else if (staffHigienistas.length > 0) {
+        setAsistenteSeleccionadoId(staffHigienistas[0].id);
+      }
+    } catch {}
+  }, [selectedCita?.id, staffHigienistas]);
+
+  // Manejo de modificación en tiempo real de una pieza dental del odontograma FDI (upsert para pacientes nuevos y dentición 51-85)
   const handleUpdateTooth = (updatedTooth: ToothRecord) => {
-    setTeeth((prev) =>
-      prev.map((t) => (t.numeroFdi === updatedTooth.numeroFdi ? updatedTooth : t))
-    );
+    setTeeth((prev) => {
+      const exists = prev.some((t) => t.numeroFdi === updatedTooth.numeroFdi);
+      return exists
+        ? prev.map((t) => (t.numeroFdi === updatedTooth.numeroFdi ? updatedTooth : t))
+        : [...prev, updatedTooth];
+    });
   };
 
   // 3. Manejo de Presupuesto Concertado en Consulta
@@ -480,12 +601,14 @@ export const OdontogramView: React.FC<OdontogramViewProps> = ({ onNavigateTab })
     };
 
     setItemsPresupuesto((prev) => [...prev, newItem]);
+    setPresupuestoFijadoId(null);
     setShowModalAddTratamientoPresupuesto(false);
     setTempPiezaFdi('');
   };
 
   const handleEliminarItemPresupuesto = (id: string) => {
     setItemsPresupuesto((prev) => prev.filter((i) => i.id !== id));
+    setPresupuestoFijadoId(null);
   };
 
   const totalPresupuestoUsd = itemsPresupuesto.reduce((acc, curr) => acc + curr.costoUsd, 0);
@@ -509,6 +632,7 @@ export const OdontogramView: React.FC<OdontogramViewProps> = ({ onNavigateTab })
       });
 
       if (res.success) {
+        setPresupuestoFijadoId(res.id || 'fijado');
         triggerClinicalConfetti();
         setMensajePresupuestoExito(
           `¡Presupuesto ${res.codigo || 'definitivo'} ($${totalPresupuestoUsd.toFixed(2)} USD) fijado y guardado en D1! Quedó habilitado para cobro en recepción.`
@@ -630,6 +754,7 @@ export const OdontogramView: React.FC<OdontogramViewProps> = ({ onNavigateTab })
 
     setIsSavingRx(true);
     setMensajeRxExito(null);
+    setMensajeRxError(null);
     try {
       const doctorFirmante = selectedCita.doctorNombre || doctorActivo;
       const seal = await generateForensicSeal(rxPendienteGuardar, {
@@ -638,15 +763,31 @@ export const OdontogramView: React.FC<OdontogramViewProps> = ({ onNavigateTab })
         tipoDocumento: 'radiografia_rvg',
       });
 
+      // Subida directa por flujo binario hacia Cloudflare R2 sin retener base64 en D1
+      const blob = await (await fetch(rxPendienteGuardar)).blob();
+      const r2Key = `radiografias/${selectedCita.pacienteId}/rx-${Date.now()}.jpg`;
+      const uploadRes = await ApiClient.uploadToR2Stream(r2Key, blob, {
+        sha256Hash: seal.sha256Hash,
+        doctorFirmante,
+        sedeId,
+      });
+
+      if (!uploadRes.success || !uploadRes.url) {
+        setMensajeRxError(uploadRes.error || 'Error subiendo radiografía a almacenamiento R2.');
+        return;
+      }
+
       const res = await ApiClient.guardarRadiografia(
         selectedCita.pacienteId,
         {
           piezaFdi: piezaRx ? parseInt(piezaRx, 10) : undefined,
           tipo: 'periapical_rvg',
-          imagenData: rxPendienteGuardar,
+          r2StorageUrl: uploadRes.url,
+          r2Key,
           observaciones: notaRx,
           sha256Hash: seal.sha256Hash,
           selladoUtc: seal.selladoUtc,
+          doctorFirmante,
         },
         sedeId
       );
@@ -657,6 +798,7 @@ export const OdontogramView: React.FC<OdontogramViewProps> = ({ onNavigateTab })
           pacienteId: selectedCita.pacienteId,
           piezaFdi: piezaRx ? parseInt(piezaRx, 10) : undefined,
           tipo: 'periapical_rvg',
+          r2StorageUrl: res.r2StorageUrl || uploadRes.url,
           imagenData: rxPendienteGuardar,
           observaciones: notaRx,
           sha256Hash: seal.sha256Hash,
@@ -666,10 +808,13 @@ export const OdontogramView: React.FC<OdontogramViewProps> = ({ onNavigateTab })
 
         setRadiografias((prev) => [nuevaRx, ...prev]);
         setRxPendienteGuardar(null);
-        setMensajeRxExito('¡Radiografía digital RVG 2.0 guardada y sellada con hash forense en D1!');
+        setMensajeRxExito('¡Radiografía digital RVG 2.0 transmitida por streaming a R2 y sellada con SHA-256!');
+      } else {
+        setMensajeRxError(res.error || 'No se pudo registrar la radiografía en D1.');
       }
     } catch (err: any) {
       console.error('Error guardando radiografía:', err);
+      setMensajeRxError(err?.message || 'Error inesperado al guardar la radiografía.');
     } finally {
       setIsSavingRx(false);
     }
@@ -715,7 +860,7 @@ export const OdontogramView: React.FC<OdontogramViewProps> = ({ onNavigateTab })
 
         {/* Carrusel Táctil de Tarjetas de Citas Aprobadas */}
         <div className="flex flex-col gap-2">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs font-bold text-dental-deep-navy flex items-center gap-1.5">
               <span className="material-symbols-outlined text-[17px] text-primary">view_carousel</span>
               <span>Citas Aprobadas ({citasFiltradas.length})</span>
@@ -933,7 +1078,7 @@ export const OdontogramView: React.FC<OdontogramViewProps> = ({ onNavigateTab })
 
               {/* Información Médica Relevante (Clinical Safety Alert) */}
               <div className="p-3.5 rounded-2xl border text-xs flex flex-col justify-between gap-1.5 bg-surface-subtle-ice border-border-subtle">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5 font-bold text-dental-deep-navy">
                     <span className="material-symbols-outlined text-[18px] text-primary">medical_information</span>
                     <span>Anamnesis & Seguridad Médica</span>
@@ -941,7 +1086,7 @@ export const OdontogramView: React.FC<OdontogramViewProps> = ({ onNavigateTab })
 
                   {condicionMedicaActiva && (
                     <span
-                      className={`px-2 py-0.5 rounded-full text-[9.5px] font-black uppercase ${
+                      className={`px-2 py-0.5 rounded-full text-[9.5px] font-black uppercase shrink-0 ${
                         condicionMedicaActiva.nivelRiesgo === 'Crítico'
                           ? 'bg-rose-100 text-rose-800 border border-rose-300 animate-pulse'
                           : condicionMedicaActiva.nivelRiesgo === 'Alto'
@@ -1081,7 +1226,7 @@ export const OdontogramView: React.FC<OdontogramViewProps> = ({ onNavigateTab })
           4. TARJETA: PRESUPUESTO CONCERTADO DE LA CITA (PASO 4 DE 5)
          ========================================================================= */}
       <section className="bg-surface-clean-white rounded-2xl p-4 shadow-sm border border-border-subtle flex flex-col gap-3">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-border-subtle pb-2.5">
+        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-2.5 border-b border-border-subtle pb-2.5">
           <div className="flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center shadow-xs shrink-0">
               <span className="material-symbols-outlined text-[20px]">payments</span>
@@ -1131,33 +1276,33 @@ export const OdontogramView: React.FC<OdontogramViewProps> = ({ onNavigateTab })
           </div>
         ) : (
           <div className="flex flex-col gap-2">
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs border-collapse">
+            <div className="overflow-x-auto scrollbar-thin pb-1">
+              <table className="w-full text-left text-xs border-collapse min-w-[540px]">
                 <thead>
                   <tr className="border-b border-border-subtle text-secondary font-bold">
-                    <th className="pb-2">Código</th>
-                    <th className="pb-2">Procedimiento Odontológico</th>
-                    <th className="pb-2">Pieza FDI</th>
-                    <th className="pb-2 text-right">Monto ($ USD)</th>
-                    <th className="pb-2 text-right">Equivalente (Bs.)</th>
-                    <th className="pb-2 text-center">Acción</th>
+                    <th className="pb-2 px-2">Código</th>
+                    <th className="pb-2 px-2">Procedimiento Odontológico</th>
+                    <th className="pb-2 px-2">Pieza FDI</th>
+                    <th className="pb-2 px-2 text-right whitespace-nowrap">Monto ($ USD)</th>
+                    <th className="pb-2 px-2 text-right whitespace-nowrap">Equivalente (Bs.)</th>
+                    <th className="pb-2 px-2 text-center">Acción</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border-subtle">
                   {itemsPresupuesto.map((item) => (
                     <tr key={item.id} className="hover:bg-surface-subtle-ice/50">
-                      <td className="py-2.5 font-mono text-primary font-bold">{item.codigo}</td>
-                      <td className="py-2.5 font-semibold text-dental-deep-navy">{item.nombre}</td>
-                      <td className="py-2.5 font-mono text-secondary">
+                      <td className="py-2.5 px-2 font-mono text-primary font-bold whitespace-nowrap">{item.codigo}</td>
+                      <td className="py-2.5 px-2 font-semibold text-dental-deep-navy">{item.nombre}</td>
+                      <td className="py-2.5 px-2 font-mono text-secondary whitespace-nowrap">
                         {item.dienteFdi ? `#${item.dienteFdi}` : 'General / Arcada'}
                       </td>
-                      <td className="py-2.5 text-right font-bold text-dental-deep-navy">
+                      <td className="py-2.5 px-2 text-right font-bold text-dental-deep-navy whitespace-nowrap">
                         ${item.costoUsd.toFixed(2)}
                       </td>
-                      <td className="py-2.5 text-right font-mono text-secondary">
+                      <td className="py-2.5 px-2 text-right font-mono text-secondary whitespace-nowrap">
                         {(item.costoUsd * tasaBcv).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Bs.
                       </td>
-                      <td className="py-2.5 text-center">
+                      <td className="py-2.5 px-2 text-center">
                         <button
                           type="button"
                           onClick={() => handleEliminarItemPresupuesto(item.id)}
@@ -1175,7 +1320,7 @@ export const OdontogramView: React.FC<OdontogramViewProps> = ({ onNavigateTab })
 
             {/* Totalizador Bimonetario y Botón de Fijación */}
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-surface-subtle-ice p-3 rounded-xl border border-border-subtle mt-1">
-              <div className="flex items-center gap-3">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                 <span className="text-xs font-bold text-secondary">Total Acordado:</span>
                 <span className="font-display font-black text-lg text-emerald-600">
                   ${totalPresupuestoUsd.toFixed(2)} USD
@@ -1203,7 +1348,7 @@ export const OdontogramView: React.FC<OdontogramViewProps> = ({ onNavigateTab })
           5. TARJETA: EVOLUCIÓN CLÍNICA DE LA CITA & RECETA (PASO 5 DE 5)
          ========================================================================= */}
       <section className="bg-surface-clean-white rounded-2xl p-4 shadow-sm border border-border-subtle flex flex-col gap-3">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-border-subtle pb-2.5">
+        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-2.5 border-b border-border-subtle pb-2.5">
           <div className="flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-xl bg-teal-600 text-white flex items-center justify-center shadow-xs shrink-0">
               <span className="material-symbols-outlined text-[20px]">clinical_notes</span>
@@ -1292,7 +1437,7 @@ export const OdontogramView: React.FC<OdontogramViewProps> = ({ onNavigateTab })
 
               {/* Foto Adjunta de la Receta / Reposo Médico */}
               <div className="flex flex-col gap-1">
-                <label className="text-xs font-bold text-dental-deep-navy flex items-center justify-between">
+                <label className="text-xs font-bold text-dental-deep-navy flex flex-wrap items-center justify-between gap-1.5">
                   <span>Foto de Prescripción o Reposo Médico:</span>
                   <div className="flex items-center gap-1 text-[10px]">
                     <button
@@ -1374,70 +1519,109 @@ export const OdontogramView: React.FC<OdontogramViewProps> = ({ onNavigateTab })
             </div>
           </form>
         ) : evoluciones.length > 0 ? (
-          /* Vista de la Última Evolución Asentada */
-          <div className="flex flex-col gap-2">
-            <div className="bg-surface-subtle-ice p-3 rounded-xl border border-border-subtle flex flex-col gap-1.5">
-              <div className="flex items-center justify-between text-xs border-b border-border-subtle pb-1">
-                <span className="font-bold text-dental-deep-navy">
-                  Última Nota Clínica ({evoluciones[0].selladoUtc ? new Date(evoluciones[0].selladoUtc).toLocaleDateString('es-VE', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'Hoy'})
-                </span>
-                <span className="font-mono text-[10px] text-secondary bg-surface-container px-2 py-0.5 rounded">
-                  SHA-256: {evoluciones[0].sha256Hash?.slice(0, 10)}...
-                </span>
-              </div>
-
-              <p className="text-xs text-dental-deep-navy leading-relaxed font-medium">
-                {evoluciones[0].texto}
-              </p>
-
-              {evoluciones[0].indicacionesReceta && (
-                <div className="mt-1 pt-1 border-t border-border-subtle/60 text-xs">
-                  <span className="font-bold text-teal-800 block text-[11px]">💊 Indicaciones y Receta:</span>
-                  <p className="text-secondary text-[11px] mt-0.5">{evoluciones[0].indicacionesReceta}</p>
-                </div>
-              )}
-
-              {evoluciones[0].fotoPrescripcionData && (
-                <div className="mt-2 p-2 rounded-xl bg-white border border-border-subtle flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <img
-                      src={evoluciones[0].fotoPrescripcionData}
-                      alt="Foto Receta"
-                      className="w-12 h-12 object-cover rounded-lg border border-border-subtle cursor-pointer hover:opacity-90"
-                      onClick={() => setModalFotoAmpliada({
-                        url: evoluciones[0].fotoPrescripcionData!,
-                        titulo: `Adjunto Clínico: ${evoluciones[0].tipoAdjunto === 'reposo' ? 'Reposo Médico' : evoluciones[0].tipoAdjunto === 'indicaciones' ? 'Indicaciones' : 'Receta Médica'}`
-                      })}
-                    />
-                    <div>
-                      <span className="text-xs font-bold text-dental-deep-navy block">
-                        {evoluciones[0].tipoAdjunto === 'reposo'
-                          ? '🏥 Reposo Médico Adjunto'
-                          : evoluciones[0].tipoAdjunto === 'indicaciones'
-                          ? '📋 Indicaciones Postoperatorias Adjuntas'
-                          : '💊 Receta Médica Adjunta'}
+          /* Historial cronológico completo de Evoluciones Asentadas (inmutable) */
+          <div className="flex flex-col gap-2.5 max-h-[420px] overflow-y-auto scrollbar-thin pr-1">
+            {evoluciones.map((evo, idx) => (
+              <div
+                key={evo.id || idx}
+                className="bg-surface-subtle-ice p-3 rounded-xl border border-border-subtle flex flex-col gap-1.5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs border-b border-border-subtle pb-1">
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-bold text-dental-deep-navy">
+                      {idx === 0 ? 'Última Nota Clínica' : `Nota Histórica #${evoluciones.length - idx}`} (
+                      {evo.selladoUtc
+                        ? new Date(evo.selladoUtc).toLocaleDateString('es-VE', {
+                            day: '2-digit',
+                            month: 'short',
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })
+                        : 'Sellada'}
+                      )
+                    </span>
+                    {evo.esNotaComplementaria && (
+                      <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[9px] font-black uppercase">
+                        Complementaria
                       </span>
-                      <span className="text-[10px] text-secondary">Pulsa la foto para verla ampliada en pantalla completa</span>
-                    </div>
+                    )}
                   </div>
-
-                  <button
-                    type="button"
-                    onClick={() => setModalFotoAmpliada({
-                      url: evoluciones[0].fotoPrescripcionData!,
-                      titulo: `Adjunto Clínico: ${evoluciones[0].tipoAdjunto === 'reposo' ? 'Reposo Médico' : evoluciones[0].tipoAdjunto === 'indicaciones' ? 'Indicaciones' : 'Receta Médica'}`
-                    })}
-                    className="px-2.5 py-1.5 rounded-lg bg-surface-subtle-ice border border-border-subtle text-xs font-bold text-primary hover:bg-primary hover:text-white transition-all cursor-pointer"
-                  >
-                    Ver Foto
-                  </button>
+                  <span className="font-mono text-[10px] text-secondary bg-surface-container px-2 py-0.5 rounded">
+                    SHA-256: {evo.sha256Hash?.slice(0, 10) || 'D1'}...
+                  </span>
                 </div>
-              )}
 
-              <div className="text-right text-[11px] text-dental-deep-navy font-bold pt-1">
-                👨‍⚕️ {evoluciones[0].odontologoNombre}
+                <p className="text-xs text-dental-deep-navy leading-relaxed font-medium">
+                  {evo.texto}
+                </p>
+
+                {evo.indicacionesReceta && (
+                  <div className="mt-1 pt-1 border-t border-border-subtle/60 text-xs">
+                    <span className="font-bold text-teal-800 block text-[11px]">💊 Indicaciones y Receta:</span>
+                    <p className="text-secondary text-[11px] mt-0.5">{evo.indicacionesReceta}</p>
+                  </div>
+                )}
+
+                {evo.fotoPrescripcionData && (
+                  <div className="mt-2 p-2 rounded-xl bg-white border border-border-subtle flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <img
+                        src={evo.fotoPrescripcionData}
+                        alt="Foto Receta"
+                        className="w-12 h-12 object-cover rounded-lg border border-border-subtle cursor-pointer hover:opacity-90"
+                        onClick={() =>
+                          setModalFotoAmpliada({
+                            url: evo.fotoPrescripcionData!,
+                            titulo: `Adjunto Clínico: ${
+                              evo.tipoAdjunto === 'reposo'
+                                ? 'Reposo Médico'
+                                : evo.tipoAdjunto === 'indicaciones'
+                                ? 'Indicaciones'
+                                : 'Receta Médica'
+                            }`,
+                          })
+                        }
+                      />
+                      <div>
+                        <span className="text-xs font-bold text-dental-deep-navy block">
+                          {evo.tipoAdjunto === 'reposo'
+                            ? '🏥 Reposo Médico Adjunto'
+                            : evo.tipoAdjunto === 'indicaciones'
+                            ? '📋 Indicaciones Postoperatorias Adjuntas'
+                            : '💊 Receta Médica Adjunta'}
+                        </span>
+                        <span className="text-[10px] text-secondary">
+                          Pulsa la foto para verla ampliada en pantalla completa
+                        </span>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setModalFotoAmpliada({
+                          url: evo.fotoPrescripcionData!,
+                          titulo: `Adjunto Clínico: ${
+                            evo.tipoAdjunto === 'reposo'
+                              ? 'Reposo Médico'
+                              : evo.tipoAdjunto === 'indicaciones'
+                              ? 'Indicaciones'
+                              : 'Receta Médica'
+                          }`,
+                        })
+                      }
+                      className="px-2.5 py-1.5 rounded-lg bg-surface-subtle-ice border border-border-subtle text-xs font-bold text-primary hover:bg-primary hover:text-white transition-all cursor-pointer"
+                    >
+                      Ver Foto
+                    </button>
+                  </div>
+                )}
+
+                <div className="text-right text-[11px] text-dental-deep-navy font-bold pt-1">
+                  👨‍⚕️ {evo.odontologoNombre}
+                </div>
               </div>
-            </div>
+            ))}
           </div>
         ) : (
           <div className="p-4 text-center text-xs text-secondary bg-surface-subtle-ice rounded-xl border border-border-subtle">
@@ -1450,7 +1634,7 @@ export const OdontogramView: React.FC<OdontogramViewProps> = ({ onNavigateTab })
           6. TARJETA: RADIOGRAFÍA DIGITAL (SENSOR RVG 2.0)
          ========================================================================= */}
       <section className="bg-surface-clean-white rounded-2xl p-4 shadow-sm border border-border-subtle flex flex-col gap-3">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-border-subtle pb-2.5">
+        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-2.5 border-b border-border-subtle pb-2.5">
           <div className="flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center shadow-xs shrink-0">
               <span className="material-symbols-outlined text-[20px]">radiology</span>
@@ -1520,37 +1704,43 @@ export const OdontogramView: React.FC<OdontogramViewProps> = ({ onNavigateTab })
           </div>
         </div>
 
-        {/* Notificación de Éxito al Guardar Radiografía */}
+        {/* Notificación de Éxito / Error al Guardar Radiografía */}
         {mensajeRxExito && (
           <div className="p-3 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-900 text-xs font-semibold flex items-center gap-2 animate-in fade-in">
             <span className="material-symbols-outlined text-indigo-600 text-[18px]">verified</span>
             <span>{mensajeRxExito}</span>
           </div>
         )}
+        {mensajeRxError && (
+          <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-900 text-xs font-semibold flex items-center gap-2 animate-in fade-in">
+            <span className="material-symbols-outlined text-rose-600 text-[18px]">error</span>
+            <span>{mensajeRxError}</span>
+          </div>
+        )}
 
         {/* Panel de Metadatos si hay radiografía pendiente de asentar */}
         {rxPendienteGuardar && (
-          <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
-            <div className="flex items-center gap-2">
-              <span className="material-symbols-outlined text-amber-600 text-[20px]">warning</span>
+          <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 flex flex-col xl:flex-row xl:items-center justify-between gap-2.5 text-xs">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="material-symbols-outlined text-amber-600 text-[20px] shrink-0">warning</span>
               <span className="font-bold text-amber-900">
                 Radiografía capturada en espera de sellado forense:
               </span>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2 w-full xl:w-auto">
               <input
                 type="number"
                 placeholder="Pieza FDI (Ej. 16)"
                 value={piezaRx}
                 onChange={(e) => setPiezaRx(e.target.value)}
-                className="w-28 px-2 py-1 rounded-lg bg-white border border-amber-300 text-xs font-bold text-dental-deep-navy focus:outline-none"
+                className="w-32 px-2 py-1.5 rounded-lg bg-white border border-amber-300 text-xs font-bold text-dental-deep-navy focus:outline-none"
               />
               <input
                 type="text"
                 placeholder="Diagnóstico / Nota clínica..."
                 value={notaRx}
                 onChange={(e) => setNotaRx(e.target.value)}
-                className="flex-1 sm:w-64 px-2 py-1 rounded-lg bg-white border border-amber-300 text-xs text-dental-deep-navy focus:outline-none"
+                className="flex-1 min-w-[180px] sm:w-64 px-2 py-1.5 rounded-lg bg-white border border-amber-300 text-xs text-dental-deep-navy focus:outline-none"
               />
             </div>
           </div>

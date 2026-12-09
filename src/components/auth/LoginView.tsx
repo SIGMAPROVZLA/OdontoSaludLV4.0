@@ -1,10 +1,13 @@
+/// <reference types="vite/client" />
 import React, { useState, useEffect } from 'react';
 import { RolUsuarioSistema, UsuarioSistemaItem } from '../../types/clinical';
 import { TabId } from '../layout/BottomNavigation';
+import { ApiClient, PublicStaffProfile } from '../../services/api';
 import {
-  STORAGE_KEY_USUARIOS,
-  STORAGE_KEY_SESION_ACTIVA,
-  emitSessionUpdated,
+  EVENT_SESION_ACTUALIZADA,
+  getActiveSessionUser,
+  setAuthSession,
+  clearAuthSession,
   sanitizeUserAvatar,
 } from '../../utils/userSession';
 
@@ -40,100 +43,21 @@ const ROLES_BADGES: Record<RolUsuarioSistema, { label: string; badgeClass: strin
   },
 };
 
-const USUARIOS_DEFAULT: UsuarioSistemaItem[] = [
-  {
-    id: 'usr-1',
-    nombres: 'Dra. María Alejandra Domínguez Hernández',
-    cedula: 'V-14.376.191',
-    email: 'mariadominguez1911@gmail.com',
-    telefono: '+58 424-3119937',
-    rol: 'directora_clinica',
-    sedeAsignada: 'ambas',
-    pinAcceso: '1911',
-    avatar: sanitizeUserAvatar(undefined, 'V-14.376.191'),
-    activo: true,
-    ultimoAcceso: 'Hoy • Sesión Activa',
-    permisosModulos: ['dashboard', 'agenda', 'coordinacion', 'odontograma', 'cobros', 'data', 'superadmin', 'reserva'],
-  },
-  {
-    id: 'usr-2',
-    nombres: 'Od. Julianny Rebolledo',
-    cedula: 'V-29.882.418',
-    email: 'rebolledojulianny@gmail.com',
-    telefono: '+58 412-8941313',
-    rol: 'odontologo',
-    sedeAsignada: 'ambas',
-    pinAcceso: '2418',
-    avatar: sanitizeUserAvatar(undefined, 'V-24.180.521'),
-    activo: true,
-    ultimoAcceso: 'Hoy • Sede La Victoria',
-    permisosModulos: ['dashboard', 'agenda', 'coordinacion', 'odontograma', 'reserva'],
-  },
-  {
-    id: 'usr-3',
-    nombres: 'Od. Sandra Carreño',
-    cedula: 'V-29.744.716',
-    email: 'carrenosandra254@gmail.com',
-    telefono: '+58 412-0396608',
-    rol: 'odontologo',
-    sedeAsignada: 'tovar',
-    pinAcceso: '4716',
-    avatar: sanitizeUserAvatar(undefined, 'V-14.716.701'),
-    activo: true,
-    ultimoAcceso: 'Hoy • Sede Colonia Tovar',
-    permisosModulos: ['dashboard', 'agenda', 'coordinacion', 'odontograma', 'reserva'],
-  },
-  {
-    id: 'usr-4',
-    nombres: 'Hig. Karla Méndez',
-    cedula: 'V-24.119.832',
-    email: 'karla.mendez@odontosalud.ve',
-    telefono: '+58 412-4419021',
-    rol: 'higienista',
-    sedeAsignada: 'victoria',
-    pinAcceso: '9832',
-    activo: true,
-    ultimoAcceso: 'Ayer • Box 01',
-    permisosModulos: ['dashboard', 'agenda', 'coordinacion', 'odontograma'],
-  },
-  {
-    id: 'usr-6',
-    nombres: 'Ing. Gobernanza SIGMA (SuperAdmin)',
-    cedula: 'V-15.880.001',
-    email: 'admin@odontosalud.ve',
-    telefono: '+58 412-3445491',
-    rol: 'superadmin',
-    sedeAsignada: 'ambas',
-    pinAcceso: '2026',
-    activo: true,
-    ultimoAcceso: 'Hoy • Telemetría Edge',
-    permisosModulos: ['dashboard', 'agenda', 'coordinacion', 'odontograma', 'cobros', 'data', 'superadmin', 'reserva'],
-  },
-];
+const DEV_TEST_PINS: Record<string, string> = import.meta.env.DEV
+  ? {
+      'usr-1': '1911',
+      'usr-2': '2418',
+      'usr-3': '4716',
+      'usr-4': '9832',
+      'usr-5': '1550',
+      'usr-6': '2026',
+      'usr-7': '0000',
+    }
+  : {};
 
 export const LoginView: React.FC<LoginViewProps> = ({ onNavigateTab }) => {
-  const [usuarios, setUsuarios] = useState<UsuarioSistemaItem[]>(() => {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY_USUARIOS);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-      }
-    } catch {
-      // ignore
-    }
-    return USUARIOS_DEFAULT;
-  });
-
-  const [sesionActivaId, setSesionActivaId] = useState<string | null>(() => {
-    try {
-      return localStorage.getItem(STORAGE_KEY_SESION_ACTIVA) || null;
-    } catch {
-      return null;
-    }
-  });
-
-  const usuarioActivo = usuarios.find((u) => u.id === sesionActivaId) || null;
+  const [profiles, setProfiles] = useState<PublicStaffProfile[]>([]);
+  const [usuarioActivo, setUsuarioActivo] = useState<UsuarioSistemaItem | null>(() => getActiveSessionUser());
 
   const [identificador, setIdentificador] = useState('');
   const [pin, setPin] = useState('');
@@ -144,103 +68,84 @@ export const LoginView: React.FC<LoginViewProps> = ({ onNavigateTab }) => {
   } | null>(null);
   const [isLoading, setIsLoading] = useState(false);
 
-  // Escuchar si hay usuarios actualizados en localStorage
   useEffect(() => {
-    const handleStorage = () => {
-      try {
-        const raw = localStorage.getItem(STORAGE_KEY_USUARIOS);
-        if (raw) setUsuarios(JSON.parse(raw));
-        const active = localStorage.getItem(STORAGE_KEY_SESION_ACTIVA);
-        setSesionActivaId(active || null);
-      } catch {
-        // ignore
-      }
+    ApiClient.getAuthProfiles().then((list) => {
+      setProfiles(
+        list.map((p) => ({
+          ...p,
+          avatar: sanitizeUserAvatar(p.avatar, p.cedula),
+        }))
+      );
+    });
+
+    const syncSession = () => setUsuarioActivo(getActiveSessionUser());
+    window.addEventListener(EVENT_SESION_ACTUALIZADA, syncSession);
+    window.addEventListener('storage', syncSession);
+    return () => {
+      window.removeEventListener(EVENT_SESION_ACTUALIZADA, syncSession);
+      window.removeEventListener('storage', syncSession);
     };
-    window.addEventListener('storage', handleStorage);
-    return () => window.removeEventListener('storage', handleStorage);
   }, []);
 
-  const handleValidarLogin = (e: React.FormEvent) => {
-    e.preventDefault();
+  const ejecutarLogin = async (idInput: string, pinInput: string) => {
     setMensajeFeedback(null);
     setIsLoading(true);
 
-    const cleanInput = identificador.trim().toLowerCase();
-    const cleanCedula = identificador.replace(/[^0-9]/g, '');
+    const res = await ApiClient.login(idInput, pinInput);
+    setIsLoading(false);
 
-    setTimeout(() => {
-      const encontrado = usuarios.find((u) => {
-        const matchEmail = u.email.toLowerCase() === cleanInput;
-        const matchNombre = u.nombres.toLowerCase().includes(cleanInput) && cleanInput.length >= 4;
-        const matchCedula =
-          cleanCedula.length >= 5 && u.cedula.replace(/[^0-9]/g, '').includes(cleanCedula);
-        return matchEmail || matchCedula || matchNombre;
-      });
-
-      if (!encontrado) {
-        setIsLoading(false);
-        setMensajeFeedback({
-          tipo: 'error',
-          texto: 'Usuario no registrado. Verifica la cédula o correo institucional ingresado.',
-        });
-        return;
-      }
-
-      if (!encontrado.activo) {
-        setIsLoading(false);
-        setMensajeFeedback({
-          tipo: 'error',
-          texto: `El acceso clínico para ${encontrado.nombres} se encuentra suspendido.`,
-        });
-        return;
-      }
-
-      if (encontrado.pinAcceso !== pin.trim()) {
-        setIsLoading(false);
-        setMensajeFeedback({
-          tipo: 'error',
-          texto: 'PIN o contraseña clínica incorrecta. Inténtalo de nuevo.',
-        });
-        return;
-      }
-
-      // Login exitoso
-      setSesionActivaId(encontrado.id);
-      localStorage.setItem(STORAGE_KEY_SESION_ACTIVA, encontrado.id);
-      emitSessionUpdated(encontrado.id);
-      setIsLoading(false);
+    if (!res.success || !res.token || !res.user) {
       setMensajeFeedback({
-        tipo: 'success',
-        texto: `¡Bienvenido(a), ${encontrado.nombres}! Credenciales validadas con éxito.`,
+        tipo: 'error',
+        texto: res.error || 'Credenciales inválidas. Verifica la cédula/correo y PIN.',
       });
+      return;
+    }
 
-      // Redirigir al cabo de 600ms
-      setTimeout(() => {
-        if (onNavigateTab) {
-          onNavigateTab('dashboard');
-        } else {
-          window.location.hash = 'dashboard';
-        }
-      }, 700);
-    }, 400);
-  };
-
-  const handleSeleccionarUsuarioRapido = (u: UsuarioSistemaItem) => {
-    setIdentificador(u.cedula);
-    setPin(u.pinAcceso);
+    setAuthSession(res.token, res.user);
+    setUsuarioActivo(res.user);
+    setPin('');
     setMensajeFeedback({
       tipo: 'success',
-      texto: `Credenciales de ${u.nombres} preparadas. Pulsa "Iniciar Sesión" para validar.`,
+      texto: `¡Bienvenido(a), ${res.user.nombres}! Credenciales validadas con JWT Edge.`,
+    });
+
+    setTimeout(() => {
+      if (onNavigateTab) {
+        onNavigateTab('dashboard');
+      } else {
+        window.location.hash = 'dashboard';
+      }
+    }, 350);
+  };
+
+  const handleValidarLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await ejecutarLogin(identificador, pin);
+  };
+
+  const handleSeleccionarUsuarioRapido = async (u: PublicStaffProfile) => {
+    setIdentificador(u.cedula);
+    const devPin = import.meta.env.DEV ? DEV_TEST_PINS[u.id] : undefined;
+    if (devPin) {
+      setPin(devPin);
+      await ejecutarLogin(u.cedula, devPin);
+      return;
+    }
+    setPin('');
+    setMensajeFeedback({
+      tipo: 'success',
+      texto: `Perfil de ${u.nombres} seleccionado. Ingresa tu PIN clínico para validar.`,
     });
   };
 
-  const handleCerrarSesion = () => {
-    localStorage.removeItem(STORAGE_KEY_SESION_ACTIVA);
-    setSesionActivaId(null);
-    emitSessionUpdated(null);
+  const handleCerrarSesion = async () => {
+    await ApiClient.logout();
+    clearAuthSession();
+    setUsuarioActivo(null);
     setMensajeFeedback({
       tipo: 'success',
-      texto: 'Sesión finalizada de forma segura.',
+      texto: 'Sesión finalizada y token revocado en el borde.',
     });
   };
 
@@ -257,7 +162,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onNavigateTab }) => {
           <img
             src="/brand/logo-odontosalud-vertical.png"
             alt="Logo OdontoSalud La Victoria"
-            className="w-11 h-11 sm:w-13 sm:h-13 object-contain drop-shadow-md"
+            className="w-11 h-11 sm:w-12 sm:h-12 object-contain drop-shadow-md"
           />
           <div>
             <div className="flex items-center gap-2">
@@ -422,10 +327,10 @@ export const LoginView: React.FC<LoginViewProps> = ({ onNavigateTab }) => {
                     <img
                       src={usuarioActivo.avatar}
                       alt={usuarioActivo.nombres}
-                      className="w-13 h-13 rounded-2xl object-cover border-2 border-emerald-400 shadow-md shrink-0"
+                      className="w-12 h-12 rounded-2xl object-cover border-2 border-emerald-400 shadow-md shrink-0"
                     />
                   ) : (
-                    <div className="w-13 h-13 rounded-2xl bg-emerald-600 text-white font-display font-black text-sm flex items-center justify-center shrink-0">
+                    <div className="w-12 h-12 rounded-2xl bg-emerald-600 text-white font-display font-black text-sm flex items-center justify-center shrink-0">
                       {usuarioActivo.nombres.replace(/^Dr[a]?\.\s*/i, '').slice(0, 2).toUpperCase()}
                     </div>
                   )}
@@ -476,23 +381,38 @@ export const LoginView: React.FC<LoginViewProps> = ({ onNavigateTab }) => {
               <span className="text-[10px] font-black uppercase tracking-wider text-slate-300">
                 Acceso Rápido Facultativo
               </span>
-              <span className="text-[9px] text-emerald-400 font-mono">1 toque</span>
+              {import.meta.env.DEV ? (
+                <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-400/30 text-[9px] font-mono font-bold">
+                  DEV • 1 clic
+                </span>
+              ) : (
+                <span className="text-[9px] text-emerald-400 font-mono">1 toque</span>
+              )}
             </div>
             <p className="text-[11px] text-slate-400 leading-snug">
-              Toca tu perfil para precargar tus credenciales de forma inmediata en el consultorio:
+              {import.meta.env.DEV
+                ? 'Modo pruebas local: toca cualquier perfil para iniciar sesión JWT al instante o usa su PIN.'
+                : 'Toca tu perfil para precargar tu cédula e ingresar tu PIN de forma segura:'}
             </p>
 
             <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
-              {usuarios.map((u) => {
+              {profiles.length === 0 ? (
+                <div className="p-3 rounded-2xl bg-white/5 border border-white/10 text-[11px] text-slate-400 text-center">
+                  Cargando directorio clínico...
+                </div>
+              ) : (
+                profiles.map((u) => {
                 const infoRol = ROLES_BADGES[u.rol] || ROLES_BADGES.odontologo;
                 const isSelected = identificador === u.cedula;
+                const devPin = import.meta.env.DEV ? DEV_TEST_PINS[u.id] : undefined;
 
                 return (
                   <button
                     key={u.id}
                     type="button"
+                    disabled={isLoading}
                     onClick={() => handleSeleccionarUsuarioRapido(u)}
-                    className={`w-full p-2.5 rounded-2xl border text-left transition-all flex items-center justify-between gap-2.5 cursor-pointer active:scale-95 ${
+                    className={`w-full p-2.5 rounded-2xl border text-left transition-all flex items-center justify-between gap-2.5 cursor-pointer active:scale-95 disabled:opacity-60 ${
                       isSelected
                         ? 'bg-emerald-500/25 border-emerald-400 shadow-sm'
                         : 'bg-white/5 border-white/10 hover:bg-white/10'
@@ -520,12 +440,20 @@ export const LoginView: React.FC<LoginViewProps> = ({ onNavigateTab }) => {
                       </div>
                     </div>
 
-                    <span className="material-symbols-outlined text-[17px] text-slate-400 shrink-0">
-                      chevron_right
-                    </span>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {devPin && (
+                        <span className="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400/30 font-mono text-[10px] font-bold text-amber-200">
+                          PIN: {devPin}
+                        </span>
+                      )}
+                      <span className="material-symbols-outlined text-[17px] text-slate-400 shrink-0">
+                        chevron_right
+                      </span>
+                    </div>
                   </button>
                 );
-              })}
+                })
+              )}
             </div>
           </div>
         </div>

@@ -3,7 +3,8 @@ import { useTasaCambio } from '../../context/TasaCambioContext';
 import { useSede } from '../../context/SedeContext';
 import { ApiClient } from '../../services/api';
 import { normalizarFechaInput } from '../../utils/dateNormalization';
-import { compressImage } from '../../utils/imageCompression';
+import { SquarePhotoAdjusterModal } from '../common/SquarePhotoAdjusterModal';
+import { emitSessionUpdated, getActiveSessionUser } from '../../utils/userSession';
 import {
   DIAS_SEMANA_CLINICOS,
   normalizarDisponibilidadOdontologo,
@@ -634,8 +635,31 @@ export const ControlDataView: React.FC = () => {
   const { tasaBcv } = useTasaCambio();
   const { sedesDisponibles, actualizarConfigSede, recargarConfigSedes } = useSede();
 
-  // Pestaña activa del selector animado (oculta por defecto hasta seleccionar una pestaña)
-  const [activeTab, setActiveTab] = useState<DataTabKey | null>(null);
+  // Pestaña activa del selector animado (oculta por defecto salvo acceso directo desde TopBar)
+  const [activeTab, setActiveTab] = useState<DataTabKey | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const targetTab = localStorage.getItem('odontosalud_data_tab') as DataTabKey | null;
+    if (targetTab) {
+      localStorage.removeItem('odontosalud_data_tab');
+      return targetTab;
+    }
+    return null;
+  });
+
+  useEffect(() => {
+    const consumeQuickAction = () => {
+      if (typeof window === 'undefined') return;
+      const openPac = localStorage.getItem('odontosalud_data_open_pac_form');
+      if (openPac === '1') {
+        localStorage.removeItem('odontosalud_data_open_pac_form');
+        setActiveTab('pacientes');
+        setShowPacForm(true);
+      }
+    };
+    consumeQuickAction();
+    window.addEventListener('odontosalud_quick_action', consumeQuickAction);
+    return () => window.removeEventListener('odontosalud_quick_action', consumeQuickAction);
+  }, []);
   const handleSelectModuleTab = (key: DataTabKey) => {
     setActiveTab((prev) => (prev === key ? null : key));
   };
@@ -943,19 +967,25 @@ export const ControlDataView: React.FC = () => {
   ]);
   const [odoDiasTovar, setOdoDiasTovar] = useState<DiaSemanaClinico[]>([]);
   const [odoAvatar, setOdoAvatar] = useState<string>('');
+  const [photoAdjustTarget, setPhotoAdjustTarget] = useState<{
+    mode: 'odo' | 'hig';
+    src: string;
+  } | null>(null);
 
-  const handleSubirFotoOdontologo = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const openPhotoAdjusterFromFile = (file: File, mode: 'odo' | 'hig') => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = String(reader.result || '');
+      if (result) setPhotoAdjustTarget({ mode, src: result });
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleSubirFotoOdontologo = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
-    try {
-      const compressed = await compressImage(file, { maxWidth: 420, maxHeight: 420, quality: 0.82 });
-      setOdoAvatar(compressed);
-      showToast('📸 Fotografía de odontóloga(o) optimizada y lista para guardar.');
-    } catch {
-      const reader = new FileReader();
-      reader.onload = () => setOdoAvatar(String(reader.result || ''));
-      reader.readAsDataURL(file);
-    }
+    openPhotoAdjusterFromFile(file, 'odo');
   };
 
   const toggleDiaFormSede = (sede: 'victoria' | 'tovar', dia: DiaSemanaClinico) => {
@@ -1170,6 +1200,7 @@ export const ControlDataView: React.FC = () => {
     }
 
     await ApiClient.guardarOdontologo(nuevo);
+    emitSessionUpdated(getActiveSessionUser()?.id || null);
     limpiarFormOdontologo();
     setShowOdoForm(false);
   };
@@ -1212,18 +1243,11 @@ export const ControlDataView: React.FC = () => {
   const [higEstado, setHigEstado] = useState<'activo' | 'esterilizacion' | 'descanso'>('activo');
   const [higAvatar, setHigAvatar] = useState<string>('');
 
-  const handleSubirFotoHigienista = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleSubirFotoHigienista = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
-    try {
-      const compressed = await compressImage(file, { maxWidth: 420, maxHeight: 420, quality: 0.82 });
-      setHigAvatar(compressed);
-      showToast('📸 Fotografía de higienista optimizada y lista para guardar.');
-    } catch {
-      const reader = new FileReader();
-      reader.onload = () => setHigAvatar(String(reader.result || ''));
-      reader.readAsDataURL(file);
-    }
+    openPhotoAdjusterFromFile(file, 'hig');
   };
 
   const isHigFormComplete =
@@ -1969,7 +1993,7 @@ export const ControlDataView: React.FC = () => {
       {/* =====================================================================
           PANEL EJECUTIVO COMBINADO EN 3 COLUMNAS • KPIS VISUALES Y ACCIONABLES
          ===================================================================== */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
         {/* COLUMNA 1: CAPACIDAD OPERATIVA, SEDES & STAFF CLÍNICO */}
         <div className="bg-surface-clean-white rounded-3xl p-4 sm:p-5 border border-border-subtle shadow-soft-elevated flex flex-col justify-between gap-3.5 relative overflow-hidden">
           <div className="pointer-events-none absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-dental-deep-navy via-primary to-emerald-500" />
@@ -1992,7 +2016,7 @@ export const ControlDataView: React.FC = () => {
             </span>
           </div>
 
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
             <button
               type="button"
               onClick={() => handleSelectModuleTab('sedes')}
@@ -2127,7 +2151,7 @@ export const ControlDataView: React.FC = () => {
             )}
           </div>
 
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
             <button
               type="button"
               onClick={() => handleSelectModuleTab('pacientes')}
@@ -2367,8 +2391,8 @@ export const ControlDataView: React.FC = () => {
           </div>
         </div>
 
-        {/* Selector unificado de 10 pestañas en grid responsivo: 2 en móvil, 5 en tablet/desktop */}
-        <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5 sm:gap-2">
+        {/* Selector unificado de 10 pestañas en grid responsivo: 2 en móvil, 3 en sm/md/lg, 5 en xl */}
+        <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5 gap-1.5 sm:gap-2">
           {tabs.map((tab) => {
             const isActive = activeTab === tab.key;
             return (
@@ -3023,14 +3047,25 @@ export const ControlDataView: React.FC = () => {
                   />
                 </label>
                 {odoAvatar && (
-                  <button
-                    type="button"
-                    onClick={() => setOdoAvatar('')}
-                    className="px-2.5 py-2 rounded-xl bg-white hover:bg-rose-50 text-rose-600 border border-border-subtle text-xs font-bold cursor-pointer"
-                    title="Quitar fotografía"
-                  >
-                    Quitar
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setPhotoAdjustTarget({ mode: 'odo', src: odoAvatar })}
+                      className="px-2.5 py-2 rounded-xl bg-white hover:bg-surface-container text-primary border border-border-subtle text-xs font-bold cursor-pointer flex items-center gap-1"
+                      title="Ajustar encuadre cuadrado de la fotografía"
+                    >
+                      <span className="material-symbols-outlined text-[15px]">crop</span>
+                      <span>Ajustar</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setOdoAvatar('')}
+                      className="px-2.5 py-2 rounded-xl bg-white hover:bg-rose-50 text-rose-600 border border-border-subtle text-xs font-bold cursor-pointer"
+                      title="Quitar fotografía"
+                    >
+                      Quitar
+                    </button>
+                  </>
                 )}
               </div>
             </div>
@@ -3386,7 +3421,7 @@ export const ControlDataView: React.FC = () => {
                 <span>Pulsa Editar en una sub-tarjeta para desplegar su formulario justo debajo</span>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
                 {odontologos.map((o) => {
                   const norm = normalizarDisponibilidadOdontologo(o);
                   const diasVic = norm.diasVictoria || [];
@@ -3523,7 +3558,7 @@ export const ControlDataView: React.FC = () => {
                         </div>
                       </div>
 
-                      <div className="flex items-center justify-between pt-2 border-t border-border-subtle/60">
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-border-subtle/60">
                         <span className="text-[10px] font-bold text-secondary">
                           Honorarios: <strong className="text-dental-deep-navy">{o.porcentajeHonorarios}%</strong>
                         </span>
@@ -3645,13 +3680,24 @@ export const ControlDataView: React.FC = () => {
                   />
                 </label>
                 {higAvatar && (
-                  <button
-                    type="button"
-                    onClick={() => setHigAvatar('')}
-                    className="px-2.5 py-2 rounded-xl bg-white hover:bg-rose-50 text-rose-600 border border-border-subtle text-xs font-bold cursor-pointer"
-                  >
-                    Quitar
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setPhotoAdjustTarget({ mode: 'hig', src: higAvatar })}
+                      className="px-2.5 py-2 rounded-xl bg-white hover:bg-surface-container text-indigo-700 border border-border-subtle text-xs font-bold cursor-pointer flex items-center gap-1"
+                      title="Ajustar encuadre cuadrado de la fotografía"
+                    >
+                      <span className="material-symbols-outlined text-[15px]">crop</span>
+                      <span>Ajustar</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setHigAvatar('')}
+                      className="px-2.5 py-2 rounded-xl bg-white hover:bg-rose-50 text-rose-600 border border-border-subtle text-xs font-bold cursor-pointer"
+                    >
+                      Quitar
+                    </button>
+                  </>
                 )}
               </div>
             </div>
@@ -3886,7 +3932,7 @@ export const ControlDataView: React.FC = () => {
                 <span>Pulsa Editar en una sub-tarjeta para desplegar su formulario justo debajo</span>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
                 {higienistas.map((h) => {
                   const isEditingThis = showHigForm && editHigId === h.id;
                   return (
@@ -3944,7 +3990,7 @@ export const ControlDataView: React.FC = () => {
                         </div>
                       </div>
 
-                      <div className="flex items-center justify-between pt-2 border-t border-border-subtle/60">
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-border-subtle/60">
                         <span className="text-[10px] font-bold text-secondary">
                           Turno: <strong className="text-dental-deep-navy">{h.turno}</strong>
                         </span>
@@ -4255,7 +4301,7 @@ export const ControlDataView: React.FC = () => {
             </div>
 
             {/* 1. Lista de Tarjetas de Pacientes */}
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
               {pacientesFiltrados.length === 0 ? (
                 <div className="col-span-full py-10 text-center text-secondary text-xs">
                   <span className="material-symbols-outlined text-4xl block mb-2 text-secondary/50">person_search</span>
@@ -4470,7 +4516,7 @@ export const ControlDataView: React.FC = () => {
             {/* =====================================================================
                 TARJETA EJECUTIVA DE CITAS EN 3 COLUMNAS VISUALES Y RELEVANTES
                ===================================================================== */}
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
               {/* Columna 1: Distribución por Odontóloga / Odontólogo */}
               <div className="p-4 rounded-2xl bg-surface-subtle-ice border border-border-subtle flex flex-col justify-between gap-3 shadow-2xs">
                 <div>
@@ -4726,7 +4772,7 @@ export const ControlDataView: React.FC = () => {
                 </button>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-2.5">
                 {/* Filtro 1: Doctor */}
                 <div>
                   <label className="text-[10px] font-bold text-dental-deep-navy block mb-1">
@@ -4839,7 +4885,7 @@ export const ControlDataView: React.FC = () => {
                 <span>Visualización analítica en 3 columnas</span>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5 max-h-[560px] overflow-y-auto pr-1">
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5 max-h-[560px] overflow-y-auto scrollbar-thin pr-1">
                 {citasFiltradas.length === 0 ? (
                   <div className="col-span-full py-12 text-center text-secondary text-xs">
                     <span className="material-symbols-outlined text-4xl block mb-2 text-secondary/40">event_busy</span>
@@ -5232,7 +5278,7 @@ export const ControlDataView: React.FC = () => {
             </div>
 
             {/* 1A. VISTA MÓVIL Y TABLET 100% RESPONSIVA (Tarjetas Estructuradas con Formulario Debajo) */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 lg:hidden">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 xl:hidden">
               {tratamientosFiltrados.map((t) => {
                 const margenUsd = t.costoUsd - t.costoInsumosUsd;
                 const margenPct = t.costoUsd > 0 ? Math.round((margenUsd / t.costoUsd) * 100) : 0;
@@ -5342,7 +5388,7 @@ export const ControlDataView: React.FC = () => {
             </div>
 
             {/* 1B. VISTA DE ESCRITORIO (Tabla Completa con Formulario Debajo de la Fila) */}
-            <div className="hidden lg:block overflow-x-auto rounded-2xl border border-border-subtle">
+            <div className="hidden xl:block overflow-x-auto scrollbar-thin rounded-2xl border border-border-subtle">
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="bg-surface-subtle-ice border-b border-border-subtle text-[11px] font-extrabold text-dental-deep-navy uppercase tracking-wider">
@@ -5977,7 +6023,7 @@ export const ControlDataView: React.FC = () => {
               No hay cierres de caja registrados todavía. Realiza un cierre desde el módulo de Cobros.
             </div>
           ) : (
-            <div className="overflow-x-auto">
+            <div className="overflow-x-auto scrollbar-thin">
               <table className="w-full text-left text-xs border-collapse">
                 <thead>
                   <tr className="border-b border-border-subtle text-[11px] text-secondary font-bold">
@@ -6104,7 +6150,7 @@ export const ControlDataView: React.FC = () => {
             ) : doctorHonorariosData ? (
               <div className="flex flex-col gap-3">
                 {/* Métricas del Doctor */}
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                   <div className="p-2.5 rounded-xl bg-surface-subtle-ice border border-border-subtle">
                     <span className="text-[9px] uppercase font-bold text-secondary block">Producción</span>
                     <span className="font-bold text-xs text-dental-deep-navy block mt-0.5">
@@ -6318,7 +6364,7 @@ export const ControlDataView: React.FC = () => {
           </div>
 
           {/* Tabla de Insumos y Materiales */}
-          <div className="w-full overflow-x-auto rounded-2xl border border-border-subtle bg-white shadow-2xs">
+          <div className="w-full overflow-x-auto scrollbar-thin rounded-2xl border border-border-subtle bg-white shadow-2xs">
             <table className="w-full border-collapse text-left text-xs">
               <thead>
                 <tr className="bg-surface-subtle-ice border-b border-border-subtle text-[10px] font-black uppercase text-secondary tracking-wider">
@@ -6503,7 +6549,7 @@ export const ControlDataView: React.FC = () => {
           <div className="pointer-events-none absolute inset-x-0 top-0 h-1.5 bg-gradient-to-r from-purple-500 via-indigo-600 to-dental-deep-navy" />
 
           {/* Cabecera del Módulo 09 */}
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-3 border-b border-border-subtle">
+          <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3 pb-3 border-b border-border-subtle">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 rounded-2xl bg-purple-50 text-purple-700 border border-purple-200 flex items-center justify-center shrink-0 shadow-xs">
                 <span className="material-symbols-outlined text-[22px]">precision_manufacturing</span>
@@ -6595,7 +6641,7 @@ export const ControlDataView: React.FC = () => {
           </div>
 
           {/* Tabla de Órdenes de Laboratorio */}
-          <div className="w-full overflow-x-auto rounded-2xl border border-border-subtle bg-white shadow-2xs">
+          <div className="w-full overflow-x-auto scrollbar-thin rounded-2xl border border-border-subtle bg-white shadow-2xs">
             <table className="w-full border-collapse text-left text-xs">
               <thead>
                 <tr className="bg-surface-subtle-ice border-b border-border-subtle text-[10px] font-black uppercase text-secondary tracking-wider">
@@ -6856,7 +6902,7 @@ export const ControlDataView: React.FC = () => {
                 />
               </div>
 
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                 <div className="flex flex-col gap-1">
                   <label className="font-bold text-dental-deep-navy">Stock Actual</label>
                   <input
@@ -7156,7 +7202,7 @@ export const ControlDataView: React.FC = () => {
                 </div>
               </div>
 
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                 <div className="flex flex-col gap-1">
                   <label className="font-bold text-dental-deep-navy">Tipo de Trabajo</label>
                   <select
@@ -7198,7 +7244,7 @@ export const ControlDataView: React.FC = () => {
                 </div>
               </div>
 
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                 <div className="flex flex-col gap-1">
                   <label className="font-bold text-dental-deep-navy">Costo Lab ($ USD)</label>
                   <input
@@ -7308,6 +7354,28 @@ export const ControlDataView: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* Modal Ajustable de Fotografía Cuadrada (1:1) para Odontólogas e Higienistas */}
+      <SquarePhotoAdjusterModal
+        isOpen={Boolean(photoAdjustTarget)}
+        imageSource={photoAdjustTarget?.src || null}
+        title={
+          photoAdjustTarget?.mode === 'odo'
+            ? 'Ajustar Foto Cuadrada de Odontóloga(o)'
+            : 'Ajustar Foto Cuadrada de Higienista'
+        }
+        onCancel={() => setPhotoAdjustTarget(null)}
+        onConfirm={(croppedDataUrl) => {
+          if (photoAdjustTarget?.mode === 'odo') {
+            setOdoAvatar(croppedDataUrl);
+            showToast('📸 Fotografía cuadrada de odontóloga(o) ajustada y lista para guardar.');
+          } else if (photoAdjustTarget?.mode === 'hig') {
+            setHigAvatar(croppedDataUrl);
+            showToast('📸 Fotografía cuadrada de higienista ajustada y lista para guardar.');
+          }
+          setPhotoAdjustTarget(null);
+        }}
+      />
     </div>
   );
 };

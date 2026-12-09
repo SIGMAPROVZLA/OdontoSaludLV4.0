@@ -7,6 +7,15 @@ import { BottomNavigation, TabId } from './components/layout/BottomNavigation';
 import { useDeviceLayout } from './hooks/useDeviceLayout';
 import { DesktopSidebar } from './components/layout/DesktopSidebar';
 import { DesktopTopBar } from './components/layout/DesktopTopBar';
+import { ApiClient } from './services/api';
+import { UsuarioSistemaItem } from './types/clinical';
+import {
+  EVENT_SESION_ACTUALIZADA,
+  clearAuthSession,
+  getActiveSessionUser,
+  getAuthToken,
+  setAuthSession,
+} from './utils/userSession';
 
 const DashboardView = lazy(() => import('./components/dashboard/DashboardView').then((m) => ({ default: m.DashboardView })));
 const BookingFlow = lazy(() => import('./components/booking/BookingFlow').then((m) => ({ default: m.BookingFlow })));
@@ -62,11 +71,14 @@ const parseTabFromLocation = (): TabId => {
 export const AppContent: React.FC = () => {
   const [activeTab, setActiveTabState] = useState<TabId>(parseTabFromLocation);
   const { isDesktop } = useDeviceLayout();
+  const [authUser, setAuthUser] = useState<UsuarioSistemaItem | null>(() => getActiveSessionUser());
+  const [authChecked, setAuthChecked] = useState<boolean>(() => !getAuthToken());
 
   const setActiveTab = (tab: TabId) => {
     setActiveTabState(tab);
     if (typeof window !== 'undefined') {
-      window.location.hash = tab === 'dashboard' ? '' : tab;
+      const currentHashQuery = window.location.hash.includes('?') ? `?${window.location.hash.split('?')[1]}` : '';
+      window.location.hash = tab === 'dashboard' ? '' : `${tab}${tab === 'reserva' ? currentHashQuery : ''}`;
     }
   };
 
@@ -74,24 +86,82 @@ export const AppContent: React.FC = () => {
     const handleHashChange = () => {
       setActiveTabState(parseTabFromLocation());
     };
+    const handleSessionSync = () => {
+      setAuthUser(getActiveSessionUser());
+    };
     window.addEventListener('hashchange', handleHashChange);
-    return () => window.removeEventListener('hashchange', handleHashChange);
+    window.addEventListener(EVENT_SESION_ACTUALIZADA, handleSessionSync);
+
+    const token = getAuthToken();
+    if (token) {
+      ApiClient.getCurrentUser()
+        .then((res) => {
+          if (res.ok && res.user) {
+            setAuthSession(token, res.user);
+            setAuthUser(res.user);
+          } else if (res.status === 401 || res.status === 403) {
+            clearAuthSession();
+            setAuthUser(null);
+          }
+        })
+        .finally(() => setAuthChecked(true));
+    }
+
+    return () => {
+      window.removeEventListener('hashchange', handleHashChange);
+      window.removeEventListener(EVENT_SESION_ACTUALIZADA, handleSessionSync);
+    };
   }, []);
 
-  const renderActiveView = () => (
-    <Suspense fallback={<ViewFallback />}>
-      {activeTab === 'dashboard' && <DashboardView onNavigateTab={setActiveTab} />}
-      {activeTab === 'coordinacion' && <AppointmentCoordinationView onNavigateTab={setActiveTab} />}
-      {activeTab === 'reserva' && <BookingFlow onBack={() => setActiveTab('dashboard')} onNavigateTab={setActiveTab} />}
-      {activeTab === 'odontograma' && <OdontogramView onNavigateTab={setActiveTab} />}
-      {activeTab === 'agenda' && <AgendaView onNavigateTab={setActiveTab} />}
-      {activeTab === 'cobros' && <BillingView />}
-      {activeTab === 'data' && <ControlDataView />}
-      {activeTab === 'superadmin' && <SuperAdminView onNavigateTab={setActiveTab} />}
-    </Suspense>
-  );
+  const hasTabPermission = (tab: TabId, user: UsuarioSistemaItem | null): boolean => {
+    if (tab === 'login' || tab === 'reserva') return true;
+    if (!user) return false;
+    if (user.rol === 'superadmin' || user.rol === 'directora_clinica') return true;
+    return Array.isArray(user.permisosModulos) && user.permisosModulos.includes(tab);
+  };
 
-  if (activeTab === 'login') {
+  const renderActiveView = () => {
+    if (!hasTabPermission(activeTab, authUser)) {
+      return (
+        <div className="max-w-lg mx-auto my-12 p-6 rounded-3xl bg-white border border-rose-200 shadow-lg text-center space-y-3">
+          <div className="w-12 h-12 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center mx-auto">
+            <span className="material-symbols-outlined text-[26px]">gpp_bad</span>
+          </div>
+          <h2 className="font-display font-black text-lg text-dental-deep-navy">
+            Acceso Restringido por RBAC
+          </h2>
+          <p className="text-xs text-secondary">
+            Tu rol actual (<strong>{authUser?.rol}</strong>) no tiene permisos habilitados para el módulo{' '}
+            <code>{activeTab}</code>.
+          </p>
+          <button
+            type="button"
+            onClick={() => setActiveTab('dashboard')}
+            className="px-4 py-2 rounded-xl bg-dental-deep-navy text-white text-xs font-bold hover:bg-primary transition-colors cursor-pointer"
+          >
+            Volver al Inicio
+          </button>
+        </div>
+      );
+    }
+
+    return (
+      <Suspense fallback={<ViewFallback />}>
+        {activeTab === 'dashboard' && <DashboardView onNavigateTab={setActiveTab} />}
+        {activeTab === 'coordinacion' && <AppointmentCoordinationView onNavigateTab={setActiveTab} />}
+        {activeTab === 'reserva' && <BookingFlow onBack={() => setActiveTab('dashboard')} onNavigateTab={setActiveTab} />}
+        {activeTab === 'odontograma' && <OdontogramView onNavigateTab={setActiveTab} />}
+        {activeTab === 'agenda' && <AgendaView onNavigateTab={setActiveTab} />}
+        {activeTab === 'cobros' && <BillingView />}
+        {activeTab === 'data' && <ControlDataView />}
+        {activeTab === 'superadmin' && <SuperAdminView onNavigateTab={setActiveTab} />}
+      </Suspense>
+    );
+  };
+
+  const isPublicTab = activeTab === 'login' || activeTab === 'reserva';
+
+  if (activeTab === 'login' || (!isPublicTab && authChecked && !authUser) || (!isPublicTab && !authUser)) {
     return (
       <div className="min-h-screen bg-slate-900 font-sans antialiased">
         <Suspense fallback={<ViewFallback />}>
@@ -103,15 +173,19 @@ export const AppContent: React.FC = () => {
 
   if (isDesktop) {
     return (
-      <div className="min-h-screen bg-surface flex font-sans text-on-surface antialiased overflow-hidden relative">
-        {/* Barra Lateral Clínica de Google Stitch */}
-        <DesktopSidebar activeTab={activeTab} onTabChange={setActiveTab} />
+      <div className="h-screen bg-surface flex font-sans text-on-surface antialiased overflow-hidden relative">
+        {/* Barra Lateral Clínica (compacta en tablet 1024px, expandida en 1280px+) */}
+        <DesktopSidebar
+          activeTab={activeTab}
+          onTabChange={setActiveTab}
+          permisosModulos={authUser?.rol === 'superadmin' || authUser?.rol === 'directora_clinica' ? undefined : authUser?.permisosModulos}
+        />
 
         {/* Contenedor Principal de Escritorio */}
-        <div id="desktop-main-scroll" className="flex-1 flex flex-col min-h-screen overflow-y-auto relative z-10 bg-surface">
+        <div id="desktop-main-scroll" className="flex-1 min-w-0 flex flex-col h-full overflow-y-auto overflow-x-hidden relative z-10 bg-surface scrollbar-thin">
           {activeTab !== 'reserva' && <DesktopTopBar onNavigateTab={setActiveTab} />}
           
-          <main className="flex-1 w-full max-w-7xl mx-auto p-6">
+          <main className="flex-1 w-full max-w-7xl mx-auto p-4 xl:p-6">
             {renderActiveView()}
           </main>
         </div>
@@ -129,9 +203,9 @@ export const AppContent: React.FC = () => {
       {/* Cabecera Móvil (la vista #reserva no lleva cabecera) */}
       {activeTab !== 'reserva' && <ClinicalHeader onNavigateTab={setActiveTab} />}
 
-      {/* Contenido Principal con Safe-Areas móviles */}
+      {/* Contenido Principal con Safe-Areas móviles y padding tablet */}
       <main
-        className={`flex-1 w-full max-w-5xl mx-auto px-gutter-mobile pb-safe relative z-10 ${
+        className={`flex-1 w-full max-w-5xl mx-auto px-gutter-mobile md:px-6 pb-24 relative z-10 ${
           activeTab === 'reserva' ? 'pt-4' : 'pt-20'
         }`}
       >
@@ -145,7 +219,11 @@ export const AppContent: React.FC = () => {
 
       {/* Barra de Navegación Inferior Móvil (la vista #reserva no lleva pie de aplicaciones) */}
       {activeTab !== 'reserva' && (
-        <BottomNavigation activeTab={activeTab} onTabChange={setActiveTab} />
+        <BottomNavigation
+          activeTab={activeTab}
+          onTabChange={setActiveTab}
+          permisosModulos={authUser?.rol === 'superadmin' || authUser?.rol === 'directora_clinica' ? undefined : authUser?.permisosModulos}
+        />
       )}
     </div>
   );

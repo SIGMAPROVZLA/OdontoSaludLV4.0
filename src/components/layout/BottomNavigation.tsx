@@ -15,12 +15,14 @@ interface BottomNavigationProps {
   activeTab: TabId;
   onTabChange: (tab: TabId) => void;
   pendingCount?: number;
+  permisosModulos?: string[];
 }
 
 export const BottomNavigation: React.FC<BottomNavigationProps> = ({
   activeTab,
   onTabChange,
   pendingCount = 4,
+  permisosModulos,
 }) => {
   const tabs = [
     { id: 'dashboard' as TabId, label: 'Inicio', icon: 'dashboard' },
@@ -30,7 +32,7 @@ export const BottomNavigation: React.FC<BottomNavigationProps> = ({
     { id: 'cobros' as TabId, label: 'Cobros', icon: 'payments' },
     { id: 'data' as TabId, label: 'Data', icon: 'database' },
     { id: 'superadmin' as TabId, label: 'Admin', icon: 'shield_lock' },
-  ];
+  ].filter((t) => !permisosModulos || permisosModulos.includes(t.id));
 
   return (
     <nav className="fixed bottom-0 w-full z-50 pb-[env(safe-area-inset-bottom,0px)] bg-surface-clean-white shadow-[0_-4px_20px_rgba(23,18,29,0.08)] border-t border-border-subtle">

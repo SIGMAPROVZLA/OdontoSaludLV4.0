@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { ToothRecord, ToothFace, ToothFaceStatus, ProcedimientoGeneralOdontograma } from '../../types/clinical';
+import React, { useState, useEffect } from 'react';
+import { ToothRecord, ToothFace, ToothFaceStatus, ToothSurfaces, ProcedimientoGeneralOdontograma } from '../../types/clinical';
 import { COLOR_POR_ESTADO, NOMBRE_POR_ESTADO } from './AnatomicalToothSvg';
 
 interface ToothEditorModalProps {
@@ -9,23 +9,36 @@ interface ToothEditorModalProps {
   onSave: (updatedTooth: ToothRecord) => void;
 }
 
+const DEFAULT_SURFACES: ToothSurfaces = { V: 'sano', D: 'sano', L: 'sano', M: 'sano', O: 'sano' };
+
 export const ToothEditorModal: React.FC<ToothEditorModalProps> = ({
   isOpen,
   tooth,
   onClose,
   onSave,
 }) => {
-  if (!isOpen || !tooth) return null;
-
   const [activeFace, setActiveFace] = useState<ToothFace>('O');
-  const [currentSurfaces, setCurrentSurfaces] = useState(tooth.surfaces);
-  const [isAbsent, setIsAbsent] = useState(Boolean(tooth.isAbsent));
+  const [currentSurfaces, setCurrentSurfaces] = useState<ToothSurfaces>(
+    tooth?.surfaces || DEFAULT_SURFACES
+  );
+  const [isAbsent, setIsAbsent] = useState(Boolean(tooth?.isAbsent));
   const [procedimientoGeneral, setProcedimientoGeneral] = useState<ProcedimientoGeneralOdontograma>(
-    tooth.procedimientoGeneral || 'ninguno'
+    tooth?.procedimientoGeneral || 'ninguno'
   );
   const [notaClinica, setNotaClinica] = useState(
-    tooth.diagnostico || 'Evolución clínica en box operativo'
+    tooth?.diagnostico || 'Evolución clínica en box operativo'
   );
+
+  useEffect(() => {
+    if (!isOpen || !tooth) return;
+    setActiveFace('O');
+    setCurrentSurfaces(tooth.surfaces);
+    setIsAbsent(Boolean(tooth.isAbsent));
+    setProcedimientoGeneral(tooth.procedimientoGeneral || 'ninguno');
+    setNotaClinica(tooth.diagnostico || 'Evolución clínica en box operativo');
+  }, [isOpen, tooth]);
+
+  if (!isOpen || !tooth) return null;
 
   const faceNombres: Record<ToothFace, string> = {
     V: 'Vestibular (Arriba)',
@@ -109,11 +122,11 @@ export const ToothEditorModal: React.FC<ToothEditorModalProps> = ({
             <label className="text-xs font-bold text-dental-deep-navy uppercase tracking-wider">
               Procedimiento Especial en Pieza
             </label>
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-1.5">
               <button
                 type="button"
                 onClick={() => setProcedimientoGeneral('ninguno')}
-                className={`py-2 px-2 rounded-xl text-xs font-bold transition-all border ${
+                className={`py-2 px-2 rounded-xl text-xs font-bold transition-all border whitespace-nowrap ${
                   procedimientoGeneral === 'ninguno'
                     ? 'bg-dental-deep-navy text-white border-dental-deep-navy shadow-xs'
                     : 'bg-surface-clean-white border-border-subtle text-secondary hover:bg-surface-subtle-ice'
@@ -125,7 +138,7 @@ export const ToothEditorModal: React.FC<ToothEditorModalProps> = ({
               <button
                 type="button"
                 onClick={() => setProcedimientoGeneral('endodoncia')}
-                className={`py-2 px-2 rounded-xl text-xs font-bold transition-all border flex items-center justify-center gap-1 ${
+                className={`py-2 px-2 rounded-xl text-xs font-bold transition-all border flex items-center justify-center gap-1 whitespace-nowrap ${
                   procedimientoGeneral === 'endodoncia'
                     ? 'bg-purple-600 text-white border-purple-600 shadow-xs'
                     : 'bg-purple-50 text-purple-900 border-purple-200 hover:bg-purple-100'
@@ -137,7 +150,7 @@ export const ToothEditorModal: React.FC<ToothEditorModalProps> = ({
               <button
                 type="button"
                 onClick={() => setProcedimientoGeneral('exodoncia')}
-                className={`py-2 px-2 rounded-xl text-xs font-bold transition-all border flex items-center justify-center gap-1 ${
+                className={`py-2 px-2 rounded-xl text-xs font-bold transition-all border flex items-center justify-center gap-1 whitespace-nowrap ${
                   procedimientoGeneral === 'exodoncia'
                     ? 'bg-rose-600 text-white border-rose-600 shadow-xs'
                     : 'bg-rose-50 text-rose-900 border-rose-200 hover:bg-rose-100'
@@ -149,7 +162,7 @@ export const ToothEditorModal: React.FC<ToothEditorModalProps> = ({
               <button
                 type="button"
                 onClick={() => setProcedimientoGeneral('protesis')}
-                className={`py-2 px-2 rounded-xl text-xs font-bold transition-all border flex items-center justify-center gap-1 ${
+                className={`py-2 px-2 rounded-xl text-xs font-bold transition-all border flex items-center justify-center gap-1 whitespace-nowrap ${
                   procedimientoGeneral === 'protesis'
                     ? 'bg-amber-600 text-white border-amber-600 shadow-xs'
                     : 'bg-amber-50 text-amber-900 border-amber-200 hover:bg-amber-100'
@@ -161,7 +174,7 @@ export const ToothEditorModal: React.FC<ToothEditorModalProps> = ({
               <button
                 type="button"
                 onClick={() => setProcedimientoGeneral('implante')}
-                className={`py-2 px-2 rounded-xl text-xs font-bold transition-all border flex items-center justify-center gap-1 ${
+                className={`py-2 px-2 rounded-xl text-xs font-bold transition-all border flex items-center justify-center gap-1 whitespace-nowrap ${
                   procedimientoGeneral === 'implante'
                     ? 'bg-cyan-600 text-white border-cyan-600 shadow-xs'
                     : 'bg-cyan-50 text-cyan-900 border-cyan-200 hover:bg-cyan-100'
@@ -177,7 +190,7 @@ export const ToothEditorModal: React.FC<ToothEditorModalProps> = ({
           <>
             {/* Visualizador Anatómico 5 Caras Interactivo Grande */}
             <div className="flex flex-col gap-1.5 bg-surface-subtle-ice p-3 rounded-xl border border-border-subtle">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-1.5">
                 <label className="text-xs font-bold text-dental-deep-navy uppercase tracking-wider">
                   1. Seleccionar Superficie Dental
                 </label>
