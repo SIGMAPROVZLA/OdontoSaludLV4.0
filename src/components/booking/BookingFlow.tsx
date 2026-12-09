@@ -478,103 +478,113 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
   const [nuevoSexo, setNuevoSexo] = useState<'Femenino' | 'Masculino' | 'Otro'>('Femenino');
   const [nuevoFechaNacimiento, setNuevoFechaNacimiento] = useState<string>('');
   const [nuevoTelefono, setNuevoTelefono] = useState<string>('');
+  const [nuevoEmail, setNuevoEmail] = useState<string>('');
+  const [isRegisteringNew, setIsRegisteringNew] = useState<boolean>(false);
+  const [authSubmitError, setAuthSubmitError] = useState<string | null>(null);
 
   const debounceTimerRef = useRef<any>(null);
+  const lastLookedUpCleanRef = useRef<string>('');
+  const dataPacientesRef = useRef<PacienteItem[]>(dataPacientes);
+  const dataOdontologosRef = useRef<OdontologoItem[]>(dataOdontologos);
 
   useEffect(() => {
+    dataPacientesRef.current = dataPacientes;
+  }, [dataPacientes]);
+
+  useEffect(() => {
+    dataOdontologosRef.current = dataOdontologos;
+  }, [dataOdontologos]);
+
+  useEffect(() => {
+    if (!showAuthModal) return;
+
     if (debounceTimerRef.current) {
       clearTimeout(debounceTimerRef.current);
     }
 
     const cleanInput = authCedulaInput.replace(/[^0-9]/g, '');
+    setAuthSubmitError(null);
 
-    if (cleanInput.length >= 6) {
-      setAuthStatus('validating');
-
-      debounceTimerRef.current = setTimeout(async () => {
-        // 1. Intentar consultar directamente la base de datos D1 en la nube
-        let match: PacienteItem | null | undefined = null;
-        try {
-          const directD1 = await ApiClient.buscarPacientePorCedula(cleanInput);
-          if (directD1) {
-            match = directD1;
-          }
-        } catch {
-          // continuar a local
-        }
-
-        // 2. Si no respondió D1 o no encontró, buscar en dataPacientes local
-        if (!match) {
-          match = dataPacientes.find((p) => {
-            const cleanP = (p.cedula || '').replace(/[^0-9]/g, '');
-            return cleanP === cleanInput;
-          });
-        }
-
-        // 3. Si no está en pacientes, buscar en doctores/odontólogos empadronados
-        if (!match) {
-          const docMatch = dataOdontologos.find((o) => {
-            const cleanO = (o.cedula || '').replace(/[^0-9]/g, '');
-            return cleanO === cleanInput;
-          });
-          if (docMatch) {
-            match = {
-              id: `pac-${docMatch.id}`,
-              nombres: docMatch.nombres,
-              cedula: docMatch.cedula,
-              telefono: docMatch.telefono,
-              email: docMatch.email,
-              sexo: 'Femenino',
-              sedeId: docMatch.sedeId,
-              estado: 'confirmada',
-              motivo: 'Evaluación Odontológica y Control Profesional',
-              fechaCita: 'Reciente',
-              horaInicio: '09:00 AM',
-              doctorNombre: docMatch.nombres,
-            };
-          }
-        }
-
-        // 4. Si aún no está y hay sesión activa, consultar la base de datos D1 completa
-        if (!match && getAuthToken()) {
-          try {
-            const remote = await ApiClient.getControlData();
-            if (remote?.pacientes && remote.pacientes.length > 0) {
-              const sanitized = remote.pacientes.map((p) => ({
-                ...p,
-                fechaNacimiento: normalizarFechaInput(p.fechaNacimiento),
-              }));
-              setDataPacientes(sanitized);
-              match = sanitized.find(
-                (p) => (p.cedula || '').replace(/[^0-9]/g, '') === cleanInput
-              );
-            }
-          } catch {
-            // fallback silencioso
-          }
-        }
-
-        if (match) {
-          match = {
-            ...match,
-            fechaNacimiento: normalizarFechaInput(match.fechaNacimiento),
-          };
-          setPacienteEncontrado(match);
-          setAuthStatus('verified');
-        } else {
-          setPacienteEncontrado(null);
-          setAuthStatus('not_found');
-        }
-      }, 700); // 700ms para validación rápida y sensible
-    } else {
+    if (cleanInput.length < 6) {
+      lastLookedUpCleanRef.current = '';
       setAuthStatus('idle');
       setPacienteEncontrado(null);
+      return;
     }
 
+    if (lastLookedUpCleanRef.current === cleanInput) {
+      return;
+    }
+
+    let cancelled = false;
+    setAuthStatus('validating');
+
+    debounceTimerRef.current = setTimeout(async () => {
+      // 1. Consultar directamente la base de datos D1 en la nube
+      let match: PacienteItem | null | undefined = null;
+      try {
+        const directD1 = await ApiClient.buscarPacientePorCedula(cleanInput);
+        if (directD1) {
+          match = directD1;
+        }
+      } catch {
+        // continuar a local
+      }
+
+      // 2. Si no respondió D1 o no encontró, buscar en dataPacientes local
+      if (!match) {
+        match = dataPacientesRef.current.find((p) => {
+          const cleanP = (p.cedula || '').replace(/[^0-9]/g, '');
+          return cleanP === cleanInput;
+        });
+      }
+
+      // 3. Si no está en pacientes, buscar en doctores/odontólogos empadronados
+      if (!match) {
+        const docMatch = dataOdontologosRef.current.find((o) => {
+          const cleanO = (o.cedula || '').replace(/[^0-9]/g, '');
+          return cleanO === cleanInput;
+        });
+        if (docMatch) {
+          match = {
+            id: `pac-${docMatch.id}`,
+            nombres: docMatch.nombres,
+            cedula: docMatch.cedula,
+            telefono: docMatch.telefono,
+            email: docMatch.email,
+            sexo: 'Femenino',
+            sedeId: docMatch.sedeId,
+            estado: 'confirmada',
+            motivo: 'Evaluación Odontológica y Control Profesional',
+            fechaCita: 'Reciente',
+            horaInicio: '09:00 AM',
+            doctorNombre: docMatch.nombres,
+          };
+        }
+      }
+
+      if (cancelled) return;
+
+      lastLookedUpCleanRef.current = cleanInput;
+
+      if (match) {
+        match = {
+          ...match,
+          fechaNacimiento: normalizarFechaInput(match.fechaNacimiento),
+        };
+        setPacienteEncontrado(match);
+        setAuthStatus('verified');
+      } else {
+        setPacienteEncontrado(null);
+        setAuthStatus('not_found');
+      }
+    }, 650);
+
     return () => {
+      cancelled = true;
       if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
     };
-  }, [authCedulaInput, dataPacientes, dataOdontologos]);
+  }, [authCedulaInput, showAuthModal]);
 
   const handleContinuarPacienteRegistrado = () => {
     if (!pacienteEncontrado) return;
@@ -628,29 +638,38 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
   };
 
   const handleContinuarPacienteNuevo = async () => {
-    if (!nuevoNombres.trim()) return;
+    const cleanNombres = nuevoNombres.trim();
+    const cleanTelefono = nuevoTelefono.trim();
+    const digitsCedula = authCedulaInput.replace(/[^0-9]/g, '');
+    if (cleanNombres.length < 2) {
+      setAuthSubmitError('Por favor ingresa tu nombre y apellido completo.');
+      return;
+    }
+    if (digitsCedula.length < 5) {
+      setAuthSubmitError('Por favor ingresa un número de cédula válido.');
+      return;
+    }
+    if (cleanTelefono.replace(/\D/g, '').length < 7) {
+      setAuthSubmitError('Por favor ingresa un número de teléfono WhatsApp válido.');
+      return;
+    }
+
+    setIsRegisteringNew(true);
+    setAuthSubmitError(null);
 
     const fullCedula = `${authCedulaTipo}-${authCedulaInput.trim()}`;
-    setCedulaTipo(authCedulaTipo);
-    setCedulaNumero(authCedulaInput.trim());
-    setNombres(nuevoNombres.trim());
-    setSexo(nuevoSexo);
-    setFechaNacimiento(nuevoFechaNacimiento);
-    setTelefono(nuevoTelefono.trim());
-
     const storedSelfie = localStorage.getItem(`paciente_avatar_${fullCedula}`);
-    setFotoSelfie(storedSelfie || '');
 
     const nuevoPac: PacienteItem = {
       id: `pac-${Date.now()}`,
-      nombres: nuevoNombres.trim(),
+      nombres: cleanNombres,
       cedula: fullCedula,
-      telefono: nuevoTelefono.trim() || '+58 412-0000000',
-      email: '',
+      telefono: cleanTelefono,
+      email: nuevoEmail.trim(),
       sexo: nuevoSexo,
-      fechaNacimiento: nuevoFechaNacimiento,
+      fechaNacimiento: normalizarFechaInput(nuevoFechaNacimiento) || '',
       condicionMedicaId: 'ninguna',
-      sedeId: 'victoria',
+      sedeId: deepLink.sede || sedeId || 'victoria',
       estado: 'pendiente',
       motivo: 'Evaluación Inicial Odontológica',
       fechaCita: 'Primera Consulta',
@@ -659,31 +678,61 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
       avatarUrl: storedSelfie || undefined,
     };
 
-    setPacienteEncontrado(nuevoPac);
-    setDataPacientes((prev) => [nuevoPac, ...prev]);
+    let syncResult: { success: boolean; id: string; error?: string } = {
+      success: false,
+      id: '',
+    };
+
+    if (getAuthToken()) {
+      syncResult = await ApiClient.guardarPaciente(nuevoPac);
+    }
+    if (!syncResult.success) {
+      syncResult = await ApiClient.autoregistrarPaciente({
+        ...nuevoPac,
+        _hpWebsite: hpWebsite,
+        _formStartedAt: formStartedAtRef.current,
+      });
+    }
+
+    if (!syncResult.success) {
+      setIsRegisteringNew(false);
+      setAuthSubmitError(
+        syncResult.error || 'No se pudo completar el registro en la nube. Verifica tu conexión e intenta de nuevo.'
+      );
+      return;
+    }
+
+    const pacienteRegistrado: PacienteItem = {
+      ...nuevoPac,
+      id: syncResult.id || nuevoPac.id,
+    };
+
+    setCedulaTipo(authCedulaTipo);
+    setCedulaNumero(authCedulaInput.trim());
+    setNombres(cleanNombres);
+    setSexo(nuevoSexo);
+    setFechaNacimiento(normalizarFechaInput(nuevoFechaNacimiento) || '');
+    setTelefono(cleanTelefono);
+    setEmail(nuevoEmail.trim());
+    setFotoSelfie(storedSelfie || '');
+    setPacienteEncontrado(pacienteRegistrado);
+    setDataPacientes((prev) => [pacienteRegistrado, ...prev]);
 
     try {
       const saved = localStorage.getItem('odontosalud_data_pacientes');
       const list = saved ? JSON.parse(saved) : [];
-      localStorage.setItem('odontosalud_data_pacientes', JSON.stringify([nuevoPac, ...list]));
+      const nextList = [pacienteRegistrado, ...list.filter((p: PacienteItem) => p.id !== pacienteRegistrado.id)];
+      localStorage.setItem('odontosalud_data_pacientes', JSON.stringify(nextList));
+      window.dispatchEvent(
+        new CustomEvent('odontosalud_data_updated', {
+          detail: { tipo: 'pacientes', data: nextList },
+        })
+      );
     } catch {
       // ignore
     }
 
-    try {
-      if (getAuthToken()) {
-        await ApiClient.guardarPaciente(nuevoPac);
-      } else {
-        await ApiClient.autoregistrarPaciente({
-          ...nuevoPac,
-          _hpWebsite: hpWebsite,
-          _formStartedAt: formStartedAtRef.current,
-        });
-      }
-    } catch {
-      // ignore
-    }
-
+    setIsRegisteringNew(false);
     setShowAuthModal(false);
     setOpenStep(deepLink.sede ? 'doctor' : 'sede');
   };
@@ -1462,7 +1511,7 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
                   </span>
                   <span>✨ Bienvenidos a OdontoSalud La Victoria y Colonia Tovar · La Clínica Odontológica de la familia victoriana y coloniera ✨</span>
                   <span className="text-primary font-black">✦</span>
-                  <span>📍 Sedes en La Victoria (C.C. Márquez del Toro) y La Colonia Tovar (C. C San Martín de Tours) con equipamiento digital RVG 2.0 y bioseguridad certificada</span>
+                  <span>📍 Sedes en La Victoria (C.C. Márquez del Toro) y La Colonia Tovar (C. C San Martín de Tours) con equipamiento digital de vanguardia y bioseguridad certificada</span>
                   <span className="text-primary font-black">✦</span>
                   <span className="inline-flex items-center gap-1 font-mono font-bold text-primary bg-white px-2 py-0.5 rounded-lg border border-border-subtle/60 shadow-2xs">
                     <span className="material-symbols-outlined text-[13px] text-primary">schedule</span>
@@ -1470,7 +1519,7 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
                   </span>
                   <span>✨ Bienvenidos a OdontoSalud La Victoria y Colonia Tovar · La Clínica Odontológica de la familia victoriana y coloniera ✨</span>
                   <span className="text-primary font-black">✦</span>
-                  <span>📍 Sedes en La Victoria (C.C. Márquez del Toro) y La Colonia Tovar (C. C San Martín de Tours) con equipamiento digital RVG 2.0 y bioseguridad certificada</span>
+                  <span>📍 Sedes en La Victoria (C.C. Márquez del Toro) y La Colonia Tovar (C. C San Martín de Tours) con equipamiento digital de vanguardia y bioseguridad certificada</span>
                 </div>
               </div>
             </div>
@@ -1738,16 +1787,43 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
                         className="w-full h-10 px-3 rounded-xl bg-surface-subtle-ice border border-border-subtle text-xs font-semibold text-dental-deep-navy focus:bg-white focus:outline-none focus:ring-2 focus:ring-primary"
                       />
                     </div>
+
+                    <div>
+                      <label className="text-[11px] font-bold text-dental-deep-navy block mb-1">
+                        Correo Electrónico (Opcional)
+                      </label>
+                      <input
+                        type="email"
+                        value={nuevoEmail}
+                        onChange={(e) => setNuevoEmail(e.target.value)}
+                        placeholder="paciente@correo.com"
+                        className="w-full h-10 px-3 rounded-xl bg-surface-subtle-ice border border-border-subtle text-xs font-semibold text-dental-deep-navy focus:bg-white focus:outline-none focus:ring-2 focus:ring-primary"
+                      />
+                    </div>
                   </div>
+
+                  {authSubmitError && (
+                    <div
+                      role="alert"
+                      className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-[11px] font-semibold flex items-center gap-2"
+                    >
+                      <span className="material-symbols-outlined text-[16px] shrink-0">error</span>
+                      <span>{authSubmitError}</span>
+                    </div>
+                  )}
 
                   <button
                     type="button"
-                    disabled={!nuevoNombres.trim()}
+                    disabled={isRegisteringNew || !nuevoNombres.trim() || nuevoTelefono.replace(/\D/g, '').length < 7}
                     onClick={handleContinuarPacienteNuevo}
                     className="w-full py-3 px-4 rounded-xl bg-primary hover:bg-dental-deep-navy disabled:opacity-50 text-white font-bold text-xs shadow-md transition-all active:scale-95 flex items-center justify-center gap-2 cursor-pointer"
                   >
-                    <span>Continuar con la Reserva de Cita</span>
-                    <span className="material-symbols-outlined text-[16px]">arrow_forward</span>
+                    <span>
+                      {isRegisteringNew ? 'Registrando en Data Clínica...' : 'Registrar y Continuar con la Reserva'}
+                    </span>
+                    <span className="material-symbols-outlined text-[16px]">
+                      {isRegisteringNew ? 'progress_activity' : 'arrow_forward'}
+                    </span>
                   </button>
                 </div>
               )}
@@ -1954,7 +2030,14 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
                     setNombres('');
                     setCedulaNumero('');
                     setTelefono('');
+                    setEmail('');
                     setMotivo('');
+                    setNuevoNombres('');
+                    setNuevoTelefono('');
+                    setNuevoEmail('');
+                    setAuthCedulaInput('');
+                    lastLookedUpCleanRef.current = '';
+                    formStartedAtRef.current = Date.now();
                     setOpenStep('sede');
                     setShowAuthModal(true);
                   }}
