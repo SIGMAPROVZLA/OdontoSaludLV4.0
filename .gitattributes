@@ -1,0 +1,31 @@
+# Regla unificada de saltos de linea para trabajo multi-equipo (Windows PC / Laptop / Cloudflare Edge)
+* text=auto
+
+# Codigo fuente web, backend Workers, SQL y documentacion en LF
+*.ts text eol=lf
+*.tsx text eol=lf
+*.js text eol=lf
+*.jsx text eol=lf
+*.mjs text eol=lf
+*.cjs text eol=lf
+*.css text eol=lf
+*.html text eol=lf
+*.json text eol=lf
+*.md text eol=lf
+*.sql text eol=lf
+*.toml text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+
+# Scripts nativos de Windows PowerShell / Batch en CRLF
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Binarios e imagenes sin alteracion
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.ico binary
+*.woff2 binary
