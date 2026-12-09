@@ -46,8 +46,9 @@ Se consolidaron los bloques previos **Fase 0 + Bloques A, B y C + OCR de 2 Capas
 
 ## 4. Continuidad Funcional Sugerida (En Curso)
 
-1. **Landing Page v2 Integrada (`LandingView.tsx` + `#landing` / `odontosaludlv.com`):**
-   - Incorporada en `OdontoSaludLV4.0` usando activos locales (`public/brand/dra-maria-alejandra-cover.jpg`, `public/brand/clinica-exterior.jpg`) y sincronización viva con `#Data` (`/api/public/reserva-catalogo`, `SedeContext`, `TasaCambioContext`).
-   - Enrutar `odontosaludlv.com` al modo landing y `citas.odontosaludlv.com/#reserva` al portal de citas.
-2. **Despliegue Cloudflare Pendiente de Ejecución:**
-   - Actualizar `wrangler.toml` con IDs reales (`DB: 72646ac9-76fb-49bc-a14a-ec31d60630dc`, `CACHE: 57264b1ca24e454c93967b0bb9c3e384`), crear bucket R2 `odontosalud-radiografias`, desplegar `odontosalud-api` + migraciones remotas D1 y publicar Pages en `citas.odontosaludlv.com` + `odontosaludlv.com`.
+1. **Separación de Subdominios & Landing Page v2 (`LandingView.tsx`):**
+   - `odontosaludlv.com`: Landing Page pública conectada en vivo con `#Data` (tarjetas desplegables de tratamientos con tarifas de `catalogo_tratamientos`, odontólogos con foto de `#Data` y matriz animada de horarios), sin BCV ni Rx/RVG.
+   - `citas.odontosaludlv.com/#reserva`: Portal público de reservas de pacientes.
+   - `app.odontosaludlv.com/#login`: Aplicación clínica interna y acceso del personal.
+2. **Despliegue Cloudflare Planificado (Listo para Ejecución):**
+   - Actualizar `wrangler.toml` (`DB: 72646ac9-76fb-49bc-a14a-ec31d60630dc`, `CACHE: 57264b1ca24e454c93967b0bb9c3e384`), crear R2 `odontosalud-radiografias`, desplegar `odontosalud-api` + migraciones D1 y publicar Pages en `odontosaludlv.com`, `citas.odontosaludlv.com` y `app.odontosaludlv.com`.

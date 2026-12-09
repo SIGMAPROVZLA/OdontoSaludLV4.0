@@ -59,6 +59,9 @@ function isAllowedCorsOrigin(origin: string, env?: Bindings): boolean {
   if (/^https:\/\/([a-z0-9-]+\.)?odontosaludlv\.com$/i.test(origin)) {
     return true;
   }
+  if (/^https:\/\/([a-z0-9-]+\.)?odontosaludlavictoria\.com(\.ve)?$/i.test(origin)) {
+    return true;
+  }
   const extra = (env?.ALLOWED_ORIGINS || '')
     .split(',')
     .map((s) => s.trim())
@@ -3867,8 +3870,8 @@ app.get('/api/public/reserva-catalogo', async (c) => {
       .all(),
   ]);
 
-  return c.json({
-    odontologos: (odontologosRes?.results || []).map((r: any) => {
+  const odontologosSigned = await Promise.all(
+    (odontologosRes?.results || []).map(async (r: any) => {
       let diasVictoria: string[] = [];
       let diasTovar: string[] = [];
       try {
@@ -3877,6 +3880,10 @@ app.get('/api/public/reserva-catalogo', async (c) => {
       try {
         if (r.dias_tovar) diasTovar = JSON.parse(r.dias_tovar);
       } catch {}
+      const rawAvatar = typeof r.avatar === 'string' ? r.avatar : '';
+      const resolvedAvatar = rawAvatar.startsWith('/api/storage/r2/')
+        ? await signR2AccessUrl(decodeURIComponent(rawAvatar.slice('/api/storage/r2/'.length).split('?')[0]), c.env)
+        : rawAvatar || undefined;
       return {
         id: r.id,
         nombres: r.nombres,
@@ -3888,9 +3895,13 @@ app.get('/api/public/reserva-catalogo', async (c) => {
         estado: r.estado,
         diasVictoria,
         diasTovar,
-        avatar: r.avatar || undefined,
+        avatar: resolvedAvatar,
       };
-    }),
+    })
+  );
+
+  return c.json({
+    odontologos: odontologosSigned,
     tratamientos: (tratamientosRes?.results || []).map((r: any) => ({
       id: r.id,
       codigo: r.codigo,

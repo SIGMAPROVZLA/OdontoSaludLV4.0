@@ -1,35 +1,44 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ApiClient } from '../../services/api';
 import { useSede } from '../../context/SedeContext';
-import { useTasaCambio } from '../../context/TasaCambioContext';
-import { INITIAL_ODONTOLOGOS, normalizarListaOdontologos } from '../../hooks/useOdontologos';
+import {
+  DIAS_SEMANA_CLINICOS,
+  INITIAL_ODONTOLOGOS,
+  LOCAL_STORAGE_ODONTOLOGOS_KEY,
+  normalizarListaOdontologos,
+} from '../../hooks/useOdontologos';
 import { OdontologoItem, SedeId, TratamientoItem } from '../../types/clinical';
-import { buildLandingBookingHref, DEFAULT_PUBLIC_PORTAL_URL } from '../../utils/publicPortalUrl';
+import {
+  buildAppLoginHref,
+  buildLandingBookingHref,
+  isLocalOrLanHost,
+} from '../../utils/publicPortalUrl';
 import { TabId } from '../layout/BottomNavigation';
 
 interface LandingViewProps {
   onNavigateTab?: (tab: TabId) => void;
 }
 
+// Respaldo sincronizado exactamente con la tabla catalogo_tratamientos de Data (app.odontosaludlv.com)
 const FALLBACK_TRATAMIENTOS: TratamientoItem[] = [
   {
-    id: 'trat-eval',
-    codigo: 'EVA-01',
-    nombre: 'Evaluación & Diagnóstico Digital RVG',
+    id: 'trat-1',
+    codigo: 'OD-101',
+    nombre: 'Evaluación Integral & Diagnóstico Digital',
     categoria: 'Diagnóstico & RX',
-    descripcion: 'Inspección clínica completa, odontograma digital FDI de 5 caras y radiografía periapical RVG de baja radiación.',
+    descripcion: 'Inspección FDI de 5 caras, odontograma digital y plan de atención personalizado.',
     duracionMinutos: 45,
     costoUsd: 25,
     costoInsumosUsd: 4,
-    requiereRx: true,
+    requiereRx: false,
     activo: true,
   },
   {
-    id: 'trat-limpieza',
-    codigo: 'PRO-02',
+    id: 'trat-2',
+    codigo: 'PR-102',
     nombre: 'Profilaxis Ultrasónica & Pulido Coronario',
     categoria: 'Prevención & Profilaxis',
-    descripcion: 'Eliminación de cálculo supragingival con ultrasonido de alta frecuencia, pulido con pasta profiláctica y aplicación de flúor.',
+    descripcion: 'Destartraje ultrasónico completo, eliminación de cálculo y aplicación de flúor.',
     duracionMinutos: 40,
     costoUsd: 35,
     costoInsumosUsd: 6,
@@ -37,51 +46,63 @@ const FALLBACK_TRATAMIENTOS: TratamientoItem[] = [
     activo: true,
   },
   {
-    id: 'trat-ortodoncia',
-    codigo: 'ORT-03',
-    nombre: 'Control / Inicio de Ortodoncia',
-    categoria: 'Ortodoncia',
-    descripcion: 'Estudio cefalométrico, brackets convencionales, estéticos o autoligado y seguimiento mensual por especialista.',
-    duracionMinutos: 45,
-    costoUsd: 60,
-    costoInsumosUsd: 12,
-    requiereRx: true,
-    activo: true,
-  },
-  {
-    id: 'trat-endodoncia',
-    codigo: 'END-04',
-    nombre: 'Endodoncia Microscópica',
-    categoria: 'Endodoncia',
-    descripcion: 'Terapia de conducto instrumentada con control radiográfico digital para aliviar dolor agudo y conservar la pieza natural.',
-    duracionMinutos: 60,
-    costoUsd: 110,
-    costoInsumosUsd: 18,
-    requiereRx: true,
-    activo: true,
-  },
-  {
-    id: 'trat-estetica',
-    codigo: 'EST-05',
-    nombre: 'Restauración Estética en Resina Nanohíbrida',
+    id: 'trat-3',
+    codigo: 'OP-201',
+    nombre: 'Restauración Estética en Resina Nanohíbrida (Simple)',
     categoria: 'Operatoria & Estética',
-    descripcion: 'Reconstrucción anatómica de alta estética y mimetismo dental con aislamiento absoluto y fotocurado LED.',
+    descripcion: 'Obturación adhesiva fotocurada 3M Z350 XT en 1 superficie.',
     duracionMinutos: 45,
-    costoUsd: 45,
-    costoInsumosUsd: 8,
+    costoUsd: 40,
+    costoInsumosUsd: 9,
     requiereRx: false,
     activo: true,
   },
   {
-    id: 'trat-protesis',
-    codigo: 'PRÓ-06',
-    nombre: 'Prótesis Dentales & Rehabilitación Oral',
-    categoria: 'Prótesis & Implantes',
-    descripcion: 'Coronas, puentes fijos y prótesis removibles parciales o totales diseñadas para restaurar función masticatoria y armonía.',
-    duracionMinutos: 50,
-    costoUsd: 180,
-    costoInsumosUsd: 45,
-    requiereRx: true,
+    id: 'trat-4',
+    codigo: 'OP-202',
+    nombre: 'Restauración Compuesta Compleja (2 o más caras)',
+    categoria: 'Operatoria & Estética',
+    descripcion: 'Reconstrucción anatómica mesio-ocluso-distal con aislamiento absoluto.',
+    duracionMinutos: 60,
+    costoUsd: 55,
+    costoInsumosUsd: 13,
+    requiereRx: false,
+    activo: true,
+  },
+  {
+    id: 'trat-5',
+    codigo: 'EN-301',
+    nombre: 'Endodoncia Birradicular / Multirradicular (Molar)',
+    categoria: 'Endodoncia',
+    descripcion: 'Instrumentación rotatoria, irrigación ultrasónica y obturación termoplástica.',
+    duracionMinutos: 75,
+    costoUsd: 160,
+    costoInsumosUsd: 38,
+    requiereRx: false,
+    activo: true,
+  },
+  {
+    id: 'trat-6',
+    codigo: 'OR-401',
+    nombre: 'Control Mensual de Ortodoncia (Brackets MBT / Autoligado)',
+    categoria: 'Ortodoncia',
+    descripcion: 'Cambio de arcos NiTi, ligaduras, cadenas elásticas y ajuste oclusal.',
+    duracionMinutos: 30,
+    costoUsd: 40,
+    costoInsumosUsd: 7,
+    requiereRx: false,
+    activo: true,
+  },
+  {
+    id: 'trat-7',
+    codigo: 'CI-501',
+    nombre: 'Exodoncia Quirúrgica / Tercer Molar Impactado',
+    categoria: 'Cirugía & Exodoncia',
+    descripcion: 'Cirugía menor con osteotomía, odontosección y sutura reabsorbible.',
+    duracionMinutos: 60,
+    costoUsd: 120,
+    costoInsumosUsd: 25,
+    requiereRx: false,
     activo: true,
   },
 ];
@@ -92,21 +113,18 @@ const RESENAS_VERIFICADAS = [
     autor: 'Laura M.',
     sede: 'La Victoria',
     cita: 'Excelente atención, la doctora es muy profesional y explica todo con detalle. Me sentí muy segura.',
-    tratamiento: 'Evaluación Integral & Resina',
   },
   {
     id: 'rev-2',
     autor: 'Carlos T.',
     sede: 'La Victoria',
     cita: 'El mejor diseño de sonrisa. Las instalaciones son impecables y el trato humano es incomparable.',
-    tratamiento: 'Estética & Rehabilitación',
   },
   {
     id: 'rev-3',
     autor: 'Ana S.',
     sede: 'Colonia Tovar',
     cita: 'Llevé a mi hijo para su primera consulta y la paciencia de la Dra. María fue increíble. Totalmente recomendada.',
-    tratamiento: 'Odontopediatría Preventiva',
   },
 ];
 
@@ -117,7 +135,7 @@ const FAQ_ITEMS = [
   },
   {
     q: '¿Qué necesito para registrarme por primera vez en línea?',
-    a: 'Solo tu número de cédula, nombre completo, teléfono WhatsApp y fecha de nacimiento. Al reservar por citas.odontosaludlv.com recibirás un pase digital con código QR para agilizar tu ingreso en recepción.',
+    a: 'Solo tu número de cédula, nombre completo, teléfono WhatsApp y fecha de nacimiento. Al reservar en citas.odontosaludlv.com recibirás un pase digital con código QR para agilizar tu ingreso en recepción.',
   },
   {
     q: '¿Atienden niños (Odontopediatría) y urgencias dentales?',
@@ -125,9 +143,27 @@ const FAQ_ITEMS = [
   },
   {
     q: '¿Qué métodos de pago aceptan en ambas sedes?',
-    a: 'Aceptamos Divisas en efectivo (USD/EUR), Pago Móvil y Transferencias Bancarias calculadas a la tasa oficial BCV del día, Punto de Venta, Binance, Zinli, Wally y Kontigo.',
+    a: 'Aceptamos Divisas en efectivo (USD/EUR), Pago Móvil, Transferencias Bancarias, Punto de Venta, Binance, Zinli, Wally y Kontigo.',
   },
 ];
+
+function sanitizarTextoPublico(texto: string): string {
+  return String(texto || '')
+    .replace(/\b(y\s+)?(radiolog[íi]a|radiovisiograf[íi]a|radiograf[íi]a(\s+periapical)?)\s*(rvg)?(\s*2\.0)?/gi, '')
+    .replace(/\s*&?\s*(cirug[íi]a\s*)?\brvg\b(\s*2\.0)?/gi, '')
+    .replace(/\brx\b/gi, '')
+    .replace(/\s*\/\s*(?=[),.]|$)/g, '')
+    .replace(/\(\s*\/\s*/g, '(')
+    .replace(/\(\s*\)/g, '')
+    .replace(/\s{2,}/g, ' ')
+    .replace(/\s+([.,)])/g, '$1')
+    .replace(/[&•/]\s*$/g, '')
+    .trim();
+}
+
+function sanitizarCategoriaPublica(cat: string): string {
+  return cat === 'Diagnóstico & RX' ? 'Evaluación & Diagnóstico' : cat;
+}
 
 function formatPhoneDigits(phone: string): string {
   const digits = phone.replace(/\D/g, '');
@@ -156,33 +192,93 @@ function getTreatmentQuerySlug(nombre: string): string {
   return nombre;
 }
 
+function resolveDoctorAvatar(doc: OdontologoItem, broken: boolean): string | null {
+  if (!broken && doc.avatar && doc.avatar.trim()) {
+    const raw = doc.avatar.trim();
+    if (raw.startsWith('/api/')) {
+      const apiBase = ((import.meta as any).env?.VITE_API_BASE_URL || '').trim().replace(/\/api\/?$/, '');
+      return apiBase ? `${apiBase}${raw}` : raw;
+    }
+    return raw;
+  }
+  const lower = (doc.nombres || '').toLowerCase();
+  if (lower.includes('maría') || lower.includes('maria') || lower.includes('domínguez')) {
+    return '/brand/dra-maria-alejandra-cover.jpg';
+  }
+  return null;
+}
+
+function loadLocalDataTratamientos(): TratamientoItem[] {
+  try {
+    const saved = localStorage.getItem('odontosalud_data_tratamientos');
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        return parsed.filter((t: TratamientoItem) => t.activo !== false);
+      }
+    }
+  } catch {}
+  return FALLBACK_TRATAMIENTOS;
+}
+
+function loadLocalDataOdontologos(): OdontologoItem[] {
+  try {
+    const saved = localStorage.getItem(LOCAL_STORAGE_ODONTOLOGOS_KEY);
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        return normalizarListaOdontologos(parsed);
+      }
+    }
+  } catch {}
+  return normalizarListaOdontologos(INITIAL_ODONTOLOGOS);
+}
+
 export const LandingView: React.FC<LandingViewProps> = ({ onNavigateTab }) => {
   const { sedesDisponibles, sedeId, cambiarSede } = useSede();
-  const { tasaBcv } = useTasaCambio();
 
   const [sedeActivaLanding, setSedeActivaLanding] = useState<SedeId>(sedeId || 'victoria');
-  const [odontologos, setOdontologos] = useState<OdontologoItem[]>(() =>
-    normalizarListaOdontologos(INITIAL_ODONTOLOGOS)
-  );
-  const [tratamientos, setTratamientos] = useState<TratamientoItem[]>(FALLBACK_TRATAMIENTOS);
+  const [odontologos, setOdontologos] = useState<OdontologoItem[]>(loadLocalDataOdontologos);
+  const [tratamientos, setTratamientos] = useState<TratamientoItem[]>(loadLocalDataTratamientos);
   const [categoriaFiltro, setCategoriaFiltro] = useState<string>('Todas');
+  const [expandedTratIds, setExpandedTratIds] = useState<Record<string, boolean>>({});
   const [faqAbierta, setFaqAbierta] = useState<number | null>(0);
   const [menuMovilAbierto, setMenuMovilAbierto] = useState<boolean>(false);
   const [brokenAvatars, setBrokenAvatars] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     let mounted = true;
-    ApiClient.getPublicBookingCatalog().then((catalog) => {
-      if (!mounted || !catalog) return;
-      if (catalog.odontologos && catalog.odontologos.length > 0) {
-        setOdontologos(normalizarListaOdontologos(catalog.odontologos));
-      }
-      if (catalog.tratamientos && catalog.tratamientos.length > 0) {
-        setTratamientos(catalog.tratamientos.filter((t) => t.activo !== false));
-      }
-    });
+    const syncFromApi = () => {
+      ApiClient.getPublicBookingCatalog().then((catalog) => {
+        if (!mounted || !catalog) return;
+        if (catalog.odontologos && catalog.odontologos.length > 0) {
+          const localDocs = loadLocalDataOdontologos();
+          const localAvatarMap = new Map(
+            localDocs.filter((d) => d.avatar).map((d) => [d.id, d.avatar!])
+          );
+          const merged = normalizarListaOdontologos(
+            catalog.odontologos.map((d) => ({
+              ...d,
+              avatar: d.avatar || localAvatarMap.get(d.id),
+            }))
+          );
+          setOdontologos(merged);
+        }
+        if (catalog.tratamientos && catalog.tratamientos.length > 0) {
+          setTratamientos(catalog.tratamientos.filter((t) => t.activo !== false));
+        }
+      });
+    };
+
+    syncFromApi();
+    const onDataUpdated = () => {
+      setOdontologos(loadLocalDataOdontologos());
+      setTratamientos(loadLocalDataTratamientos());
+    };
+    window.addEventListener('odontosalud_data_updated', onDataUpdated);
     return () => {
       mounted = false;
+      window.removeEventListener('odontosalud_data_updated', onDataUpdated);
     };
   }, []);
 
@@ -191,17 +287,38 @@ export const LandingView: React.FC<LandingViewProps> = ({ onNavigateTab }) => {
   const sedeSeleccionada = sedeActivaLanding === 'tovar' ? sedeTovar : sedeVictoria;
 
   const categorias = useMemo(() => {
-    const uniq = Array.from(new Set(tratamientos.map((t) => t.categoria).filter(Boolean)));
+    const uniq = Array.from(
+      new Set(tratamientos.map((t) => sanitizarCategoriaPublica(t.categoria)).filter(Boolean))
+    );
     return ['Todas', ...uniq];
   }, [tratamientos]);
 
   const tratamientosVisibles = useMemo(() => {
-    const base =
-      categoriaFiltro === 'Todas'
-        ? tratamientos
-        : tratamientos.filter((t) => t.categoria === categoriaFiltro);
-    return base.slice(0, 6);
+    if (categoriaFiltro === 'Todas') return tratamientos;
+    return tratamientos.filter(
+      (t) => sanitizarCategoriaPublica(t.categoria) === categoriaFiltro
+    );
   }, [tratamientos, categoriaFiltro]);
+
+  const todosExpandidos =
+    tratamientosVisibles.length > 0 &&
+    tratamientosVisibles.every((t) => Boolean(expandedTratIds[t.id]));
+
+  const toggleTratamientoCard = (id: string) => {
+    setExpandedTratIds((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
+
+  const toggleExpandirTodos = () => {
+    if (todosExpandidos) {
+      setExpandedTratIds({});
+    } else {
+      const next: Record<string, boolean> = {};
+      tratamientosVisibles.forEach((t) => {
+        next[t.id] = true;
+      });
+      setExpandedTratIds(next);
+    }
+  };
 
   const handleSelectSede = (id: SedeId) => {
     setSedeActivaLanding(id);
@@ -218,6 +335,9 @@ export const LandingView: React.FC<LandingViewProps> = ({ onNavigateTab }) => {
     sede: sedeActivaLanding,
     src: 'landing',
   });
+
+  const appLoginHref = buildAppLoginHref();
+  const isLocalPreview = typeof window !== 'undefined' && isLocalOrLanHost(window.location.hostname);
 
   const mapsEmbedUrl =
     sedeActivaLanding === 'tovar'
@@ -239,7 +359,10 @@ export const LandingView: React.FC<LandingViewProps> = ({ onNavigateTab }) => {
          ===================================================================== */}
       <header className="sticky top-0 z-40 bg-white/88 backdrop-blur-md border-b border-slate-200/80">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 sm:h-20 flex items-center justify-between gap-3">
-          <a href="#top" className="flex items-center gap-2.5 min-w-0 focus-visible:outline focus-visible:outline-2 focus-visible:outline-teal-700 rounded-xl">
+          <a
+            href="#top"
+            className="flex items-center gap-2.5 min-w-0 focus-visible:outline focus-visible:outline-2 focus-visible:outline-teal-700 rounded-xl"
+          >
             <img
               src="/brand/logo-odontosalud-vertical.png"
               alt="OdontoSalud La Victoria y Colonia Tovar"
@@ -259,10 +382,10 @@ export const LandingView: React.FC<LandingViewProps> = ({ onNavigateTab }) => {
 
           <nav aria-label="Navegación principal" className="hidden lg:flex items-center gap-6 text-xs font-bold text-slate-700">
             <a href="#especialidades" className="hover:text-teal-800 transition-colors py-1">
-              Especialidades
+              Tratamientos
             </a>
             <a href="#equipo" className="hover:text-teal-800 transition-colors py-1">
-              Equipo Médico
+              Especialistas
             </a>
             <a href="#sedes" className="hover:text-teal-800 transition-colors py-1">
               Sedes &amp; Horarios
@@ -358,10 +481,10 @@ export const LandingView: React.FC<LandingViewProps> = ({ onNavigateTab }) => {
               </button>
             </div>
             <a href="#especialidades" onClick={() => setMenuMovilAbierto(false)} className="py-1.5 hover:text-teal-800">
-              Especialidades y Servicios
+              Tratamientos y Tarifas Referenciales
             </a>
             <a href="#equipo" onClick={() => setMenuMovilAbierto(false)} className="py-1.5 hover:text-teal-800">
-              Equipo Odontológico
+              Equipo Odontológico y Horarios
             </a>
             <a href="#sedes" onClick={() => setMenuMovilAbierto(false)} className="py-1.5 hover:text-teal-800">
               Sedes, Horarios &amp; Mapas
@@ -375,14 +498,14 @@ export const LandingView: React.FC<LandingViewProps> = ({ onNavigateTab }) => {
 
       <main id="top">
         {/* ===================================================================
-            HERO EDITORIAL CON DATOS VIVOS Y FOTO DE DIRECTORA CLÍNICA
+            HERO EDITORIAL CON CONTENIDO RENOVADO Y FOTO PRINCIPAL
            =================================================================== */}
         <section className="relative overflow-hidden bg-gradient-to-br from-white via-[#F0FDFA] to-[#ECFEFF] border-b border-slate-200/80">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 sm:py-16 lg:py-20 grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
             <div className="lg:col-span-7 flex flex-col gap-5">
               <div className="inline-flex items-center gap-2 self-start px-3 py-1.5 rounded-full bg-teal-900/5 border border-teal-700/20 text-teal-900 text-xs font-extrabold">
-                <span className="w-2 h-2 rounded-full bg-emerald-600" aria-hidden="true" />
-                <span>Radiología Digital RVG 2.0 • Historia Clínica &amp; Cita QR</span>
+                <span className="w-2 h-2 rounded-full bg-emerald-600 motion-safe:animate-pulse" aria-hidden="true" />
+                <span>Odontología Digital • Historia Clínica FDI &amp; Pase QR</span>
               </div>
 
               <h1
@@ -391,22 +514,20 @@ export const LandingView: React.FC<LandingViewProps> = ({ onNavigateTab }) => {
                 className="font-display font-extrabold text-[#0F172A] tracking-tight leading-[1.08] focus:outline-none"
                 style={{ fontSize: 'clamp(2rem, 1.35rem + 2.6vw, 3.5rem)' }}
               >
-                Tu sonrisa en manos expertas, con precisión digital y calidez humana.
+                Cuidado dental moderno con calidez humana y atención personalizada.
               </h1>
 
               <p className="text-sm sm:text-base text-slate-700 leading-relaxed max-w-2xl">
-                Atención odontológica especializada en{' '}
-                <strong className="text-[#0F172A]">La Victoria</strong> y{' '}
-                <strong className="text-[#0F172A]">Colonia Tovar</strong> liderada por la{' '}
-                <strong className="text-teal-900">Dra. María Alejandra Domínguez</strong> (UNERG 2012).
-                Reserva tu sillón clínico en menos de 2 minutos sin llamadas ni esperas.
+                En <strong className="text-[#0F172A]">La Victoria</strong> y{' '}
+                <strong className="text-[#0F172A]">Colonia Tovar</strong> cuidamos la salud y estética de tu sonrisa con un equipo multidisciplinario liderado por la{' '}
+                <strong className="text-teal-900">Dra. María Alejandra Domínguez</strong> (UNERG 2012). Agenda tu consulta en línea sin llamadas ni filas de espera.
               </p>
 
               {/* Botones de Acción Principales */}
               <div className="flex flex-wrap items-center gap-3 pt-1">
                 <a
                   href={bookingUrlPrincipal}
-                  className="inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-2xl bg-teal-700 hover:bg-teal-800 text-white font-extrabold text-sm shadow-lg shadow-teal-900/15 transition-transform active:scale-95 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700"
+                  className="inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-2xl bg-teal-700 hover:bg-teal-800 text-white font-extrabold text-sm shadow-lg shadow-teal-900/15 motion-safe:transition-transform motion-safe:hover:-translate-y-0.5 active:scale-95 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700"
                 >
                   <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
                     event_available
@@ -427,24 +548,24 @@ export const LandingView: React.FC<LandingViewProps> = ({ onNavigateTab }) => {
                 </a>
               </div>
 
-              {/* Métricas Reales del Ecosistema */}
+              {/* Métricas Clínicas Reales (Sin Tasa BCV) */}
               <dl className="grid grid-cols-3 gap-3 sm:gap-5 pt-4 border-t border-slate-200/80 max-w-xl">
                 <div>
                   <dt className="text-[11px] font-bold uppercase tracking-wider text-slate-600">Sedes Activas</dt>
                   <dd className="font-display font-extrabold text-lg sm:text-xl text-[#0F172A] mt-0.5">
-                    2 Sedes
+                    2 Clínicas
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-[11px] font-bold uppercase tracking-wider text-slate-600">Especialistas</dt>
+                  <dt className="text-[11px] font-bold uppercase tracking-wider text-slate-600">Staff Clínico</dt>
                   <dd className="font-display font-extrabold text-lg sm:text-xl text-[#0F172A] mt-0.5">
-                    {odontologos.length} Doctoras
+                    {odontologos.length} Especialistas
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-[11px] font-bold uppercase tracking-wider text-slate-600">Tasa BCV Referencial</dt>
-                  <dd className="font-display font-extrabold text-lg sm:text-xl text-teal-800 mt-0.5 tabular-nums">
-                    {tasaBcv > 0 ? `${tasaBcv.toFixed(2)} Bs` : 'BCV Oficial'}
+                  <dt className="text-[11px] font-bold uppercase tracking-wider text-slate-600">Trayectoria</dt>
+                  <dd className="font-display font-extrabold text-lg sm:text-xl text-teal-800 mt-0.5">
+                    +12 Años
                   </dd>
                 </div>
               </dl>
@@ -497,18 +618,18 @@ export const LandingView: React.FC<LandingViewProps> = ({ onNavigateTab }) => {
         </section>
 
         {/* ===================================================================
-            PILARES TECNOLÓGICOS Y MÉTODOS DE PAGO
+            PILARES DE ATENCIÓN CLÍNICA (SIN RX RVG)
            =================================================================== */}
         <section className="bg-white border-b border-slate-200/80 py-8">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 grid grid-cols-1 md:grid-cols-3 gap-5">
             <div className="p-5 rounded-2xl bg-slate-50 border border-slate-200/80 flex items-start gap-3.5">
               <div className="w-11 h-11 rounded-2xl bg-teal-700 text-white flex items-center justify-center shrink-0">
-                <span className="material-symbols-outlined text-[22px]" aria-hidden="true">radiology</span>
+                <span className="material-symbols-outlined text-[22px]" aria-hidden="true">clinical_notes</span>
               </div>
               <div>
-                <h2 className="font-display font-bold text-sm text-[#0F172A]">Diagnóstico RVG 2.0 &amp; FDI</h2>
+                <h2 className="font-display font-bold text-sm text-[#0F172A]">Historia Clínica &amp; Odontograma FDI</h2>
                 <p className="text-xs text-slate-600 mt-1 leading-relaxed">
-                  Radiología periapical digital de mínima radiación y odontograma anatómico de 5 caras con respaldo clínico inmutable.
+                  Diagnóstico dental detallado pieza por pieza y plan de tratamiento transparente desde tu primera evaluación.
                 </p>
               </div>
             </div>
@@ -531,9 +652,9 @@ export const LandingView: React.FC<LandingViewProps> = ({ onNavigateTab }) => {
                 <span className="material-symbols-outlined text-[22px]" aria-hidden="true">payments</span>
               </div>
               <div>
-                <h2 className="font-display font-bold text-sm text-[#0F172A]">Pagos Flexibles USD &amp; Bs BCV</h2>
+                <h2 className="font-display font-bold text-sm text-[#0F172A]">Múltiples Métodos de Pago</h2>
                 <p className="text-xs text-slate-600 mt-1 leading-relaxed">
-                  Efectivo USD/EUR, Pago Móvil a tasa oficial BCV, Punto de Venta, Binance, Zinli, Wally y Kontigo.
+                  Efectivo USD/EUR, Pago Móvil, Transferencias Bancarias, Punto de Venta, Binance, Zinli, Wally y Kontigo.
                 </p>
               </div>
             </div>
@@ -541,93 +662,145 @@ export const LandingView: React.FC<LandingViewProps> = ({ onNavigateTab }) => {
         </section>
 
         {/* ===================================================================
-            ESPECIALIDADES Y TRATAMIENTOS SINCRONIZADOS CON #DATA
+            TRATAMIENTOS DESPLEGABLES SINCRONIZADOS CON DATA DE APP
            =================================================================== */}
         <section id="especialidades" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 sm:py-16">
-          <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-8">
+          <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-6">
             <div>
               <span className="text-xs font-extrabold uppercase tracking-wider text-teal-800 block mb-1">
-                Catálogo Clínico Activo
+                Catálogo Oficial de Servicios
               </span>
               <h2
                 className="font-display font-extrabold text-[#0F172A] tracking-tight"
                 style={{ fontSize: 'clamp(1.5rem, 1.15rem + 1.4vw, 2.25rem)' }}
               >
-                Especialidades diseñadas para cuidar tu salud bucal
+                Tratamientos y tarifas referenciales
               </h2>
+              <p className="text-xs sm:text-sm text-slate-600 mt-1">
+                Toca cualquier procedimiento para ver detalles clínicos, duración y reservar tu turno directo.
+              </p>
             </div>
 
-            {/* Filtro por categoría */}
-            <div className="flex flex-wrap gap-1.5" role="group" aria-label="Filtrar tratamientos por categoría">
-              {categorias.map((cat) => (
-                <button
-                  key={cat}
-                  type="button"
-                  onClick={() => setCategoriaFiltro(cat)}
-                  aria-pressed={categoriaFiltro === cat}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
-                    categoriaFiltro === cat
-                      ? 'bg-[#0F172A] text-white'
-                      : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
-                  }`}
-                >
-                  {cat}
-                </button>
-              ))}
-            </div>
+            <button
+              type="button"
+              onClick={toggleExpandirTodos}
+              className="self-start md:self-auto px-3.5 py-2 rounded-xl bg-white hover:bg-slate-100 border border-slate-200 text-xs font-bold text-slate-700 inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+            >
+              <span className="material-symbols-outlined text-[16px] text-teal-700" aria-hidden="true">
+                {todosExpandidos ? 'unfold_less' : 'unfold_more'}
+              </span>
+              <span>{todosExpandidos ? 'Contraer todos' : 'Desplegar todos'}</span>
+            </button>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+          {/* Filtros por categoría */}
+          <div className="flex flex-wrap gap-1.5 mb-6" role="group" aria-label="Filtrar tratamientos por categoría">
+            {categorias.map((cat) => (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => setCategoriaFiltro(cat)}
+                aria-pressed={categoriaFiltro === cat}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+                  categoriaFiltro === cat
+                    ? 'bg-[#0F172A] text-white'
+                    : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
+                }`}
+              >
+                {cat}
+              </button>
+            ))}
+          </div>
+
+          {/* Grilla compacta desplegable (items-start evita estirar tarjetas vecinas) */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 items-start">
             {tratamientosVisibles.map((t) => {
+              const nombreLimpio = sanitizarTextoPublico(t.nombre);
+              const descLimpia = sanitizarTextoPublico(t.descripcion);
+              const categoriaLimpia = sanitizarCategoriaPublica(t.categoria);
+              const isOpen = Boolean(expandedTratIds[t.id]);
               const tratHref = buildLandingBookingHref({
                 sede: sedeActivaLanding,
-                trat: getTreatmentQuerySlug(t.nombre),
+                trat: getTreatmentQuerySlug(nombreLimpio),
                 src: 'landing',
               });
+
               return (
                 <article
                   key={t.id}
-                  className="bg-white rounded-3xl p-6 border border-slate-200/90 shadow-xs hover:shadow-md transition-shadow flex flex-col justify-between gap-4"
+                  className={`rounded-2xl border bg-white motion-safe:transition-all motion-safe:duration-200 ${
+                    isOpen
+                      ? 'border-teal-500/70 shadow-md ring-2 ring-teal-500/10'
+                      : 'border-slate-200/90 shadow-2xs hover:border-teal-300'
+                  }`}
                 >
-                  <div className="space-y-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="px-2.5 py-1 rounded-lg bg-teal-50 text-teal-900 font-extrabold text-[11px] border border-teal-200/80">
-                        {t.categoria}
-                      </span>
-                      <span className="text-xs font-semibold text-slate-600 tabular-nums">
-                        {t.duracionMinutos} min {t.requiereRx ? '• Incluye Rx RVG' : ''}
-                      </span>
-                    </div>
-
-                    <h3 className="font-display font-bold text-lg text-[#0F172A] leading-snug">
-                      {t.nombre}
-                    </h3>
-
-                    <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
-                      {t.descripcion}
-                    </p>
-                  </div>
-
-                  <div className="pt-4 border-t border-slate-100 flex items-center justify-between gap-3">
-                    <div>
-                      <span className="text-[10px] uppercase tracking-wider font-bold text-slate-500 block">
-                        Referencia desde
-                      </span>
-                      <span className="font-display font-extrabold text-base text-[#0F172A] tabular-nums">
-                        ${Number(t.costoUsd || 0).toFixed(0)} USD
-                      </span>
-                    </div>
-
-                    <a
-                      href={tratHref}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-teal-50 hover:bg-teal-700 text-teal-900 hover:text-white font-bold text-xs border border-teal-200 hover:border-teal-700 transition-colors"
+                  <h3>
+                    <button
+                      type="button"
+                      aria-expanded={isOpen}
+                      aria-controls={`trat-panel-${t.id}`}
+                      onClick={() => toggleTratamientoCard(t.id)}
+                      className="w-full p-4 sm:p-5 text-left flex items-center justify-between gap-3 cursor-pointer rounded-2xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-teal-700"
                     >
-                      <span>Reservar</span>
-                      <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
-                        arrow_forward
-                      </span>
-                    </a>
-                  </div>
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="px-2 py-0.5 rounded-md bg-teal-50 text-teal-900 font-extrabold text-[10px] border border-teal-200/70">
+                            {categoriaLimpia}
+                          </span>
+                          <span className="text-[11px] font-semibold text-slate-500 tabular-nums">
+                            {t.duracionMinutos} min
+                          </span>
+                        </div>
+                        <span className="font-display font-bold text-sm sm:text-base text-[#0F172A] block leading-snug">
+                          {nombreLimpio}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-2.5 shrink-0">
+                        <div className="text-right">
+                          <span className="text-[10px] uppercase tracking-wider font-bold text-slate-500 block">
+                            Ref.
+                          </span>
+                          <span className="font-display font-extrabold text-sm sm:text-base text-teal-800 tabular-nums">
+                            ${Number(t.costoUsd || 0).toFixed(0)} USD
+                          </span>
+                        </div>
+                        <span
+                          className={`w-8 h-8 rounded-xl bg-slate-100 flex items-center justify-center text-slate-700 motion-safe:transition-transform motion-safe:duration-200 ${
+                            isOpen ? 'rotate-180 bg-teal-50 text-teal-800' : ''
+                          }`}
+                          aria-hidden="true"
+                        >
+                          <span className="material-symbols-outlined text-[19px]">expand_more</span>
+                        </span>
+                      </div>
+                    </button>
+                  </h3>
+
+                  {isOpen && (
+                    <div
+                      id={`trat-panel-${t.id}`}
+                      className="px-4 sm:px-5 pb-4 sm:pb-5 pt-2 border-t border-slate-100 flex flex-col gap-3"
+                    >
+                      <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+                        {descLimpia || 'Evaluación y procedimiento odontológico realizado bajo protocolo clínico.'}
+                      </p>
+                      <div className="flex items-center justify-between gap-3 pt-1">
+                        <span className="text-[11px] font-medium text-slate-500">
+                          Código clínico: <strong className="text-slate-700 font-mono">{t.codigo}</strong>
+                        </span>
+                        <a
+                          href={tratHref}
+                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-bold text-xs shadow-xs motion-safe:transition-transform active:scale-95"
+                        >
+                          <span>Reservar este servicio</span>
+                          <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
+                            arrow_forward
+                          </span>
+                        </a>
+                      </div>
+                    </div>
+                  )}
                 </article>
               );
             })}
@@ -635,28 +808,28 @@ export const LandingView: React.FC<LandingViewProps> = ({ onNavigateTab }) => {
         </section>
 
         {/* ===================================================================
-            EQUIPO ODONTOLÓGICO EN VIVO DESDE #DATA
+            EQUIPO ODONTOLÓGICO Y HORARIOS VISUALES CON FOTOS DE #DATA
            =================================================================== */}
         <section id="equipo" className="bg-white border-y border-slate-200/80 py-12 sm:py-16">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
             <div className="max-w-2xl mb-8">
               <span className="text-xs font-extrabold uppercase tracking-wider text-teal-800 block mb-1">
-                Staff Facultativo Certificado
+                Nuestro Equipo Médico
               </span>
               <h2
                 className="font-display font-extrabold text-[#0F172A] tracking-tight"
                 style={{ fontSize: 'clamp(1.5rem, 1.15rem + 1.4vw, 2.25rem)' }}
               >
-                Elige a tu especialista de confianza
+                Especialistas y horarios semanales por sede
               </h2>
               <p className="text-sm text-slate-600 mt-2">
-                Horarios y sedes sincronizados directamente desde nuestro módulo clínico para garantizar tu disponibilidad real.
+                Disponibilidad y fotografías sincronizadas directamente con el directorio clínico activo.
               </p>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5">
               {odontologos.map((doc) => {
-                const avatarFailed = brokenAvatars[doc.id] || !doc.avatar;
+                const avatarUrl = resolveDoctorAvatar(doc, Boolean(brokenAvatars[doc.id]));
                 const docSedeTarget: SedeId =
                   doc.sedeId === 'tovar'
                     ? 'tovar'
@@ -667,57 +840,117 @@ export const LandingView: React.FC<LandingViewProps> = ({ onNavigateTab }) => {
                   sede: docSedeTarget,
                   src: 'landing',
                 });
+                const activeVic = new Set(doc.diasVictoria || []);
+                const activeTov = new Set(doc.diasTovar || []);
 
                 return (
                   <article
                     key={doc.id}
-                    className="rounded-3xl border border-slate-200 bg-[#F8FAFC] p-5 flex flex-col justify-between gap-4"
+                    className="group rounded-3xl border border-slate-200/90 bg-gradient-to-b from-white to-[#F8FAFC] p-5 flex flex-col justify-between gap-4 shadow-xs motion-safe:transition-all motion-safe:duration-300 motion-safe:hover:-translate-y-1 motion-safe:hover:shadow-lg motion-safe:hover:border-teal-300"
                   >
-                    <div className="space-y-3">
-                      <div className="flex items-center gap-3">
-                        {avatarFailed ? (
-                          <div
-                            aria-hidden="true"
-                            className="w-14 h-14 rounded-2xl bg-teal-800 text-white font-display font-extrabold text-base flex items-center justify-center shrink-0"
-                          >
-                            {getInitials(doc.nombres)}
+                    <div className="space-y-4">
+                      {/* Cabecera Visual con Foto de #Data y Aro Animado */}
+                      <div className="flex items-center gap-3.5">
+                        <div className="relative shrink-0">
+                          <div className="w-16 h-16 rounded-2xl overflow-hidden border-2 border-emerald-500/60 bg-teal-900 text-white shadow-sm ring-4 ring-emerald-500/10 motion-safe:transition-transform motion-safe:duration-300 motion-safe:group-hover:scale-105">
+                            {avatarUrl ? (
+                              <img
+                                src={avatarUrl}
+                                alt={`Fotografía de ${doc.nombres}`}
+                                width={64}
+                                height={64}
+                                loading="lazy"
+                                onError={() =>
+                                  setBrokenAvatars((prev) => ({ ...prev, [doc.id]: true }))
+                                }
+                                className="w-full h-full object-cover object-top"
+                              />
+                            ) : (
+                              <div
+                                aria-hidden="true"
+                                className="w-full h-full font-display font-extrabold text-lg flex items-center justify-center"
+                              >
+                                {getInitials(doc.nombres)}
+                              </div>
+                            )}
                           </div>
-                        ) : (
-                          <img
-                            src={doc.avatar}
-                            alt={`Fotografía de ${doc.nombres}`}
-                            width={56}
-                            height={56}
-                            loading="lazy"
-                            onError={() =>
-                              setBrokenAvatars((prev) => ({ ...prev, [doc.id]: true }))
-                            }
-                            className="w-14 h-14 rounded-2xl object-cover object-top border border-slate-200 shrink-0 bg-white"
+                          <span
+                            title="Agenda activa"
+                            className="absolute -bottom-1 -right-1 w-3.5 h-3.5 rounded-full bg-emerald-500 border-2 border-white motion-safe:animate-pulse"
+                            aria-hidden="true"
                           />
-                        )}
+                        </div>
+
                         <div className="min-w-0">
-                          <h3 className="font-display font-bold text-sm text-[#0F172A] leading-tight">
+                          <h3 className="font-display font-bold text-sm text-[#0F172A] leading-snug">
                             {doc.nombres}
                           </h3>
                           <p className="text-[11px] font-bold text-teal-800 mt-0.5">{doc.cov}</p>
+                          <span className="inline-block mt-1 px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-[10px] font-bold">
+                            Turno {doc.turno || 'Completo'}
+                          </span>
                         </div>
                       </div>
 
-                      <p className="text-xs text-slate-700 font-medium leading-snug">
-                        {doc.especialidad}
+                      <p className="text-xs text-slate-700 font-medium leading-snug line-clamp-2 min-h-[2.2rem]">
+                        {sanitizarTextoPublico(doc.especialidad)}
                       </p>
 
-                      <div className="space-y-1.5 text-[11px] text-slate-600 pt-1">
-                        {doc.diasVictoria && doc.diasVictoria.length > 0 && (
-                          <div className="bg-white rounded-xl px-2.5 py-1.5 border border-slate-200/80">
-                            <span className="font-bold text-[#0F172A] block">La Victoria:</span>
-                            <span>{doc.diasVictoria.join(' · ')}</span>
+                      {/* Matriz Visual Compacta de Horarios Semanales */}
+                      <div className="space-y-2 pt-1">
+                        {activeVic.size > 0 && (
+                          <div className="bg-white rounded-2xl p-2.5 border border-slate-200/80">
+                            <div className="flex items-center justify-between text-[10px] font-extrabold text-teal-900 mb-1.5">
+                              <span>La Victoria</span>
+                              <span className="text-teal-700">
+                                {activeVic.size} {activeVic.size === 1 ? 'día' : 'días'}
+                              </span>
+                            </div>
+                            <div className="grid grid-cols-6 gap-1">
+                              {DIAS_SEMANA_CLINICOS.map((dia) => {
+                                const on = activeVic.has(dia);
+                                return (
+                                  <span
+                                    key={`vic-${doc.id}-${dia}`}
+                                    className={`py-1 rounded-md text-center text-[9px] font-extrabold motion-safe:transition-transform motion-safe:duration-200 ${
+                                      on
+                                        ? 'bg-teal-700 text-white shadow-2xs motion-safe:group-hover:scale-[1.03]'
+                                        : 'bg-slate-100 text-slate-400'
+                                    }`}
+                                  >
+                                    {dia.slice(0, 1)}
+                                  </span>
+                                );
+                              })}
+                            </div>
                           </div>
                         )}
-                        {doc.diasTovar && doc.diasTovar.length > 0 && (
-                          <div className="bg-white rounded-xl px-2.5 py-1.5 border border-slate-200/80">
-                            <span className="font-bold text-[#0F172A] block">Colonia Tovar:</span>
-                            <span>{doc.diasTovar.join(' · ')}</span>
+
+                        {activeTov.size > 0 && (
+                          <div className="bg-white rounded-2xl p-2.5 border border-slate-200/80">
+                            <div className="flex items-center justify-between text-[10px] font-extrabold text-emerald-900 mb-1.5">
+                              <span>Colonia Tovar</span>
+                              <span className="text-emerald-700">
+                                {activeTov.size} {activeTov.size === 1 ? 'día' : 'días'}
+                              </span>
+                            </div>
+                            <div className="grid grid-cols-6 gap-1">
+                              {DIAS_SEMANA_CLINICOS.map((dia) => {
+                                const on = activeTov.has(dia);
+                                return (
+                                  <span
+                                    key={`tov-${doc.id}-${dia}`}
+                                    className={`py-1 rounded-md text-center text-[9px] font-extrabold motion-safe:transition-transform motion-safe:duration-200 ${
+                                      on
+                                        ? 'bg-emerald-600 text-white shadow-2xs motion-safe:group-hover:scale-[1.03]'
+                                        : 'bg-slate-100 text-slate-400'
+                                    }`}
+                                  >
+                                    {dia.slice(0, 1)}
+                                  </span>
+                                );
+                              })}
+                            </div>
                           </div>
                         )}
                       </div>
@@ -725,9 +958,15 @@ export const LandingView: React.FC<LandingViewProps> = ({ onNavigateTab }) => {
 
                     <a
                       href={docBookingHref}
-                      className="w-full py-2.5 px-3 rounded-xl bg-white hover:bg-teal-700 text-[#0F172A] hover:text-white border border-slate-300 hover:border-teal-700 font-bold text-xs text-center transition-colors"
+                      className="w-full py-2.5 px-3 rounded-xl bg-white group-hover:bg-teal-700 text-[#0F172A] group-hover:text-white border border-slate-300 group-hover:border-teal-700 font-bold text-xs text-center transition-colors inline-flex items-center justify-center gap-1.5"
                     >
-                      Agendar en {docSedeTarget === 'tovar' ? 'Colonia Tovar' : 'La Victoria'}
+                      <span>Agendar ({docSedeTarget === 'tovar' ? 'Tovar' : 'La Victoria'})</span>
+                      <span
+                        className="material-symbols-outlined text-[15px] motion-safe:transition-transform motion-safe:group-hover:translate-x-0.5"
+                        aria-hidden="true"
+                      >
+                        arrow_forward
+                      </span>
                     </a>
                   </article>
                 );
@@ -780,19 +1019,19 @@ export const LandingView: React.FC<LandingViewProps> = ({ onNavigateTab }) => {
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-            {/* Ficha Detallada de la Sede */}
+            {/* Ficha Detallada de la Sede (sin menciones Rx/RVG) */}
             <div className="lg:col-span-5 bg-white rounded-3xl p-6 border border-slate-200 shadow-xs flex flex-col justify-between gap-5">
               <div className="space-y-4">
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <span className="text-[11px] font-extrabold uppercase tracking-wider text-teal-800 block">
-                      {sedeSeleccionada.estadoVzla}
-                    </span>
-                    <h3 className="font-display font-extrabold text-xl text-[#0F172A] mt-0.5">
-                      {sedeSeleccionada.nombre}
-                    </h3>
-                    <p className="text-xs text-slate-600 mt-1">{sedeSeleccionada.subtitulo}</p>
-                  </div>
+                <div>
+                  <span className="text-[11px] font-extrabold uppercase tracking-wider text-teal-800 block">
+                    {sedeSeleccionada.estadoVzla}
+                  </span>
+                  <h3 className="font-display font-extrabold text-xl text-[#0F172A] mt-0.5">
+                    {sedeSeleccionada.nombre}
+                  </h3>
+                  <p className="text-xs text-slate-600 mt-1">
+                    {sanitizarTextoPublico(sedeSeleccionada.subtitulo)}
+                  </p>
                 </div>
 
                 <div className="space-y-2.5 text-xs text-slate-700 pt-2 border-t border-slate-100">
@@ -821,7 +1060,6 @@ export const LandingView: React.FC<LandingViewProps> = ({ onNavigateTab }) => {
                   </p>
                 </div>
 
-                {/* Boxes reales de #Data */}
                 <div className="space-y-2">
                   <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
                     Unidades Clínicas Habilitadas
@@ -831,8 +1069,8 @@ export const LandingView: React.FC<LandingViewProps> = ({ onNavigateTab }) => {
                       key={box.numero}
                       className="p-3 rounded-2xl bg-slate-50 border border-slate-200/80 text-xs"
                     >
-                      <p className="font-bold text-[#0F172A]">{box.nombre}</p>
-                      <p className="text-slate-600 mt-0.5">{box.especialidad}</p>
+                      <p className="font-bold text-[#0F172A]">{sanitizarTextoPublico(box.nombre)}</p>
+                      <p className="text-slate-600 mt-0.5">{sanitizarTextoPublico(box.especialidad)}</p>
                     </div>
                   ))}
                 </div>
@@ -874,7 +1112,7 @@ export const LandingView: React.FC<LandingViewProps> = ({ onNavigateTab }) => {
                 />
                 <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-slate-950/85 to-transparent p-4 text-white">
                   <p className="text-xs font-bold">Instalaciones Certificadas</p>
-                  <p className="text-[11px] text-slate-200">Bioseguridad y equipamiento digital</p>
+                  <p className="text-[11px] text-slate-200">Bioseguridad y atención confortable</p>
                 </div>
               </div>
 
@@ -948,7 +1186,7 @@ export const LandingView: React.FC<LandingViewProps> = ({ onNavigateTab }) => {
               </div>
             </div>
 
-            {/* Acordeón Accesible FAQ (button aria-expanded) */}
+            {/* Acordeón Accesible FAQ */}
             <div id="preguntas" className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start pt-4">
               <div className="lg:col-span-5 space-y-3">
                 <span className="text-xs font-extrabold uppercase tracking-wider text-teal-800 block">
@@ -992,7 +1230,7 @@ export const LandingView: React.FC<LandingViewProps> = ({ onNavigateTab }) => {
                         >
                           <span>{item.q}</span>
                           <span
-                            className={`material-symbols-outlined text-[20px] text-teal-700 transition-transform ${
+                            className={`material-symbols-outlined text-[20px] text-teal-700 motion-safe:transition-transform ${
                               isOpen ? 'rotate-180' : ''
                             }`}
                             aria-hidden="true"
@@ -1027,7 +1265,7 @@ export const LandingView: React.FC<LandingViewProps> = ({ onNavigateTab }) => {
                 ¿Listo para tu evaluación dental? Reserva en línea en 2 minutos.
               </h2>
               <p className="text-xs sm:text-sm text-slate-200">
-                Elige sede, especialista, tratamiento y horario disponible en tiempo real desde nuestro portal{' '}
+                Elige sede, especialista, tratamiento y horario disponible en tiempo real desde{' '}
                 <span className="font-mono text-emerald-200">citas.odontosaludlv.com</span>.
               </p>
             </div>
@@ -1035,7 +1273,7 @@ export const LandingView: React.FC<LandingViewProps> = ({ onNavigateTab }) => {
             <div className="flex flex-wrap gap-3 shrink-0">
               <a
                 href={bookingUrlPrincipal}
-                className="inline-flex items-center gap-2 px-6 py-3.5 rounded-2xl bg-white hover:bg-emerald-50 text-[#0F172A] font-extrabold text-sm shadow-lg transition-transform active:scale-95"
+                className="inline-flex items-center gap-2 px-6 py-3.5 rounded-2xl bg-white hover:bg-emerald-50 text-[#0F172A] font-extrabold text-sm shadow-lg motion-safe:transition-transform active:scale-95"
               >
                 <span className="material-symbols-outlined text-[20px] text-teal-700" aria-hidden="true">
                   calendar_month
@@ -1056,7 +1294,7 @@ export const LandingView: React.FC<LandingViewProps> = ({ onNavigateTab }) => {
       </main>
 
       {/* =====================================================================
-          FOOTER INSTITUCIONAL
+          FOOTER INSTITUCIONAL (ACCESO CLÍNICO EN app.odontosaludlv.com/#login)
          ===================================================================== */}
       <footer className="bg-white border-t border-slate-200 py-8">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-xs text-slate-600">
@@ -1085,7 +1323,7 @@ export const LandingView: React.FC<LandingViewProps> = ({ onNavigateTab }) => {
             <a href={bookingUrlPrincipal} className="text-teal-800 hover:underline">
               Portal de Citas
             </a>
-            {onNavigateTab ? (
+            {isLocalPreview && onNavigateTab ? (
               <button
                 type="button"
                 onClick={() => onNavigateTab('login')}
@@ -1094,7 +1332,7 @@ export const LandingView: React.FC<LandingViewProps> = ({ onNavigateTab }) => {
                 Acceso Clínico
               </button>
             ) : (
-              <a href={`${DEFAULT_PUBLIC_PORTAL_URL}/#login`} className="text-slate-500 hover:text-[#0F172A]">
+              <a href={appLoginHref} className="text-slate-500 hover:text-[#0F172A]">
                 Acceso Clínico
               </a>
             )}

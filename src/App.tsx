@@ -16,7 +16,7 @@ import {
   getAuthToken,
   setAuthSession,
 } from './utils/userSession';
-import { isLandingHost } from './utils/publicPortalUrl';
+import { isCitasHost, isLandingHost } from './utils/publicPortalUrl';
 
 const DashboardView = lazy(() => import('./components/dashboard/DashboardView').then((m) => ({ default: m.DashboardView })));
 const BookingFlow = lazy(() => import('./components/booking/BookingFlow').then((m) => ({ default: m.BookingFlow })));
@@ -70,6 +70,7 @@ const parseTabFromLocation = (): TabId => {
   if (tabParam === 'superadmin' || tabParam === 'admin' || tabParam === 'usuarios' || tabParam === 'gobernanza') return 'superadmin';
 
   if (isLandingHost()) return 'landing';
+  if (isCitasHost()) return 'reserva';
   return 'dashboard';
 };
 

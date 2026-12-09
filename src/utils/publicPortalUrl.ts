@@ -1,6 +1,7 @@
 import { SedeId } from '../types/clinical';
 
 export const DEFAULT_PUBLIC_PORTAL_URL = 'https://citas.odontosaludlv.com';
+export const DEFAULT_APP_PORTAL_URL = 'https://app.odontosaludlv.com';
 export const DEFAULT_LANDING_URL = 'https://odontosaludlv.com';
 
 const LOCAL_HOST_RE = /^(localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0)$/i;
@@ -8,6 +9,10 @@ const PRIVATE_IPV4_RE =
   /^(10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3})$/;
 const LANDING_HOSTS_RE =
   /^(www\.)?odontosaludlv\.com$|^(www\.)?odontosaludlavictoria\.com(\.ve)?$|^[a-z0-9-]+\.odontosalud-landing\.pages\.dev$/i;
+const CITAS_HOSTS_RE =
+  /^citas\.odontosaludlv\.com$|^[a-z0-9-]+\.odontosalud-citas\.pages\.dev$/i;
+const APP_HOSTS_RE =
+  /^app\.odontosaludlv\.com$|^[a-z0-9-]+\.odontosalud-app\.pages\.dev$/i;
 
 export function isLocalOrLanHost(hostname?: string): boolean {
   const host = (hostname ?? (typeof window !== 'undefined' ? window.location.hostname : '')).trim();
@@ -21,6 +26,18 @@ export function isLandingHost(hostname?: string): boolean {
   return LANDING_HOSTS_RE.test(host);
 }
 
+export function isCitasHost(hostname?: string): boolean {
+  const host = (hostname ?? (typeof window !== 'undefined' ? window.location.hostname : '')).trim();
+  if (!host) return false;
+  return CITAS_HOSTS_RE.test(host);
+}
+
+export function isAppHost(hostname?: string): boolean {
+  const host = (hostname ?? (typeof window !== 'undefined' ? window.location.hostname : '')).trim();
+  if (!host) return false;
+  return APP_HOSTS_RE.test(host);
+}
+
 export function getPublicPortalBaseUrl(useCurrentOrigin = false): string {
   const configured = (import.meta.env?.VITE_PUBLIC_PORTAL_URL || '').trim().replace(/\/+$/, '');
   if (typeof window === 'undefined') {
@@ -32,7 +49,7 @@ export function getPublicPortalBaseUrl(useCurrentOrigin = false): string {
     return origin;
   }
 
-  if (!isLocalOrLanHost(window.location.hostname) && !isLandingHost(window.location.hostname) && origin.startsWith('https://')) {
+  if (isCitasHost(window.location.hostname) && origin.startsWith('https://')) {
     return origin;
   }
 
@@ -68,9 +85,21 @@ export function buildPublicBookingUrl(options: BuildPublicBookingUrlOptions = {}
 
 export function buildLandingBookingHref(options: BuildPublicBookingUrlOptions = {}): string {
   if (typeof window !== 'undefined' && isLocalOrLanHost(window.location.hostname)) {
-    return buildPublicBookingUrl({ ...options, useCurrentOrigin: true });
+    return buildPublicBookingUrl({ ...options, src: options.src || 'landing', useCurrentOrigin: true });
   }
   return buildPublicBookingUrl({ ...options, src: options.src || 'landing' });
+}
+
+export function buildAppLoginHref(): string {
+  const configured = (import.meta.env?.VITE_APP_PORTAL_URL || '').trim().replace(/\/+$/, '');
+  const baseApp = configured || DEFAULT_APP_PORTAL_URL;
+  if (typeof window !== 'undefined') {
+    const host = window.location.hostname;
+    if (isLocalOrLanHost(host) || isAppHost(host)) {
+      return `${window.location.origin}/#login`;
+    }
+  }
+  return `${baseApp}/#login`;
 }
 
 export interface BookingDeepLinkParams {

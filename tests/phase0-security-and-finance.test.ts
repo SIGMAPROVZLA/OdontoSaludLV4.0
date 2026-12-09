@@ -9,8 +9,11 @@ import app, {
 import { ApiClient } from '../src/services/api';
 import { generateQrMatrix, qrMatrixToSvgPath } from '../src/utils/qrSvg';
 import {
+  buildAppLoginHref,
   buildLandingBookingHref,
   buildPublicBookingUrl,
+  isAppHost,
+  isCitasHost,
   isLandingHost,
   isLocalOrLanHost,
 } from '../src/utils/publicPortalUrl';
@@ -699,6 +702,10 @@ describe('Fase 0: Seguridad Edge, RBAC, CORS, R2 y Blindaje Financiero', () => {
     expect(isLandingHost('odontosaludlv.com')).toBe(true);
     expect(isLandingHost('www.odontosaludlv.com')).toBe(true);
     expect(isLandingHost('citas.odontosaludlv.com')).toBe(false);
+    expect(isCitasHost('citas.odontosaludlv.com')).toBe(true);
+    expect(isCitasHost('app.odontosaludlv.com')).toBe(false);
+    expect(isAppHost('app.odontosaludlv.com')).toBe(true);
+    expect(buildAppLoginHref()).toBe('https://app.odontosaludlv.com/#login');
     expect(buildLandingBookingHref({ sede: 'tovar', trat: 'limpieza' })).toBe(
       'https://citas.odontosaludlv.com/#reserva?sede=tovar&trat=limpieza&src=landing'
     );
