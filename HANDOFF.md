@@ -2,7 +2,7 @@
 
 - **Fecha:** 2026-12-09
 - **Equipo de origen:** `RYZEN7`
-- **Rama activa:** `main` (pendiente de `git push origin main` hacia `https://github.com/SIGMAPROVZLA/OdontoSaludLV4.0.git`)
+- **Rama activa:** `main` (sincronizada con `origin/main` en `https://github.com/SIGMAPROVZLA/OdontoSaludLV4.0.git`)
 
 ---
 
@@ -37,22 +37,14 @@ Se consolidaron los bloques completos **Fase 0 + Bloques A, B y C + OCR de 2 Cap
 
 ---
 
-## 3. Advertencias para el Otro Equipo
+## 3. Notas Operativas del Entorno (Para el Agente en el Próximo Turno)
 
-1. `npm run dev:server` ejecuta `wrangler dev src/server/index.ts --port 8787 --local`: en desarrollo local sin token remoto, Capa 2 retorna `AI_UNAVAILABLE` limpiamente y Capa 1 sigue operando en el navegador.
-2. En el otro equipo, aplica una sola vez `git config --local pull.rebase true` y `git config --local rebase.autoStash true` (ya viajan `.gitattributes` y `.gitignore`).
-3. `Inventario` y `Laboratorios` en `ControlDataView.tsx` aún persisten en `localStorage` (pendientes para futuro paso a D1 si se requiere sincronización multi-dispositivo).
+1. La sincronización Git (`git fetch`, `git pull --rebase origin main`, ajustes `--local` de rebase/autostash y `npm install` ante cambios en `package-lock.json`) **la ejecuta automáticamente el agente** al recibir `"Inicio de sesión trabajo"` (`turno-trabajo/SKILL.md`), sin requerir pasos manuales del usuario.
+2. `npm run dev:server` ejecuta `wrangler dev src/server/index.ts --port 8787 --local`: en desarrollo local sin token remoto, Capa 2 retorna `AI_UNAVAILABLE` limpiamente y Capa 1 sigue operando en el navegador.
 
 ---
 
-## 4. Exacto Paso 1 para el Próximo Turno
+## 4. Continuidad Funcional Sugerida (Cuando Se Retome el Desarrollo)
 
-```powershell
-cd C:\Dev\SIGMA\OdontoSaludLV4.0
-git status -sb
-git fetch origin
-git pull --rebase origin main
-npm install
-npm run lint && npm test
-```
-*(Verifica también que `.dev.vars` exista localmente antes de levantar `npm run dev:server` y `npm run dev`.)*
+1. Validación visual y funcional en vivo de la UI en tablet (`768px` / `1024px`) y pruebas del pipeline OCR de 2 capas en **Caja / Cobros**.
+2. Opcional (futuro bloque): migrar módulos `Inventario` y `Laboratorios` de `ControlDataView.tsx` desde `localStorage` hacia tablas D1 para sincronización multi-dispositivo en ambas sedes.
