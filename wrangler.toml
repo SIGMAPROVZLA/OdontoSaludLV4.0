@@ -8,12 +8,12 @@ ENVIRONMENT = "production"
 [[d1_databases]]
 binding = "DB"
 database_name = "odontosalud-db"
-database_id = "odontosalud-d1-prod"
+database_id = "72646ac9-76fb-49bc-a14a-ec31d60630dc"
 migrations_dir = "migrations"
 
 [[kv_namespaces]]
 binding = "CACHE"
-id = "odontosalud-kv-cache"
+id = "57264b1ca24e454c93967b0bb9c3e384"
 
 [[r2_buckets]]
 binding = "STORAGE"
