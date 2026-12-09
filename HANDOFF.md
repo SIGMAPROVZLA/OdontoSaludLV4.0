@@ -1,54 +1,62 @@
 # HANDOFF — OdontoSaludLV 4.0
 
-- **Fecha:** 2026-12-09 (Cierre Bloque Productividad + Ficha/Higienistas + Blindaje `#reserva`)
+- **Fecha de cierre:** 2026-12-09
 - **Equipo de origen:** `RYZEN7`
 - **Rama activa:** `main` (sincronizada con `origin/main` en `https://github.com/SIGMAPROVZLA/OdontoSaludLV4.0.git`)
+- **Último commit de código previo al handoff:** `a70b84d`
 
 ---
 
-## 1. Objetivo Actual & Qué Quedó Completado/Verificado
+## 1. Qué Quedó Completado y Verificado en Producción
 
-Se consolidaron los bloques previos **Fase 0 + Bloques A, B y C + OCR de 2 Capas** y además los módulos recién verificados:
+### A. Landing Page v2 (`src/components/landing/LandingView.tsx`)
+- Rediseño institucional sin tasa BCV, sin menciones a Rx/RVG y sin enlace público `Acceso Clínico`.
+- Tarjetas de tratamientos desplegables (acordeón) conectadas en vivo con `#Data` (`catalogo_tratamientos`).
+- Tarjetas y horarios semanales animados de odontólogos sincronizados con `#Data` (`staff_odontologos`) y firma R2.
+- Direcciones y mapas Google Maps dinámicos conectados con `#Data` (`configuraciones_sedes`) en `resolveGoogleMapsExternalUrl` y `resolveGoogleMapsEmbedUrl`.
 
-- **Rediseño "Resumen de Productividad" (`OdontologaPerformanceCard.tsx` + `PulsoPerformanceMotionDial.tsx`):**
-  - Tarjetas clínicas visuales compactas con métricas bimonetarias superpuestas (USD / Bs BCV) para Facturación, Honorarios y Dividendos Netos.
-- **Ficha Clínica & Data Higienistas (`OdontogramView.tsx`, `ControlDataView.tsx`, `src/types/clinical.ts`, `src/server/index.ts`):**
-  - Opción `"Sin Asistente"` en tarjeta Higienista; botón desacoplado `"Guardar Consulta"` que lanza ventana flotante `"Conclusión de Consulta"` con `"Modificar Consulta"` y `"Confirmar Consulta"`.
-  - Formulario de Higienistas en Data con `"Todos los Odontólogos"`, `"Todos los Boxes"` (`0`) y campo `email` persistido en D1.
-- **Blindaje del Portal Público `#reserva` (`App.tsx`, `BookingFlow.tsx`, `PortalReservaAdminCard.tsx`, `src/server/index.ts`):**
-  - Generación **QR 100% SVG local** (`src/utils/qrSvg.ts`, `src/components/common/QrCodeSvg.tsx`), eliminando fuga de PII clínica hacia `api.qrserver.com`.
-  - Enmascaramiento automático de PII en `GET /api/pacientes/cedula/:cedula` para consultas sin JWT (`masked: true`), inmutabilidad de fichas existentes para anónimos, rate limits KV en `GET`/`POST` públicos, tope de 3 citas pendientes y validación invisible anti-bot (honeypot `_hpWebsite` + `_formStartedAt` sin CAPTCHA).
-  - Aislamiento completo de navegación en `#reserva` (oculta `DesktopSidebar`, desmonta `VictoriaAssistantModal`, evita retorno al Login en salida anónima) y atajos URL (`?sede=`, `?trat=`, `?src=`).
-  - Subdominio canónico configurado en `src/utils/publicPortalUrl.ts` (`https://citas.odontosaludlv.com`) + proxy Pages Functions listo (`functions/api/[[path]].ts`) y CORS actualizado para `odontosaludlv.com` y `*.odontosaludlv.com`.
+### B. Portal de Citas `#reserva` (`src/components/booking/BookingFlow.tsx`)
+- Corregido bucle infinito cada `700 ms` en la validación automática por cédula (`useEffect`), dejando registro fluido de pacientes nuevos directamente desde `#reserva` hacia D1 (incluyendo correo y manejo limpio de errores).
+- QR 100% SVG local (`QrCodeSvg.tsx`), enmascaramiento de PII para consultas sin JWT, rate limit en KV y protección invisible anti-bot.
 
-### Verificación Observada
+### C. Consistencia de WhatsApp, Sedes y `#Data` (Último ajuste `a70b84d`)
+- **`SedeContext.tsx` (`SEDES_DEFAULT`):** Alineadas direcciones, enlaces de Google Maps y WhatsApp oficial `@OdontoSalud_LV` (`+58 412-8365687`) en ambas sedes (La Victoria y Colonia Tovar).
+- **`BookingFlow.tsx`:** Reemplazadas las lecturas estáticas de `SEDES_DISPONIBLES` por `sedesDisponibles` en vivo desde `useSede()` mediante `getSedeInfo`.
+- **`PortalReservaAdminCard.tsx`:** Plantillas de difusión WhatsApp sincronizadas en vivo con `#Data` (`nombre`, `direccion`, `whatsapp`), manteniendo `https://citas.odontosaludlv.com/#reserva?...&src=wa` por defecto y mostrando alerta visual si se activa `Modo Pruebas LAN`.
+- **`LandingView.tsx`:** Botón WhatsApp actualizado para solicitar orientación directa o disponibilidad en la sede seleccionada (`+58 412-8365687`) sin contradecir el botón principal **Agendar Cita Online**.
+
+### D. Infraestructura Activa en Cloudflare (Desplegada y Verificada)
+- **Worker API (`odontosalud-api`):** `https://odontosalud-api.raymondsigmapro.workers.dev` (D1 `odontosalud-db` `72646ac9-76fb-49bc-a14a-ec31d60630dc`, KV `CACHE` `57264b1ca24e454c93967b0bb9c3e384`, R2 `odontosalud-radiografias`, `[ai]` y `JWT_SECRET`).
+- **Cloudflare Pages:**
+  - `odontosalud-landing`: `https://930cc7c7.odontosalud-landing.pages.dev` (`https://odontosaludlavictoria.com` respondió `HTTP 200`; `odontosaludlv.com` redirige actualmente a `odontosaludlavictoria.com`).
+  - `odontosalud-citas`: `https://b3dfffa9.odontosalud-citas.pages.dev` (`https://citas.odontosaludlv.com` respondió `HTTP 200`).
+- **Pendiente diferido por decisión del usuario:** Publicar `app.odontosaludlv.com` para el sistema clínico interno (`Dashboard`, `Ficha`, `Agenda`, `Cobros`, `Data`, `SuperAdmin`) cuando se autorice.
+
+### Verificación Local Observada (`a70b84d`)
 - `npm run lint` (`tsc --noEmit`): exit `0`
 - `npm test` (`vitest run`): **2/2 archivos, 22/22 pruebas aprobadas**
-- `npm run build` (`tsc && vite build`): exit `0` (102 módulos en `9.23s`)
+- `npm run build` (`tsc && vite build`): exit `0` (103 módulos en `9.54s`)
 
 ---
 
-## 2. Archivos Clave Modificados / Nuevos
+## 2. Ajustes Requeridos en la **PC Potente** al Retomar
 
-- `src/server/index.ts`, `src/services/api.ts`, `src/types/clinical.ts`, `functions/api/[[path]].ts`
-- `src/utils/qrSvg.ts`, `src/utils/publicPortalUrl.ts`, `src/components/common/QrCodeSvg.tsx`
-- `src/App.tsx`, `src/components/booking/BookingFlow.tsx`, `src/components/dashboard/*`, `src/components/odontogram/OdontogramView.tsx`, `src/components/data/ControlDataView.tsx`
-- `tests/core-utils-and-api.test.ts`, `tests/phase0-security-and-finance.test.ts`
+1. **Git y Código (Automático con `"Inicio de sesión trabajo"`):**
+   - Al decir `"Inicio de sesión trabajo"`, el agente aplica automáticamente `pull.rebase=true`, `rebase.autoStash=true`, `fetch.prune=true`, `push.autoSetupRemote=true`, ejecuta `git fetch origin` y `git pull --rebase origin main`, y corre `npm install` si cambió `package-lock.json`.
+   - Para evitar bloqueos de terminal al hacer `git push` agéntico en Windows, asegurarse en PC Potente de tener GitHub CLI autenticado (`winget install --id GitHub.cli -e` → `gh auth login -h github.com -p https -w` → `gh auth setup-git`) si aún no se ha ejecutado ahí.
+2. **Skills, Reglas y Plugins Antigravity (`agy-config-sync`):**
+   - Ejecutar en PC Potente para bajar las skills/reglas actualizadas (incluyendo el plugin `cloudflare` recién actualizado):
+     ```powershell
+     & "$env:USERPROFILE\.gemini\config\sync-kit\sync-agy-config.ps1" -Action Sync
+     ```
+3. **Secretos Locales y Sesión Cloudflare (NO se suben a GitHub):**
+   - Verificar que exista `C:\Dev\SIGMA\OdontoSaludLV4.0\.dev.vars` en PC Potente con `JWT_SECRET` si se va a ejecutar `npm run dev:server` (`wrangler dev --local`). Si falta, copiarlo por vía segura desde `RYZEN7` (no por Git).
+   - Para desplegar a Cloudflare Pages/Workers desde la PC Potente, verificar sesión con `npx wrangler whoami` (si no está activa, ejecutar `npx wrangler login` en el perfil principal de Google con `raymondsigmapro@gmail.com`).
 
 ---
 
-## 3. Notas Operativas del Entorno (Para el Agente en el Próximo Turno)
+## 3. Exacto Paso 1 Para el Próximo Turno (PC Potente)
 
-1. La sincronización Git (`git fetch`, `git pull --rebase origin main`, ajustes `--local` de rebase/autostash y `npm install` ante cambios en `package-lock.json`) **la ejecuta automáticamente el agente** al recibir `"Inicio de sesión trabajo"` (`turno-trabajo/SKILL.md`), sin requerir pasos manuales del usuario.
-2. `npm run dev:server` ejecuta `wrangler dev src/server/index.ts --port 8787 --local`: en desarrollo local sin token remoto, Capa 2 retorna `AI_UNAVAILABLE` limpiamente y Capa 1 sigue operando en el navegador.
-
----
-
-## 4. Continuidad Funcional Sugerida (Desplegado en Cloudflare)
-
-1. **Producción Activa en Cloudflare (Landing + Citas + Backend Edge):**
-   - **Worker API:** `odontosalud-api` (`https://odontosalud-api.raymondsigmapro.workers.dev`, rutas `/api/*` en `odontosaludlv.com`, `www.odontosaludlv.com`, `citas.odontosaludlv.com`, `odontosaludlavictoria.com` y `www.odontosaludlavictoria.com`) conectado a `odontosalud-db` (`72646ac9-76fb-49bc-a14a-ec31d60630dc`), KV `odontosalud-api-CACHE` (`57264b1ca24e454c93967b0bb9c3e384`), R2 `odontosalud-radiografias`, `[ai]` y secreto `JWT_SECRET`.
-   - **Landing Pública:** `odontosalud-landing` (`https://odontosaludlv.com` / `https://odontosaludlavictoria.com`), sin enlace `Acceso Clínico`, sin BCV ni Rx/RVG, conectada en vivo con `#Data`.
-   - **Portal de Reservas `#reserva`:** `odontosalud-citas` (`https://citas.odontosaludlv.com`), reparado bucle de validación por cédula y validado registro nuevo en D1.
-2. **Siguiente Fase (Diferida hasta indicación del usuario):**
-   - Publicar `app.odontosaludlv.com` para el sistema clínico interno (`Dashboard`, `Ficha`, `Agenda`, `Cobros`, `Data`, `SuperAdmin`) cuando se decida habilitarlo en la nube.
+1. Decir `"Inicio de sesión trabajo"` en el workspace `C:\Dev\SIGMA\OdontoSaludLV4.0` para sincronizar repositorio, leer este `HANDOFF.md` y actualizar `agy-config-sync`.
+2. Verificar `.dev.vars`, `gh auth status` y `npx wrangler whoami` en la PC Potente antes de editar o desplegar.
+3. Si se decide habilitar el acceso clínico en producción, planificar y desplegar el subdominio `app.odontosaludlv.com` y revisar estado de DNS/certificado de `odontosaludlv.com` vs `odontosaludlavictoria.com`.
