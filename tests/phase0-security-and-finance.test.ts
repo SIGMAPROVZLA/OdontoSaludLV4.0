@@ -16,6 +16,8 @@ import {
   isCitasHost,
   isLandingHost,
   isLocalOrLanHost,
+  resolveGoogleMapsEmbedUrl,
+  resolveGoogleMapsExternalUrl,
 } from '../src/utils/publicPortalUrl';
 
 type PreparedCall = {
@@ -712,6 +714,33 @@ describe('Fase 0: Seguridad Edge, RBAC, CORS, R2 y Blindaje Financiero', () => {
     expect(buildPublicBookingUrl({ sede: 'victoria', src: 'wa' })).toBe(
       'https://citas.odontosaludlv.com/#reserva?sede=victoria&src=wa'
     );
+    expect(
+      resolveGoogleMapsExternalUrl({
+        nombre: 'OdontoSalud La Victoria',
+        direccion: 'C. C. Márquez del Toro, Local 18',
+        ciudad: 'La Victoria',
+        estadoVzla: 'Aragua',
+        googleMapsUrl: 'https://maps.google.com/?q=10.2269,-67.3388',
+      })
+    ).toBe('https://maps.google.com/?q=10.2269,-67.3388');
+    expect(
+      resolveGoogleMapsEmbedUrl({
+        nombre: 'OdontoSalud Colonia Tovar',
+        direccion: 'C.C. San Martín de Tours, Local 7',
+        ciudad: 'Colonia Tovar',
+        estadoVzla: 'Aragua',
+        googleMapsUrl: 'https://maps.app.goo.gl/EbW9483yJdGhZN576',
+      })
+    ).toContain('output=embed');
+    expect(
+      resolveGoogleMapsEmbedUrl({
+        nombre: 'OdontoSalud Colonia Tovar',
+        direccion: 'C.C. San Martín de Tours, Local 7',
+        ciudad: 'Colonia Tovar',
+        estadoVzla: 'Aragua',
+        googleMapsUrl: 'https://maps.app.goo.gl/EbW9483yJdGhZN576',
+      })
+    ).toContain('San%20Mart%C3%ADn%20de%20Tours');
 
     // 2) QR SVG local sin dependencias externas (URL + payload completo UTF-8)
     const matrixUrl = generateQrMatrix('https://citas.odontosaludlv.com/#reserva?sede=victoria&src=wa');

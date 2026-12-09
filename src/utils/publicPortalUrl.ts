@@ -1,4 +1,4 @@
-import { SedeId } from '../types/clinical';
+import { SedeId, SedeInfo } from '../types/clinical';
 
 export const DEFAULT_PUBLIC_PORTAL_URL = 'https://citas.odontosaludlv.com';
 export const DEFAULT_APP_PORTAL_URL = 'https://app.odontosaludlv.com';
@@ -100,6 +100,48 @@ export function buildAppLoginHref(): string {
     }
   }
   return `${baseApp}/#login`;
+}
+
+export function resolveGoogleMapsExternalUrl(
+  sede: Pick<SedeInfo, 'nombre' | 'direccion' | 'ciudad' | 'estadoVzla' | 'googleMapsUrl'>
+): string {
+  const custom = (sede.googleMapsUrl || '').trim();
+  if (/^https?:\/\//i.test(custom)) {
+    return custom;
+  }
+  const query = [sede.nombre, sede.direccion, sede.ciudad, sede.estadoVzla]
+    .filter(Boolean)
+    .join(', ');
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`;
+}
+
+export function resolveGoogleMapsEmbedUrl(
+  sede: Pick<SedeInfo, 'nombre' | 'direccion' | 'ciudad' | 'estadoVzla' | 'googleMapsUrl'>
+): string {
+  const rawUrl = (sede.googleMapsUrl || '').trim();
+  if (rawUrl && (/output=embed/i.test(rawUrl) || /\/maps\/embed/i.test(rawUrl))) {
+    return rawUrl;
+  }
+
+  // Extraer coordenadas exactas si vienen en googleMapsUrl desde Data (@lat,lng o q=lat,lng)
+  const coordsMatch = rawUrl.match(/(?:@|[?&]q=)(-?\d{1,3}\.\d+,\s*-?\d{1,3}\.\d+)/);
+  if (coordsMatch?.[1]) {
+    const coords = coordsMatch[1].replace(/\s+/g, '');
+    return `https://maps.google.com/maps?q=${encodeURIComponent(coords)}&hl=es&z=17&output=embed`;
+  }
+
+  // Si hay dirección explícita en Data, usarla como ubicación confiable embebible (shortlinks maps.app.goo.gl bloquean iframe)
+  const direccionQuery = [sede.direccion, sede.ciudad, sede.estadoVzla]
+    .map((s) => (s || '').trim())
+    .filter(Boolean)
+    .join(', ');
+
+  if (direccionQuery) {
+    return `https://maps.google.com/maps?q=${encodeURIComponent(direccionQuery)}&hl=es&z=16&output=embed`;
+  }
+
+  const fallbackQuery = [sede.nombre, sede.ciudad].filter(Boolean).join(', ') || 'OdontoSalud La Victoria';
+  return `https://maps.google.com/maps?q=${encodeURIComponent(fallbackQuery)}&hl=es&z=16&output=embed`;
 }
 
 export interface BookingDeepLinkParams {

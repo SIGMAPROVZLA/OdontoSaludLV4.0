@@ -156,7 +156,7 @@ export const AppContent: React.FC = () => {
         {activeTab === 'dashboard' && <DashboardView onNavigateTab={setActiveTab} />}
         {activeTab === 'coordinacion' && <AppointmentCoordinationView onNavigateTab={setActiveTab} />}
         {activeTab === 'reserva' && <BookingFlow onBack={() => setActiveTab('dashboard')} onNavigateTab={setActiveTab} />}
-        {activeTab === 'landing' && <LandingView onNavigateTab={setActiveTab} />}
+        {activeTab === 'landing' && <LandingView />}
         {activeTab === 'odontograma' && <OdontogramView onNavigateTab={setActiveTab} />}
         {activeTab === 'agenda' && <AgendaView onNavigateTab={setActiveTab} />}
         {activeTab === 'cobros' && <BillingView />}
@@ -171,7 +171,7 @@ export const AppContent: React.FC = () => {
   if (activeTab === 'landing') {
     return (
       <Suspense fallback={<ViewFallback />}>
-        <LandingView onNavigateTab={setActiveTab} />
+        <LandingView />
       </Suspense>
     );
   }

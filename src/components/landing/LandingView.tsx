@@ -9,15 +9,10 @@ import {
 } from '../../hooks/useOdontologos';
 import { OdontologoItem, SedeId, TratamientoItem } from '../../types/clinical';
 import {
-  buildAppLoginHref,
   buildLandingBookingHref,
-  isLocalOrLanHost,
+  resolveGoogleMapsEmbedUrl,
+  resolveGoogleMapsExternalUrl,
 } from '../../utils/publicPortalUrl';
-import { TabId } from '../layout/BottomNavigation';
-
-interface LandingViewProps {
-  onNavigateTab?: (tab: TabId) => void;
-}
 
 // Respaldo sincronizado exactamente con la tabla catalogo_tratamientos de Data (app.odontosaludlv.com)
 const FALLBACK_TRATAMIENTOS: TratamientoItem[] = [
@@ -234,8 +229,8 @@ function loadLocalDataOdontologos(): OdontologoItem[] {
   return normalizarListaOdontologos(INITIAL_ODONTOLOGOS);
 }
 
-export const LandingView: React.FC<LandingViewProps> = ({ onNavigateTab }) => {
-  const { sedesDisponibles, sedeId, cambiarSede } = useSede();
+export const LandingView: React.FC = () => {
+  const { sedesDisponibles, sedeId, cambiarSede, recargarConfigSedes } = useSede();
 
   const [sedeActivaLanding, setSedeActivaLanding] = useState<SedeId>(sedeId || 'victoria');
   const [odontologos, setOdontologos] = useState<OdontologoItem[]>(loadLocalDataOdontologos);
@@ -271,16 +266,20 @@ export const LandingView: React.FC<LandingViewProps> = ({ onNavigateTab }) => {
     };
 
     syncFromApi();
+    recargarConfigSedes();
     const onDataUpdated = () => {
       setOdontologos(loadLocalDataOdontologos());
       setTratamientos(loadLocalDataTratamientos());
+      recargarConfigSedes();
     };
     window.addEventListener('odontosalud_data_updated', onDataUpdated);
+    window.addEventListener('storage', onDataUpdated);
     return () => {
       mounted = false;
       window.removeEventListener('odontosalud_data_updated', onDataUpdated);
+      window.removeEventListener('storage', onDataUpdated);
     };
-  }, []);
+  }, [recargarConfigSedes]);
 
   const sedeVictoria = sedesDisponibles.victoria;
   const sedeTovar = sedesDisponibles.tovar;
@@ -336,13 +335,10 @@ export const LandingView: React.FC<LandingViewProps> = ({ onNavigateTab }) => {
     src: 'landing',
   });
 
-  const appLoginHref = buildAppLoginHref();
-  const isLocalPreview = typeof window !== 'undefined' && isLocalOrLanHost(window.location.hostname);
-
-  const mapsEmbedUrl =
-    sedeActivaLanding === 'tovar'
-      ? 'https://maps.google.com/maps?q=Colonia+Tovar+C.C.+San+Martin+de+Tours&hl=es&z=16&output=embed'
-      : 'https://maps.google.com/maps?q=10.2269551,-67.3388154(OdontoSalud+La+Victoria)&hl=es&z=17&output=embed';
+  const mapsExternalUrl = resolveGoogleMapsExternalUrl(sedeSeleccionada);
+  const mapsEmbedUrl = resolveGoogleMapsEmbedUrl(sedeSeleccionada);
+  const victoriaMapsUrl = resolveGoogleMapsExternalUrl(sedeVictoria);
+  const tovarMapsUrl = resolveGoogleMapsExternalUrl(sedeTovar);
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] text-[#0F172A] font-sans antialiased">
@@ -1084,11 +1080,7 @@ export const LandingView: React.FC<LandingViewProps> = ({ onNavigateTab }) => {
                   Agendar en {sedeSeleccionada.ciudad}
                 </a>
                 <a
-                  href={
-                    sedeActivaLanding === 'tovar'
-                      ? 'https://maps.app.goo.gl/EbW9483yJdGhZN576'
-                      : 'https://maps.app.goo.gl/qNtj5RLFytiu91it7'
-                  }
+                  href={mapsExternalUrl}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="py-3 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-[#0F172A] font-bold text-xs text-center transition-colors"
@@ -1152,20 +1144,20 @@ export const LandingView: React.FC<LandingViewProps> = ({ onNavigateTab }) => {
 
                 <div className="flex flex-wrap gap-2 text-xs font-bold">
                   <a
-                    href="https://maps.app.goo.gl/qNtj5RLFytiu91it7"
+                    href={victoriaMapsUrl}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="px-3.5 py-2 rounded-xl border border-slate-300 text-slate-800 hover:bg-slate-50"
                   >
-                    Reseñas La Victoria ↗
+                    Ubicación La Victoria (Maps) ↗
                   </a>
                   <a
-                    href="https://maps.app.goo.gl/EbW9483yJdGhZN576"
+                    href={tovarMapsUrl}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="px-3.5 py-2 rounded-xl border border-slate-300 text-slate-800 hover:bg-slate-50"
                   >
-                    Reseñas Colonia Tovar ↗
+                    Ubicación Colonia Tovar (Maps) ↗
                   </a>
                 </div>
               </div>
@@ -1294,7 +1286,7 @@ export const LandingView: React.FC<LandingViewProps> = ({ onNavigateTab }) => {
       </main>
 
       {/* =====================================================================
-          FOOTER INSTITUCIONAL (ACCESO CLÍNICO EN app.odontosaludlv.com/#login)
+          FOOTER INSTITUCIONAL (SOLO CANALES PÚBLICOS PARA LANZAMIENTO LANDING)
          ===================================================================== */}
       <footer className="bg-white border-t border-slate-200 py-8">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-xs text-slate-600">
@@ -1320,22 +1312,12 @@ export const LandingView: React.FC<LandingViewProps> = ({ onNavigateTab }) => {
                 Instagram
               </a>
             )}
+            <a href={mapsExternalUrl} target="_blank" rel="noopener noreferrer" className="hover:text-teal-800">
+              Google Maps ({sedeSeleccionada.ciudad})
+            </a>
             <a href={bookingUrlPrincipal} className="text-teal-800 hover:underline">
               Portal de Citas
             </a>
-            {isLocalPreview && onNavigateTab ? (
-              <button
-                type="button"
-                onClick={() => onNavigateTab('login')}
-                className="text-slate-500 hover:text-[#0F172A] cursor-pointer"
-              >
-                Acceso Clínico
-              </button>
-            ) : (
-              <a href={appLoginHref} className="text-slate-500 hover:text-[#0F172A]">
-                Acceso Clínico
-              </a>
-            )}
           </div>
         </div>
       </footer>
