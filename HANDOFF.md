@@ -44,11 +44,11 @@ Se consolidaron los bloques previos **Fase 0 + Bloques A, B y C + OCR de 2 Capas
 
 ---
 
-## 4. Continuidad Funcional Sugerida (En Curso)
+## 4. Continuidad Funcional Sugerida (Desplegado en Cloudflare)
 
-1. **Separación de Subdominios & Landing Page v2 (`LandingView.tsx`):**
-   - `odontosaludlv.com`: Landing Page pública conectada en vivo con `#Data` (tarjetas desplegables de tratamientos con tarifas de `catalogo_tratamientos`, odontólogos con foto de `#Data` y matriz animada de horarios), sin BCV ni Rx/RVG.
-   - `citas.odontosaludlv.com/#reserva`: Portal público de reservas de pacientes.
-   - `app.odontosaludlv.com/#login`: Aplicación clínica interna y acceso del personal.
-2. **Despliegue Cloudflare Planificado (Listo para Ejecución):**
-   - Actualizar `wrangler.toml` (`DB: 72646ac9-76fb-49bc-a14a-ec31d60630dc`, `CACHE: 57264b1ca24e454c93967b0bb9c3e384`), crear R2 `odontosalud-radiografias`, desplegar `odontosalud-api` + migraciones D1 y publicar Pages en `odontosaludlv.com`, `citas.odontosaludlv.com` y `app.odontosaludlv.com`.
+1. **Producción Activa en Cloudflare (Landing + Citas + Backend Edge):**
+   - **Worker API:** `odontosalud-api` (`https://odontosalud-api.raymondsigmapro.workers.dev`, rutas `/api/*` en `odontosaludlv.com`, `www.odontosaludlv.com`, `citas.odontosaludlv.com`, `odontosaludlavictoria.com` y `www.odontosaludlavictoria.com`) conectado a `odontosalud-db` (`72646ac9-76fb-49bc-a14a-ec31d60630dc`), KV `odontosalud-api-CACHE` (`57264b1ca24e454c93967b0bb9c3e384`), R2 `odontosalud-radiografias`, `[ai]` y secreto `JWT_SECRET`.
+   - **Landing Pública:** `odontosalud-landing` (`https://odontosaludlv.com` / `https://odontosaludlavictoria.com`), sin enlace `Acceso Clínico`, sin BCV ni Rx/RVG, conectada en vivo con `#Data`.
+   - **Portal de Reservas `#reserva`:** `odontosalud-citas` (`https://citas.odontosaludlv.com`), reparado bucle de validación por cédula y validado registro nuevo en D1.
+2. **Siguiente Fase (Diferida hasta indicación del usuario):**
+   - Publicar `app.odontosaludlv.com` para el sistema clínico interno (`Dashboard`, `Ficha`, `Agenda`, `Cobros`, `Data`, `SuperAdmin`) cuando se decida habilitarlo en la nube.
