@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useSede } from '../../context/SedeContext';
 import { SedeId } from '../../types/clinical';
 import { buildPublicBookingUrl, isLocalOrLanHost } from '../../utils/publicPortalUrl';
@@ -9,7 +9,7 @@ interface PortalReservaAdminCardProps {
 }
 
 export const PortalReservaAdminCard: React.FC<PortalReservaAdminCardProps> = ({ className = '' }) => {
-  const { sedeId } = useSede();
+  const { sedeId, sedesDisponibles } = useSede();
   const isLocalHost = useMemo(() => isLocalOrLanHost(), []);
 
   // Sede objetivo seleccionada para la difusión del portal
@@ -32,32 +32,43 @@ export const PortalReservaAdminCard: React.FC<PortalReservaAdminCardProps> = ({ 
     });
   }, [targetSede, usarEnlaceLocal]);
 
-  // Plantilla predeterminada según la sede
-  const getPlantillaPredeterminada = (sede: SedeId | 'todas', url: string): string => {
-    const sedeTexto =
-      sede === 'victoria'
-        ? 'Sede La Victoria (C.C. Márquez del Toro)'
-        : sede === 'tovar'
-        ? 'Sede La Colonia Tovar (C.C. San Martín de Tours)'
-        : 'Sedes La Victoria y Colonia Tovar';
+  // Plantilla predeterminada sincronizada con #Data (nombre, dirección y WhatsApp oficial)
+  const getPlantillaPredeterminada = useCallback(
+    (sede: SedeId | 'todas', url: string): string => {
+      const whatsappOficial =
+        sedesDisponibles.victoria?.whatsapp || sedesDisponibles.victoria?.telefono || '+58 412-8365687';
 
-    return (
-      `🦷 *ODONTOSALUD - RESERVA TU CITA ODONTOLÓGICA EN LÍNEA*\n\n` +
-      `¡Hola! Te compartimos el portal oficial para agendar tu consulta y tratamiento dental en ${sedeTexto} sin intermediarios:\n\n` +
-      `👉 *Ingresa y reserva aquí:* ${url}\n\n` +
-      `✨ *Elige tu odontólogo favorito, procedimiento y turno en menos de 2 minutos.* Al finalizar recibirás tu Comprobante Digital con Código QR para recepción inmediata.`
-    );
-  };
+      if (sede === 'todas') {
+        return (
+          `🦷 *ODONTOSALUD — RESERVA TU CITA ODONTOLÓGICA EN LÍNEA*\n\n` +
+          `¡Hola! Te compartimos el portal oficial para agendar tu consulta y tratamiento dental en *${sedesDisponibles.victoria.nombre}* o *${sedesDisponibles.tovar.nombre}* sin intermediarios:\n\n` +
+          `👉 *Ingresa y reserva aquí:* ${url}\n\n` +
+          `✨ *Elige tu sede, odontólogo favorito, procedimiento y turno en menos de 2 minutos.* Al finalizar recibirás tu Comprobante Digital con Código QR para recepción inmediata.\n\n` +
+          `📲 *Atención directa:* ${whatsappOficial}`
+        );
+      }
+
+      const info = sedesDisponibles[sede] ?? sedesDisponibles.victoria;
+      return (
+        `🦷 *ODONTOSALUD — RESERVA TU CITA ODONTOLÓGICA EN LÍNEA*\n\n` +
+        `¡Hola! Te compartimos el portal oficial para agendar tu consulta y tratamiento dental en *${info.nombre}* (${info.direccion}) sin intermediarios:\n\n` +
+        `👉 *Ingresa y reserva aquí:* ${url}\n\n` +
+        `✨ *Elige tu odontólogo favorito, procedimiento y turno en menos de 2 minutos.* Al finalizar recibirás tu Comprobante Digital con Código QR para recepción inmediata.\n\n` +
+        `📲 *Atención directa:* ${info.whatsapp || info.telefono || whatsappOficial}`
+      );
+    },
+    [sedesDisponibles]
+  );
 
   // Mensaje editable por el odontólogo o recepcionista
   const [mensajePersonalizado, setMensajePersonalizado] = useState<string>(() =>
     getPlantillaPredeterminada(targetSede, urlReserva)
   );
 
-  // Al cambiar la sede objetivo, actualizar el enlace dentro del mensaje manteniendo la coherencia
+  // Al cambiar la sede objetivo, datos de #Data o URL, actualizar el mensaje manteniendo coherencia
   useEffect(() => {
     setMensajePersonalizado(getPlantillaPredeterminada(targetSede, urlReserva));
-  }, [targetSede, urlReserva]);
+  }, [targetSede, urlReserva, getPlantillaPredeterminada]);
 
   // Restablecer el mensaje a su plantilla base
   const handleRestablecerMensaje = () => {
@@ -222,6 +233,12 @@ export const PortalReservaAdminCard: React.FC<PortalReservaAdminCardProps> = ({ 
             </button>
           </div>
         </div>
+        {usarEnlaceLocal && (
+          <div className="px-2.5 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-[10px] font-semibold flex items-center gap-1.5">
+            <span className="material-symbols-outlined text-[14px] text-amber-700 shrink-0">warning</span>
+            <span>Enlace de red local (LAN) activo solo para pruebas internas; desactívalo antes de compartir con pacientes externos.</span>
+          </div>
+        )}
       </div>
 
       {/* Visualizador Desplegable del Código QR Oficial (100% SVG Local) */}
@@ -233,7 +250,9 @@ export const PortalReservaAdminCard: React.FC<PortalReservaAdminCardProps> = ({ 
               Código QR para Pantalla o Mostrador
             </span>
             <span className="text-[9px] font-mono text-secondary">
-              {targetSede === 'victoria' ? 'Sede La Victoria' : targetSede === 'tovar' ? 'Sede Colonia Tovar' : 'Red General'}
+              {targetSede === 'todas'
+                ? 'Red General'
+                : sedesDisponibles[targetSede]?.nombre || 'Red General'}
             </span>
           </div>
 

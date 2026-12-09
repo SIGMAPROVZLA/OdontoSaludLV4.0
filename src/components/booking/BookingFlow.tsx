@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { useSede, SEDES_DISPONIBLES } from '../../context/SedeContext';
+import { useSede } from '../../context/SedeContext';
 import { ApiClient } from '../../services/api';
 import { TabId } from '../layout/BottomNavigation';
 import {
@@ -246,7 +246,8 @@ const cleanAvatar = (rawAvatar?: string, nombre: string = '', box: number = 1): 
 };
 
 export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab }) => {
-  const { sedeActiva, sedeId, cambiarSede } = useSede();
+  const { sedeActiva, sedeId, sedesDisponibles, cambiarSede } = useSede();
+  const getSedeInfo = (id?: SedeId | null) => (id ? sedesDisponibles[id] ?? sedeActiva : sedeActiva);
   const isStaffSession = Boolean(getAuthToken() && getActiveSessionUser());
   const deepLink = useMemo(() => parseBookingDeepLink(), []);
   const [hpWebsite, setHpWebsite] = useState<string>('');
@@ -296,7 +297,7 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
   const [resumenCopiado, setResumenCopiado] = useState<boolean>(false);
 
   const copiarResumenCita = async () => {
-    const sedeFinal = selectedSedeId ? SEDES_DISPONIBLES[selectedSedeId] : sedeActiva;
+    const sedeFinal = getSedeInfo(selectedSedeId);
     const portalUrl = buildPublicBookingUrl({
       sede: (selectedSedeId || sedeId || 'victoria') as SedeId,
     });
@@ -1222,7 +1223,7 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
     const matchingDay = getSemana6Dias().find(
       (d) => d.fullString === fechaNorm || d.isoDate === fechaNorm
     );
-    const totalBoxesSede = SEDES_DISPONIBLES[sedeEfectiva]?.totalBoxes || 2;
+    const totalBoxesSede = sedesDisponibles[sedeEfectiva]?.totalBoxes || 2;
     const doctorName = (selectedDoctor?.nombre || '').trim().toLowerCase();
 
     const activasEnBloque = dataCitas.filter((c) => {
@@ -1389,7 +1390,7 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
   };
 
   const compartirPorWhatsApp = () => {
-    const sedeFinal = selectedSedeId ? SEDES_DISPONIBLES[selectedSedeId] : sedeActiva;
+    const sedeFinal = getSedeInfo(selectedSedeId);
     const textoCondicion =
       selectedCondicionId !== 'ninguna' && condicionSeleccionada
         ? `\n⚠️ *Condición Anamnesis:* [${condicionSeleccionada.codigoCie}] ${condicionSeleccionada.nombre}`
@@ -1411,8 +1412,8 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
   };
 
   const abrirWhatsAppConfirmacion = () => {
-    const sedeFinal = selectedSedeId ? SEDES_DISPONIBLES[selectedSedeId] : sedeActiva;
-    const cleanPhone = sedeFinal.whatsapp.replace(/[^0-9]/g, '');
+    const sedeFinal = getSedeInfo(selectedSedeId);
+    const cleanPhone = (sedeFinal.whatsapp || sedeFinal.telefono || '+58 412-8365687').replace(/[^0-9]/g, '');
     const textoCondicion =
       selectedCondicionId !== 'ninguna' && condicionSeleccionada
         ? `\n⚠️ *Antecedente / Patología:* [${condicionSeleccionada.codigoCie}] ${condicionSeleccionada.nombre}`
@@ -1935,10 +1936,10 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
                 <div className="min-w-0 flex-1">
                   <span className="text-[10px] font-bold uppercase tracking-wider text-secondary block">Sede OdontoSalud</span>
                   <span className="text-xs sm:text-sm font-bold text-dental-deep-navy leading-snug block">
-                    {selectedSedeId ? SEDES_DISPONIBLES[selectedSedeId].nombre : sedeActiva.nombre}
+                    {getSedeInfo(selectedSedeId).nombre}
                   </span>
                   <span className="text-[10px] text-secondary block">
-                    {selectedSedeId ? SEDES_DISPONIBLES[selectedSedeId].direccion : sedeActiva.direccion}
+                    {getSedeInfo(selectedSedeId).direccion}
                   </span>
                 </div>
               </div>
@@ -1994,7 +1995,7 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
             </div>
 
             <p className="text-[11px] text-secondary leading-relaxed px-2 text-center">
-              Recepción central de <strong className="text-dental-deep-navy font-semibold">{selectedSedeId ? SEDES_DISPONIBLES[selectedSedeId].nombre : sedeActiva.nombre}</strong> reservará tu Box clínico de forma inmediata.
+              Recepción central de <strong className="text-dental-deep-navy font-semibold">{getSedeInfo(selectedSedeId).nombre}</strong> reservará tu Box clínico de forma inmediata.
             </p>
 
             <div className="w-full flex flex-col gap-2 pt-1">
@@ -2108,7 +2109,7 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
               Reserva tu Cita Odontológica
             </h1>
             <p className="text-xs text-secondary mt-0.5 truncate">
-              {selectedSedeId ? SEDES_DISPONIBLES[selectedSedeId].nombre : sedeActiva.nombre} • Dra. María Alejandra Domínguez y equipo
+              {getSedeInfo(selectedSedeId).nombre} • Dra. María Alejandra Domínguez y equipo
             </p>
           </div>
         </div>

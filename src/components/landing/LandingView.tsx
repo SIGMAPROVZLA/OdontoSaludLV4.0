@@ -327,7 +327,7 @@ export const LandingView: React.FC = () => {
   const whatsappUrl = `https://wa.me/${formatPhoneDigits(
     sedeSeleccionada.whatsapp || sedeSeleccionada.telefono
   )}?text=${encodeURIComponent(
-    `Hola OdontoSalud (${sedeSeleccionada.ciudad}), vengo desde la web y deseo información para agendar una consulta.`
+    `¡Hola OdontoSalud (${sedeSeleccionada.nombre})! Vengo desde la web oficial y deseo orientación directa o consultar disponibilidad en esta sede.`
   )}`;
 
   const bookingUrlPrincipal = buildLandingBookingHref({
