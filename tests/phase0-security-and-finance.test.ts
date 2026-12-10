@@ -853,4 +853,50 @@ describe('Fase 0: Seguridad Edge, RBAC, CORS, R2 y Blindaje Financiero', () => {
     }
     expect(lastStatus).toBe(429);
   });
+
+  it('revoca directorio público /api/auth/profiles, bloquea login fuera de Venezuela (VE) e incluye cabeceras seguras', async () => {
+    const { env } = createMockEnv({
+      dbHandler: () => ({ first: null, all: [] }),
+    });
+
+    // 1) /api/auth/profiles requiere autenticación admin (no expone cédulas/nombres públicos)
+    const rProfilesAnon = await app.request('/api/auth/profiles', { method: 'GET' }, env);
+    expect(rProfilesAnon.status).toBe(401);
+    expect(rProfilesAnon.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(rProfilesAnon.headers.get('x-frame-options')).toBe('DENY');
+
+    // 2) Bloqueo geográfico fuera de Venezuela (cf-ipcountry != VE)
+    const rGeoBlock = await app.request(
+      '/api/auth/login',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'cf-connecting-ip': '198.51.100.42',
+          'cf-ipcountry': 'US',
+        },
+        body: JSON.stringify({ identificador: 'V-16482910', pin: '1911' }),
+      },
+      env
+    );
+    expect(rGeoBlock.status).toBe(403);
+    const geoJson = (await rGeoBlock.json()) as { code?: string };
+    expect(geoJson.code).toBe('GEO_BLOCKED_OUTSIDE_VE');
+
+    // 3) Desde Venezuela (VE), llega a validación de credenciales (401 si usuario no existe, sin enumeración)
+    const rVe = await app.request(
+      '/api/auth/login',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'cf-connecting-ip': '190.202.10.15',
+          'cf-ipcountry': 'VE',
+        },
+        body: JSON.stringify({ identificador: 'V-99999999', pin: '1234' }),
+      },
+      env
+    );
+    expect(rVe.status).toBe(401);
+  });
 });

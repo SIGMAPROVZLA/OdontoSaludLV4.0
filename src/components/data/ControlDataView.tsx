@@ -836,6 +836,17 @@ export const ControlDataView: React.FC = () => {
     setTimeout(() => setToast(null), 3200);
   };
 
+  // Persiste en D1 y avisa si falla (evita creer que se guardó cuando solo quedó en caché local)
+  const guardarOdontologoEnD1 = async (item: OdontologoItem, okMsg: string) => {
+    const res = await ApiClient.guardarOdontologo(item);
+    if (res?.success === false) {
+      showToast(`⚠️ No se guardó en el servidor: ${res.error || 'error de conexión'}. Inicia sesión y reintenta.`);
+      return false;
+    }
+    showToast(okMsg);
+    return true;
+  };
+
   // Sincronización con Cloudflare D1 al montar
   useEffect(() => {
     cargarCierresDiarios();
@@ -1070,8 +1081,8 @@ export const ControlDataView: React.FC = () => {
       setOdoDiasVictoria(nuevosVic);
       setOdoDiasTovar(nuevosTov);
     }
-    await ApiClient.guardarOdontologo(actualizado);
-    showToast(
+    await guardarOdontologoEnD1(
+      actualizado,
       `📅 Disponibilidad actualizada: ${o.nombres} (${
         sedeTarget === 'victoria' ? 'La Victoria' : 'Colonia Tovar'
       })`
@@ -1193,13 +1204,16 @@ export const ControlDataView: React.FC = () => {
 
     if (editOdoId) {
       setOdontologos((prev) => prev.map((item) => (item.id === editOdoId ? nuevo : item)));
-      showToast(`✅ Datos y disponibilidad por sede de ${nuevo.nombres} actualizados.`);
     } else {
       setOdontologos((prev) => [nuevo, ...prev]);
-      showToast(`🦷 Odontólogo(a) ${nuevo.nombres} confirmado(a) en plantilla.`);
     }
 
-    await ApiClient.guardarOdontologo(nuevo);
+    await guardarOdontologoEnD1(
+      nuevo,
+      editOdoId
+        ? `✅ Datos y disponibilidad por sede de ${nuevo.nombres} actualizados.`
+        : `🦷 Odontólogo(a) ${nuevo.nombres} confirmado(a) en plantilla.`
+    );
     emitSessionUpdated(getActiveSessionUser()?.id || null);
     limpiarFormOdontologo();
     setShowOdoForm(false);
@@ -1220,8 +1234,7 @@ export const ControlDataView: React.FC = () => {
       o.estado === 'activo' ? 'en_guardia' : o.estado === 'en_guardia' ? 'descanso' : 'activo';
     const actualizado = { ...o, estado: nextEstado };
     setOdontologos((prev) => prev.map((item) => (item.id === o.id ? actualizado : item)));
-    await ApiClient.guardarOdontologo(actualizado);
-    showToast(`🔄 Estado de ${o.nombres}: ${nextEstado.toUpperCase()}`);
+    await guardarOdontologoEnD1(actualizado, `🔄 Estado de ${o.nombres}: ${nextEstado.toUpperCase()}`);
   };
 
   // =========================================================================

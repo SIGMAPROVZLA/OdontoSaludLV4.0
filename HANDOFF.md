@@ -1,44 +1,47 @@
 # HANDOFF — OdontoSaludLV 4.0
 
 - **Fecha de cierre:** 2026-12-10
-- **Equipo de origen:** `DESKTOP-9EVGGH2`
+- **Equipo de origen:** `DESKTOP-9EVGGH2` (consolidado desde sesión activa)
 - **Rama activa:** `main` (sincronizada con `origin/main` en `https://github.com/SIGMAPROVZLA/OdontoSaludLV4.0.git`)
 
 ---
 
 ## 1. Qué Quedó Completado y Verificado en esta Sesión
 
-### A. Portal de Citas `#reserva` (`src/components/booking/BookingFlow.tsx` & `src/utils/bookingValidation.ts`)
-1. **Corrección del salto lógico Sede → Odontólogas:**
-   - Se eliminó la condición `deepLink.sede ? 'doctor' : 'sede'` al cerrar el modal de cédula (paciente registrado / nuevo) y al finalizar. Ahora siempre pasa por `'sede'` para que el paciente confirme o cambie su sede.
-2. **Validación estricta de formato y completitud en Paciente Nuevo:**
-   - Creada la función pura [`validateNuevoPacienteForm`](src/utils/bookingValidation.ts) (cédula `6–9` dígitos en `V/E/J/G` o `5–14` alfanuméricos en `P`, mínimo 2 palabras en nombres, sexo, fecha de nacimiento obligatoria `>= 1905` y no futura, teléfono `10–15` dígitos, email válido si se ingresa).
-   - Errores inline por campo y botón de registro bloqueado hasta completar formato válido.
-3. **Paso 5 simplificado + Ventana Flotante de Resumen + Pase QR:**
-   - El Paso 5 (`openStep === 'patient'`) ya no repite los inputs de datos personales; muestra únicamente la **Tarjeta de Foto de Perfil** y la **Tarjeta Visual de Condición Médica / Anamnesis** (semáforo Verde / Ámbar / Rojo).
-   - Al pulsar *"Ver Resumen y Confirmar Cita"* se abre una **ventana flotante de Resumen** con dos botones: **`Modificar`** (vuelve editable el resumen en el mismo modal) y **`Confirmar Cita`** (guarda en D1 y abre la vista de Formulario Completado).
-   - En la vista de Formulario Completado con QR se agregaron los botones **`Guardar en dispositivo`** (descarga PNG generado en Canvas cliente) y **`Compartir`** (Web Share API con fallback a WhatsApp).
+### A. Landing Pública (`odontosaludlavictoria.com`) & SEO / PageSpeed
+- **Mapa Google Business con Pin (`src/utils/publicPortalUrl.ts`, `src/components/landing/LandingView.tsx`):**
+  - Shortlinks de `#Data` (`8UWpxQeaDif2vGGu5` y `nD8Q8uNAg2dx946s5`) resueltos a su `cid=` exacto de Google Business (`6186258510291259307` y `15520429294063616540`), con carga diferida bajo demanda (*"Cargar Mapa Interactivo"*) para evitar ~4 MB en el render inicial.
+- **Horarios de Odontólogas y Contraste WCAG AA (`LandingView.tsx`, `src/hooks/useOdontologos.ts`):**
+  - Sincronizados con D1 (`no-store`), mostrando días completos (`LUN`–`SÁB`), rango horario real por turno/sede, contraste corregido (`text-slate-600`, `bg-emerald-700`) y eliminada URL 404 de Unsplash.
+- **SEO, Bot Fight Mode y Descubrimiento Agéntico:**
+  - Publicados `public/robots.txt`, `public/sitemap.xml`, `public/llms.txt`, `public/.well-known/ard.json` (`entries`), `public/_headers` (`Cache-Control` inmutable) y JSON-LD `Dentist` en `index.html`.
+  - Fuentes de Google cargadas de forma asíncrona (`media="print" onload`) y `LandingView` importado de forma directa en `src/App.tsx` (manteniendo `lazy()` en módulos clínicos privados).
+  - `Bot Fight Mode` activado en Cloudflare para `odontosaludlavictoria.com` (igual que `odontosaludlv.com`).
+- **Telemetría Ligera sin PII (`POST /api/public/metrics`, `GET /api/superadmin/metrics`, `SuperAdminView.tsx`):**
+  - Mide `LCP` y `CLS` nativos, clasifica tráfico (`human`, `verified_bot`, `automated_bot`) en KV (7 días) y los muestra en `#superadmin`.
 
-### B. Despliegue en Producción Verificado
-- **`odontosalud-citas` (`citas.odontosaludlv.com`):** Desplegado en Cloudflare Pages (`https://4be1c1ec.odontosalud-citas.pages.dev`) y verificado con **`HTTP 200`**.
-- **Nota:** `odontosalud-landing` (`odontosaludlavictoria.com`) y `odontosalud-api` (Worker) no se re-desplegaron hoy porque los cambios fueron exclusivos del flujo `#reserva`.
+### B. Portal de Citas `#reserva` (`citas.odontosaludlv.com`)
+- Sincronización sin caché obsoleta (`Cache-Control: no-store` en `/api/public/reserva-catalogo` y `/api/config/sedes`).
+- Tarjeta resumen completa de cita generada en Canvas cliente y exportable en **PNG** y **PDF** ([`src/utils/pdfFromJpeg.ts`](src/utils/pdfFromJpeg.ts)) con botones de **Compartir por WhatsApp (Imagen + PDF)**.
+- Auditoría D1 remota confirmada: `pacientes` (4) y `citas` (4) con `foreign_keys = 1`, `0` huérfanas, `0` slots duplicados.
 
-### C. Verificación Local Observada
+### C. Subdominio Clínico `app.odontosaludlv.com` & Seguridad Login
+- Activado Cloudflare Pages `odontosalud-app` con dominio `app.odontosaludlv.com`, DNS CNAME, Service Binding `API` y Worker Route `app.odontosaludlv.com/api/*`.
+- `<meta name="robots" content="noindex, nofollow">` dinámico en `app.odontosaludlv.com` y vistas privadas; enlace `Portal Clínico (App)` (`rel="nofollow"`) en footer de landing.
+- **Hardening de Login (`LoginView.tsx`, `src/server/index.ts`):**
+  - Revocado Acceso Rápido y directorio público `/api/auth/profiles` (ahora requiere JWT `superadmin`/`directora_clinica` → `401` anónimo).
+  - Geocerca Venezuela (`cf-ipcountry === 'VE'` en producción), bloqueo KV tras 5 intentos fallidos (15 min), anti-enumeración y cabeceras HTTP seguras.
+  - Retiradas todas las pistas visuales de seguridad y longitud de PIN en `LoginView.tsx`.
+- **Pantalla de Carga (`src/App.tsx`):** `ViewFallback` actualizado con logo OdontoSalud y progreso `%`.
+
+### D. Verificación Local Observada
 - `npx tsc --noEmit`: exit `0`
-- `npx vitest run`: **2/2 archivos, 24/24 pruebas aprobadas** (`tests/core-utils-and-api.test.ts` y `tests/phase0-security-and-finance.test.ts`)
-- `npm run build` (`tsc && vite build`): exit `0` (104 módulos en `3.02s`)
+- `npx vitest run`: **2/2 archivos, 28/28 pruebas aprobadas**
+- `npm run build`: exit `0` (105 módulos en `11.46s`)
+- Despliegues Cloudflare activos: `odontosalud-landing`, `odontosalud-citas`, `odontosalud-app`, `odontosalud-api`.
 
 ---
 
-## 2. Notas de Entorno (`DESKTOP-9EVGGH2` y `RYZEN7`)
-- **Configuración global (`agy-config-sync`):** Actualizada en `7b5ccfd` (resuelto conflicto de `plugins/cloudflare/` local sin trackear).
-- **Pendiente en `DESKTOP-9EVGGH2`:**
-  - Agregar `JWT_SECRET=` en `.dev.vars` si se prueba login o endpoints protegidos en local.
-  - Ejecutar `npx wrangler login` en PowerShell de Windows cuando se tenga la tablet a la mano (o ampliar permisos de `CLOUDFLARE_API_TOKEN` para R2/Workers/AI).
-
----
-
-## 3. Exacto Paso 1 Para el Próximo Turno
+## 2. Exacto Paso 1 Para el Próximo Turno
 1. Ejecutar `git status -sb` y `git pull --rebase origin main`.
-2. Verificar en producción https://citas.odontosaludlv.com/#reserva el flujo completo (Sede → Odontólogo → Tratamiento → Horario → Foto/Condición Médica → Modal Resumen → QR Guardar/Compartir).
-3. Si todo está validado, definir el siguiente hito (ej. desplegar `odontosalud-landing` si aplica, o habilitar `app.odontosaludlv.com`).
+2. Iniciar sesión en `https://app.odontosaludlv.com/#login` (en D1 remoto `usr-1` sigue con `V-14.376.191` / `1911` y `usr-6` con `V-15.880.001` / `2026` hasta actualizarlos en SuperAdmin) y guardar las fotos/horarios definitivos en `#Data` para persistirlos en D1 remoto.

@@ -20,60 +20,59 @@ export const INITIAL_ODONTOLOGOS: OdontologoItem[] = [
     turno: 'Completo',
     porcentajeHonorarios: 50,
     estado: 'activo',
-    avatar: 'https://images.unsplash.com/photo-1559839734-2b71ea197ec2?auto=format&fit=crop&w=150&q=80',
-    diasVictoria: ['LUN', 'MAR', 'MIÉ', 'JUE'],
-    diasTovar: ['VIE', 'SÁB'],
-  },
-  {
-    id: 'odo-julianny',
-    nombres: 'Dra. Julianny Ramos',
-    cedula: 'V-20.418.920',
-    cov: 'C.O.V. 27.310',
-    especialidad: 'Odontología Integral, Estética & Rehabilitación Oral',
-    telefono: '+58 414-7782310',
-    email: 'j.ramos@odontosalud.ve',
-    sedeId: 'ambas',
-    boxAsignado: 2,
-    turno: 'Completo',
-    porcentajeHonorarios: 45,
-    estado: 'activo',
-    avatar: 'https://images.unsplash.com/photo-1594824813637-4560767733a1?auto=format&fit=crop&w=150&q=80',
-    diasVictoria: ['MAR', 'JUE', 'SÁB'],
-    diasTovar: ['LUN', 'MIÉ', 'VIE'],
+    avatar: 'https://images.unsplash.com/photo-1559839734-2b71ea197ec2?auto=format&fit=crop&w=150&fm=webp&q=75',
+    diasVictoria: ['JUE', 'VIE', 'SÁB'],
+    diasTovar: ['MAR', 'MIÉ'],
   },
   {
     id: 'odo-2',
-    nombres: 'Dra. Carmen Elena Silva',
+    nombres: 'Dra. Miriel Morillo',
     cedula: 'V-18.329.110',
     cov: 'C.O.V. 19.450',
     especialidad: 'Ortodoncia & Ortopedia Dentofacial',
     telefono: '+58 412-8891234',
-    email: 'c.silva@odontosalud.ve',
+    email: 'm.morillo@odontosalud.ve',
     sedeId: 'victoria',
     boxAsignado: 2,
     turno: 'Mañana',
     porcentajeHonorarios: 45,
     estado: 'activo',
-    avatar: 'https://images.unsplash.com/photo-1551836022-d5d88e9218df?auto=format&fit=crop&w=150&q=80',
-    diasVictoria: ['LUN', 'MIÉ', 'VIE'],
+    avatar: 'https://images.unsplash.com/photo-1551836022-d5d88e9218df?auto=format&fit=crop&w=150&fm=webp&q=75',
+    diasVictoria: ['MIÉ', 'VIE', 'SÁB'],
     diasTovar: [],
   },
   {
     id: 'odo-3',
-    nombres: 'Dra. Valeria Hernández',
+    nombres: 'Dra. Sandra Carreño',
     cedula: 'V-21.054.672',
     cov: 'C.O.V. 22.108',
     especialidad: 'Endodoncia Avanzada & Microcirugía Apical',
     telefono: '+58 424-3349011',
-    email: 'v.hernandez@odontosalud.ve',
-    sedeId: 'victoria',
+    email: 's.carreno@odontosalud.ve',
+    sedeId: 'tovar',
     boxAsignado: 1,
     turno: 'Tarde',
     porcentajeHonorarios: 45,
     estado: 'en_guardia',
-    avatar: 'https://images.unsplash.com/photo-1614608682850-e0d6ed316d47?auto=format&fit=crop&w=150&q=80',
-    diasVictoria: ['MAR', 'JUE', 'SÁB'],
-    diasTovar: [],
+    avatar: 'https://images.unsplash.com/photo-1614608682850-e0d6ed316d47?auto=format&fit=crop&w=150&fm=webp&q=75',
+    diasVictoria: [],
+    diasTovar: ['LUN', 'VIE', 'SÁB'],
+  },
+  {
+    id: 'odo-julianny',
+    nombres: 'Dra. Julianny Rebolledo',
+    cedula: 'V-20.418.920',
+    cov: 'C.O.V. 27.310',
+    especialidad: 'Odontología Integral, Estética & Rehabilitación Oral',
+    telefono: '+58 414-7782310',
+    email: 'j.rebolledo@odontosalud.ve',
+    sedeId: 'ambas',
+    boxAsignado: 2,
+    turno: 'Completo',
+    porcentajeHonorarios: 45,
+    estado: 'activo',
+    diasVictoria: ['LUN', 'MAR', 'MIÉ', 'SÁB'],
+    diasTovar: ['JUE'],
   },
 ];
 
@@ -87,11 +86,11 @@ export function normalizarDisponibilidadOdontologo(o: OdontologoItem): Odontolog
 
   if (!diasVictoria || (diasVictoria.length === 0 && (!diasTovar || diasTovar.length === 0))) {
     if (esMaria) {
-      diasVictoria = ['LUN', 'MAR', 'MIÉ', 'JUE'];
-      diasTovar = ['VIE', 'SÁB'];
+      diasVictoria = ['JUE', 'VIE', 'SÁB'];
+      diasTovar = ['MAR', 'MIÉ'];
     } else if (esJulianny) {
-      diasVictoria = ['MAR', 'JUE', 'SÁB'];
-      diasTovar = ['LUN', 'MIÉ', 'VIE'];
+      diasVictoria = ['LUN', 'MAR', 'MIÉ', 'SÁB'];
+      diasTovar = ['JUE'];
     } else if (o.sedeId === 'victoria') {
       diasVictoria = ['LUN', 'MAR', 'MIÉ', 'JUE', 'VIE', 'SÁB'];
       diasTovar = [];
@@ -100,8 +99,8 @@ export function normalizarDisponibilidadOdontologo(o: OdontologoItem): Odontolog
       diasTovar = ['LUN', 'MAR', 'MIÉ', 'JUE', 'VIE', 'SÁB'];
     } else {
       // 'ambas'
-      diasVictoria = ['LUN', 'MAR', 'MIÉ', 'JUE'];
-      diasTovar = ['VIE', 'SÁB'];
+      diasVictoria = ['JUE', 'VIE', 'SÁB'];
+      diasTovar = ['MAR', 'MIÉ'];
     }
   } else {
     if (o.sedeId === 'victoria') {

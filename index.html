@@ -11,8 +11,55 @@
       name="description"
       content="Clínica odontológica integral en La Victoria y Colonia Tovar. Diagnóstico digital, odontograma FDI, ortodoncia, endodoncia, prótesis, estética dental y citas en línea."
     />
+    <meta name="robots" content="index, follow" />
+    <link rel="canonical" href="https://odontosaludlavictoria.com/" />
     <link rel="icon" type="image/png" href="/brand/logo-odontosalud-vertical.png" />
     <link rel="apple-touch-icon" href="/brand/logo-odontosalud-vertical.png" />
+    <link rel="preload" as="image" href="/brand/dra-maria-alejandra-cover.jpg" fetchpriority="high" />
+
+    <!-- Datos Estructurados Google (MedicalClinic / Dentist Multisede) -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "Dentist",
+        "name": "OdontoSalud La Victoria & Colonia Tovar",
+        "url": "https://odontosaludlavictoria.com/",
+        "logo": "https://odontosaludlavictoria.com/brand/logo-odontosalud-vertical.png",
+        "image": "https://odontosaludlavictoria.com/brand/dra-maria-alejandra-cover.jpg",
+        "telephone": "+58-412-8365687",
+        "email": "Clinica@OdontosaludLV.com",
+        "priceRange": "$$",
+        "address": [
+          {
+            "@type": "PostalAddress",
+            "streetAddress": "Centro Comercial Márquez del Toro, Planta Baja Local 18, Zona Centro",
+            "addressLocality": "La Victoria",
+            "addressRegion": "Aragua",
+            "addressCountry": "VE"
+          },
+          {
+            "@type": "PostalAddress",
+            "streetAddress": "Centro Comercial San Martín de Tours, Planta Alta Local 7, Av. Codazzi",
+            "addressLocality": "Colonia Tovar",
+            "addressRegion": "Aragua",
+            "addressCountry": "VE"
+          }
+        ],
+        "geo": {
+          "@type": "GeoCoordinates",
+          "latitude": 10.2270802,
+          "longitude": -67.3388228
+        },
+        "openingHoursSpecification": [
+          {
+            "@type": "OpeningHoursSpecification",
+            "dayOfWeek": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"],
+            "opens": "08:00",
+            "closes": "17:00"
+          }
+        ]
+      }
+    </script>
 
     <!-- Open Graph / WhatsApp Preview -->
     <meta property="og:type" content="website" />
@@ -31,11 +78,25 @@
     <link
       href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Sora:wght@600;700;800&display=swap"
       rel="stylesheet"
+      media="print"
+      onload="this.media='all'"
     />
     <link
-      href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200"
+      href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200&display=swap"
       rel="stylesheet"
+      media="print"
+      onload="this.media='all'"
     />
+    <noscript>
+      <link
+        href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Sora:wght@600;700;800&display=swap"
+        rel="stylesheet"
+      />
+      <link
+        href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200&display=swap"
+        rel="stylesheet"
+      />
+    </noscript>
   </head>
   <body class="bg-surface font-sans text-on-surface antialiased min-h-screen selection:bg-primary-fixed selection:text-on-primary-fixed">
     <div id="root"></div>

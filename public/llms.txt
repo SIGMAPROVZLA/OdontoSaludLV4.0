@@ -1,0 +1,16 @@
+# OdontoSalud La Victoria & Colonia Tovar
+
+> Clínica odontológica integral multisede en el Estado Aragua, Venezuela, con historia clínica digital FDI, diagnóstico preventivo, ortodoncia, endodoncia, rehabilitación oral, estética dental y agendamiento de citas en línea con pase QR.
+
+## Páginas Públicas y Reservas
+- [Landing Oficial (La Victoria y Colonia Tovar)](https://odontosaludlavictoria.com/): Información de sedes, especialistas, horarios semanales, catálogo de tratamientos, ubicaciones en Google Maps y preguntas frecuentes.
+- [Portal Público de Citas Online](https://citas.odontosaludlv.com/#reserva): Flujo de reserva en línea paso a paso por sede, especialista, tratamiento y horario disponible con emisión de tarjeta y pase QR.
+- [Mapa de Sitio XML](https://odontosaludlavictoria.com/sitemap.xml): Índice de URLs públicas autorizadas para rastreadores.
+
+## Sedes y Horarios de Atención
+- **Sede Principal La Victoria:** Centro Comercial Márquez del Toro, Planta Baja Local 18, Zona Centro, La Victoria, Estado Aragua. Horario: Lunes a Sábado, 08:00 a 17:00 (Mañana 08:00–12:00 / Tarde 13:00–17:00).
+- **Sede Colonia Tovar:** Centro Comercial San Martín de Tours, Planta Alta Local N° 7, Av. Codazzi, Colonia Tovar, Estado Aragua. Horario: Lunes a Sábado, 08:30 a 16:00 (Mañana 08:30–12:00 / Tarde 13:00–16:00).
+
+## API Pública de Solo Lectura
+- [Catálogo Público de Sedes](https://odontosaludlavictoria.com/api/config/sedes): Configuración vigente de sedes, direcciones y horarios.
+- [Catálogo Público de Especialistas y Tratamientos](https://odontosaludlavictoria.com/api/public/reserva-catalogo): Disponibilidad semanal por sede y servicios odontológicos activos.

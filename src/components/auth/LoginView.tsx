@@ -2,13 +2,12 @@
 import React, { useState, useEffect } from 'react';
 import { RolUsuarioSistema, UsuarioSistemaItem } from '../../types/clinical';
 import { TabId } from '../layout/BottomNavigation';
-import { ApiClient, PublicStaffProfile } from '../../services/api';
+import { ApiClient } from '../../services/api';
 import {
   EVENT_SESION_ACTUALIZADA,
   getActiveSessionUser,
   setAuthSession,
   clearAuthSession,
-  sanitizeUserAvatar,
 } from '../../utils/userSession';
 
 interface LoginViewProps {
@@ -43,20 +42,7 @@ const ROLES_BADGES: Record<RolUsuarioSistema, { label: string; badgeClass: strin
   },
 };
 
-const DEV_TEST_PINS: Record<string, string> = import.meta.env.DEV
-  ? {
-      'usr-1': '1911',
-      'usr-2': '2418',
-      'usr-3': '4716',
-      'usr-4': '9832',
-      'usr-5': '1550',
-      'usr-6': '2026',
-      'usr-7': '0000',
-    }
-  : {};
-
 export const LoginView: React.FC<LoginViewProps> = ({ onNavigateTab }) => {
-  const [profiles, setProfiles] = useState<PublicStaffProfile[]>([]);
   const [usuarioActivo, setUsuarioActivo] = useState<UsuarioSistemaItem | null>(() => getActiveSessionUser());
 
   const [identificador, setIdentificador] = useState('');
@@ -69,15 +55,6 @@ export const LoginView: React.FC<LoginViewProps> = ({ onNavigateTab }) => {
   const [isLoading, setIsLoading] = useState(false);
 
   useEffect(() => {
-    ApiClient.getAuthProfiles().then((list) => {
-      setProfiles(
-        list.map((p) => ({
-          ...p,
-          avatar: sanitizeUserAvatar(p.avatar, p.cedula),
-        }))
-      );
-    });
-
     const syncSession = () => setUsuarioActivo(getActiveSessionUser());
     window.addEventListener(EVENT_SESION_ACTUALIZADA, syncSession);
     window.addEventListener('storage', syncSession);
@@ -95,9 +72,10 @@ export const LoginView: React.FC<LoginViewProps> = ({ onNavigateTab }) => {
     setIsLoading(false);
 
     if (!res.success || !res.token || !res.user) {
+      setPin('');
       setMensajeFeedback({
         tipo: 'error',
-        texto: res.error || 'Credenciales inválidas. Verifica la cédula/correo y PIN.',
+        texto: res.error || 'Credenciales inválidas. Verifica tu identificador y PIN.',
       });
       return;
     }
@@ -122,21 +100,6 @@ export const LoginView: React.FC<LoginViewProps> = ({ onNavigateTab }) => {
   const handleValidarLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     await ejecutarLogin(identificador, pin);
-  };
-
-  const handleSeleccionarUsuarioRapido = async (u: PublicStaffProfile) => {
-    setIdentificador(u.cedula);
-    const devPin = import.meta.env.DEV ? DEV_TEST_PINS[u.id] : undefined;
-    if (devPin) {
-      setPin(devPin);
-      await ejecutarLogin(u.cedula, devPin);
-      return;
-    }
-    setPin('');
-    setMensajeFeedback({
-      tipo: 'success',
-      texto: `Perfil de ${u.nombres} seleccionado. Ingresa tu PIN clínico para validar.`,
-    });
   };
 
   const handleCerrarSesion = async () => {
@@ -169,12 +132,9 @@ export const LoginView: React.FC<LoginViewProps> = ({ onNavigateTab }) => {
               <span className="font-display font-black text-sm sm:text-base text-white tracking-tight">
                 OdontoSalud La Victoria
               </span>
-              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                4.0 Cloudflare Edge
-              </span>
             </div>
             <p className="text-[11px] text-slate-400">
-              Tecnología SIGMA LABS • Sistema de Autenticación & Control RBAC
+              Acceso Clínico Multisede
             </p>
           </div>
         </div>
@@ -191,7 +151,11 @@ export const LoginView: React.FC<LoginViewProps> = ({ onNavigateTab }) => {
       </header>
 
       {/* Contenedor Central: Panel de Validación de Credenciales */}
-      <main className="relative z-10 w-full max-w-4xl mx-auto my-auto py-4 flex flex-col lg:flex-row items-stretch gap-6">
+      <main
+        className={`relative z-10 w-full mx-auto my-auto py-4 flex flex-col lg:flex-row items-stretch gap-6 ${
+          usuarioActivo ? 'max-w-4xl' : 'max-w-md'
+        }`}
+      >
         {/* Columna Izquierda: Formulario Principal de Login */}
         <div className="flex-1 bg-white/10 backdrop-blur-xl rounded-3xl p-6 sm:p-8 border border-white/15 shadow-2xl flex flex-col justify-between gap-5">
           <div>
@@ -209,15 +173,14 @@ export const LoginView: React.FC<LoginViewProps> = ({ onNavigateTab }) => {
               </div>
             </div>
             <p className="text-xs text-slate-300 mt-1 leading-relaxed">
-              Ingresa tus credenciales autorizadas (cédula o correo) y tu PIN institucional para validar tu acceso en el borde global de Cloudflare.
+              Ingresa tus credenciales autorizadas para continuar.
             </p>
 
             {/* Formulario */}
             <form onSubmit={handleValidarLogin} className="mt-5 space-y-4">
               <div>
-                <label className="text-xs font-bold text-slate-200 block mb-1.5 flex items-center justify-between">
-                  <span>Cédula o Correo Institucional</span>
-                  <span className="text-[10px] text-slate-400 font-normal">Ej. V-14.376.191</span>
+                <label className="text-xs font-bold text-slate-200 block mb-1.5">
+                  Cédula o Correo Institucional
                 </label>
                 <div className="relative">
                   <span className="material-symbols-outlined text-slate-400 text-[18px] absolute left-3.5 top-3">
@@ -226,18 +189,18 @@ export const LoginView: React.FC<LoginViewProps> = ({ onNavigateTab }) => {
                   <input
                     type="text"
                     required
+                    autoComplete="username"
                     value={identificador}
                     onChange={(e) => setIdentificador(e.target.value)}
-                    placeholder="V-14.376.191 o mariadominguez1911@gmail.com"
+                    placeholder="Ingresa tu cédula o correo"
                     className="w-full pl-10 pr-4 py-2.5 rounded-2xl bg-white/10 border border-white/20 text-xs sm:text-sm font-semibold text-white placeholder-slate-400 focus:outline-none focus:border-emerald-400 focus:ring-2 focus:ring-emerald-400/20 transition-all"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="text-xs font-bold text-slate-200 block mb-1.5 flex items-center justify-between">
-                  <span>PIN o Contraseña Clínica</span>
-                  <span className="text-[10px] text-slate-400 font-normal">PIN de 4 dígitos</span>
+                <label className="text-xs font-bold text-slate-200 block mb-1.5">
+                  Clave Clínica
                 </label>
                 <div className="relative">
                   <span className="material-symbols-outlined text-slate-400 text-[18px] absolute left-3.5 top-3">
@@ -246,10 +209,11 @@ export const LoginView: React.FC<LoginViewProps> = ({ onNavigateTab }) => {
                   <input
                     type={mostrarPin ? 'text' : 'password'}
                     required
+                    autoComplete="current-password"
                     maxLength={16}
                     value={pin}
                     onChange={(e) => setPin(e.target.value)}
-                    placeholder="••••"
+                    placeholder="Ingresa tu clave"
                     className="w-full pl-10 pr-11 py-2.5 rounded-2xl bg-white/10 border border-white/20 text-xs sm:text-sm font-mono font-black text-white tracking-widest placeholder-slate-400 focus:outline-none focus:border-emerald-400 focus:ring-2 focus:ring-emerald-400/20 transition-all"
                   />
                   <button
@@ -296,25 +260,19 @@ export const LoginView: React.FC<LoginViewProps> = ({ onNavigateTab }) => {
                 <span className={`material-symbols-outlined text-[18px] ${isLoading ? 'animate-spin' : ''}`}>
                   {isLoading ? 'progress_activity' : 'login'}
                 </span>
-                <span>{isLoading ? 'Validando en Cloudflare Edge...' : 'Validar Credenciales & Entrar'}</span>
+                <span>{isLoading ? 'Validando credenciales...' : 'Validar Credenciales & Entrar'}</span>
               </button>
             </form>
           </div>
 
-          {/* Información de Protección y Soporte */}
-          <div className="pt-3 border-t border-white/10 flex items-center justify-between text-[11px] text-slate-400">
-            <span className="flex items-center gap-1">
-              <span className="material-symbols-outlined text-[14px] text-emerald-400">shield</span>
-              <span>Tokens Criptográficos SHA-256</span>
-            </span>
+          <div className="pt-3 border-t border-white/10 flex items-center justify-end text-[11px] text-slate-400">
             <span>Sede La Victoria & Colonia Tovar</span>
           </div>
         </div>
 
-        {/* Columna Derecha: Sesión Actual o Selector Rápido Facultativo */}
-        <div className="w-full lg:w-80 flex flex-col gap-4">
-          {/* Si ya hay un usuario logueado */}
-          {usuarioActivo ? (
+        {/* Columna Derecha: Sesión Actual (solo si hay sesión iniciada) */}
+        {usuarioActivo ? (
+          <div className="w-full lg:w-80 flex flex-col gap-4">
             <div className="bg-white/10 backdrop-blur-xl rounded-3xl p-5 border border-emerald-400/30 shadow-xl flex flex-col justify-between gap-3">
               <div>
                 <span className="text-[10px] font-black uppercase tracking-wider text-emerald-400 flex items-center gap-1">
@@ -373,90 +331,8 @@ export const LoginView: React.FC<LoginViewProps> = ({ onNavigateTab }) => {
                 </button>
               </div>
             </div>
-          ) : null}
-
-          {/* Selector de Acceso Rápido por Perfil (Entorno de Clínica) */}
-          <div className="bg-white/10 backdrop-blur-xl rounded-3xl p-5 border border-white/15 shadow-xl flex flex-col gap-3">
-            <div className="flex items-center justify-between border-b border-white/10 pb-2.5">
-              <span className="text-[10px] font-black uppercase tracking-wider text-slate-300">
-                Acceso Rápido Facultativo
-              </span>
-              {import.meta.env.DEV ? (
-                <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-400/30 text-[9px] font-mono font-bold">
-                  DEV • 1 clic
-                </span>
-              ) : (
-                <span className="text-[9px] text-emerald-400 font-mono">1 toque</span>
-              )}
-            </div>
-            <p className="text-[11px] text-slate-400 leading-snug">
-              {import.meta.env.DEV
-                ? 'Modo pruebas local: toca cualquier perfil para iniciar sesión JWT al instante o usa su PIN.'
-                : 'Toca tu perfil para precargar tu cédula e ingresar tu PIN de forma segura:'}
-            </p>
-
-            <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
-              {profiles.length === 0 ? (
-                <div className="p-3 rounded-2xl bg-white/5 border border-white/10 text-[11px] text-slate-400 text-center">
-                  Cargando directorio clínico...
-                </div>
-              ) : (
-                profiles.map((u) => {
-                const infoRol = ROLES_BADGES[u.rol] || ROLES_BADGES.odontologo;
-                const isSelected = identificador === u.cedula;
-                const devPin = import.meta.env.DEV ? DEV_TEST_PINS[u.id] : undefined;
-
-                return (
-                  <button
-                    key={u.id}
-                    type="button"
-                    disabled={isLoading}
-                    onClick={() => handleSeleccionarUsuarioRapido(u)}
-                    className={`w-full p-2.5 rounded-2xl border text-left transition-all flex items-center justify-between gap-2.5 cursor-pointer active:scale-95 disabled:opacity-60 ${
-                      isSelected
-                        ? 'bg-emerald-500/25 border-emerald-400 shadow-sm'
-                        : 'bg-white/5 border-white/10 hover:bg-white/10'
-                    }`}
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      {u.avatar ? (
-                        <img
-                          src={u.avatar}
-                          alt={u.nombres}
-                          className="w-9 h-9 rounded-xl object-cover border border-white/20 shrink-0"
-                        />
-                      ) : (
-                        <div className="w-9 h-9 rounded-xl bg-slate-800 text-white text-xs font-bold flex items-center justify-center shrink-0">
-                          {u.nombres.replace(/^Dr[a]?\.\s*/i, '').slice(0, 2).toUpperCase()}
-                        </div>
-                      )}
-                      <div className="min-w-0">
-                        <span className="font-bold text-xs text-white truncate block">
-                          {u.nombres}
-                        </span>
-                        <span className="text-[10px] text-emerald-300 truncate block">
-                          {infoRol.label}
-                        </span>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      {devPin && (
-                        <span className="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400/30 font-mono text-[10px] font-bold text-amber-200">
-                          PIN: {devPin}
-                        </span>
-                      )}
-                      <span className="material-symbols-outlined text-[17px] text-slate-400 shrink-0">
-                        chevron_right
-                      </span>
-                    </div>
-                  </button>
-                );
-                })
-              )}
-            </div>
           </div>
-        </div>
+        ) : null}
       </main>
 
       {/* Pie de Página Institucional */}

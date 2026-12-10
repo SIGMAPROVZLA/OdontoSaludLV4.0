@@ -8,6 +8,8 @@ import {
 import { parseBankReceiptText } from '../src/utils/bankOcrScanner';
 import { computeSha256Hex, generateForensicSeal } from '../src/utils/forensicHash';
 import { validateNuevoPacienteForm } from '../src/utils/bookingValidation';
+import { resolveGoogleMapsEmbedUrl } from '../src/utils/publicPortalUrl';
+import { buildPdfFromJpeg } from '../src/utils/pdfFromJpeg';
 import app, { type Bindings } from '../src/server/index';
 
 describe('dateNormalization', () => {
@@ -160,5 +162,60 @@ describe('validateNuevoPacienteForm (#reserva)', () => {
     const res6 = validateNuevoPacienteForm({ ...baseValid, email: 'correo-malo' }, '2026-12-10');
     expect(res6.isValid).toBe(false);
     expect(res6.errors.email).toBeTruthy();
+  });
+});
+
+describe('resolveGoogleMapsEmbedUrl', () => {
+  it('resuelve shortlinks oficiales de #Data a su CID exacto de Google Business', () => {
+    const vic = resolveGoogleMapsEmbedUrl({
+      nombre: 'OdontoSalud La Victoria',
+      direccion: 'CC Marquez del Toro',
+      ciudad: 'La Victoria',
+      estadoVzla: 'Estado Aragua',
+      googleMapsUrl: 'https://maps.app.goo.gl/8UWpxQeaDif2vGGu5',
+    });
+    expect(vic).toBe('https://maps.google.com/maps?cid=6186258510291259307&hl=es&output=embed');
+
+    const tov = resolveGoogleMapsEmbedUrl({
+      nombre: 'OdontoSalud Colonia Tovar',
+      direccion: 'CC San Martín de Tours',
+      ciudad: 'Colonia Tovar',
+      estadoVzla: 'Estado Aragua',
+      googleMapsUrl: 'https://maps.app.goo.gl/nD8Q8uNAg2dx946s5',
+    });
+    expect(tov).toBe('https://maps.google.com/maps?cid=15520429294063616540&hl=es&output=embed');
+  });
+
+  it('extrae CID desde URL completa de Google Maps Place con FTID', () => {
+    const url = resolveGoogleMapsEmbedUrl({
+      nombre: 'OdontoSalud La Victoria',
+      direccion: '',
+      ciudad: 'La Victoria',
+      estadoVzla: 'Aragua',
+      googleMapsUrl:
+        'https://www.google.com/maps/place/OdontoSalud+La+Victoria/@10.2270855,-67.3413977,917m/data=!3m5!1s0x8c2a9f77f5e375a9:0x55da0156c2a5cfab!8m2!3d10.2270802!4d-67.3388228',
+    });
+    expect(url).toBe('https://maps.google.com/maps?cid=6186258510291259307&hl=es&output=embed');
+  });
+});
+
+describe('buildPdfFromJpeg', () => {
+  it('genera un PDF válido con xref apuntando a cada objeto y el JPEG incrustado', () => {
+    const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 0xff, 0xd9]);
+    const pdf = buildPdfFromJpeg(jpeg, 600, 900);
+    const text = new TextDecoder('latin1').decode(pdf);
+
+    expect(text.startsWith('%PDF-1.4')).toBe(true);
+    expect(text.trimEnd().endsWith('%%EOF')).toBe(true);
+    expect(text).toContain('/MediaBox [0 0 450 675]');
+    expect(text).toContain('/Filter /DCTDecode /Length 9');
+
+    const startxref = Number(text.match(/startxref\n(\d+)/)![1]);
+    expect(text.slice(startxref, startxref + 4)).toBe('xref');
+    const entries = text.slice(startxref).split('\n').slice(3, 8);
+    entries.forEach((line, i) => {
+      const off = Number(line.slice(0, 10));
+      expect(text.slice(off, off + `${i + 1} 0 obj`.length)).toBe(`${i + 1} 0 obj`);
+    });
   });
 });

@@ -9,6 +9,7 @@ import {
 } from '../../hooks/useOdontologos';
 import { OdontologoItem, SedeId, TratamientoItem } from '../../types/clinical';
 import {
+  buildAppLoginHref,
   buildLandingBookingHref,
   resolveGoogleMapsEmbedUrl,
   resolveGoogleMapsExternalUrl,
@@ -240,6 +241,7 @@ export const LandingView: React.FC = () => {
   const [faqAbierta, setFaqAbierta] = useState<number | null>(0);
   const [menuMovilAbierto, setMenuMovilAbierto] = useState<boolean>(false);
   const [brokenAvatars, setBrokenAvatars] = useState<Record<string, boolean>>({});
+  const [mapaInteractivoActivo, setMapaInteractivoActivo] = useState<boolean>(false);
 
   useEffect(() => {
     let mounted = true;
@@ -258,6 +260,9 @@ export const LandingView: React.FC = () => {
             }))
           );
           setOdontologos(merged);
+          try {
+            localStorage.setItem(LOCAL_STORAGE_ODONTOLOGOS_KEY, JSON.stringify(merged));
+          } catch (_) {}
         }
         if (catalog.tratamientos && catalog.tratamientos.length > 0) {
           setTratamientos(catalog.tratamientos.filter((t) => t.activo !== false));
@@ -267,6 +272,40 @@ export const LandingView: React.FC = () => {
 
     syncFromApi();
     recargarConfigSedes();
+
+    // Telemetría anónima de visita + Google Core Web Vitals (LCP / CLS) sin PII
+    let sentBeacon = false;
+    let lcpMs: number | undefined;
+    let clsVal = 0;
+    let lcpObs: PerformanceObserver | undefined;
+    let clsObs: PerformanceObserver | undefined;
+    const sendVisit = () => {
+      if (sentBeacon) return;
+      sentBeacon = true;
+      ApiClient.trackPublicMetric({ event: 'landing_view', lcpMs, cls: clsVal });
+      lcpObs?.disconnect();
+      clsObs?.disconnect();
+    };
+    try {
+      if (typeof PerformanceObserver !== 'undefined') {
+        lcpObs = new PerformanceObserver((list) => {
+          const entries = list.getEntries();
+          const last = entries[entries.length - 1];
+          if (last) lcpMs = Math.round(last.startTime);
+        });
+        lcpObs.observe({ type: 'largest-contentful-paint', buffered: true });
+
+        clsObs = new PerformanceObserver((list) => {
+          for (const e of list.getEntries() as Array<PerformanceEntry & { value?: number; hadRecentInput?: boolean }>) {
+            if (!e.hadRecentInput && typeof e.value === 'number') clsVal += e.value;
+          }
+        });
+        clsObs.observe({ type: 'layout-shift', buffered: true });
+      }
+    } catch {}
+    const timer = window.setTimeout(sendVisit, 2200);
+    window.addEventListener('pagehide', sendVisit, { once: true });
+
     const onDataUpdated = () => {
       setOdontologos(loadLocalDataOdontologos());
       setTratamientos(loadLocalDataTratamientos());
@@ -276,6 +315,10 @@ export const LandingView: React.FC = () => {
     window.addEventListener('storage', onDataUpdated);
     return () => {
       mounted = false;
+      window.clearTimeout(timer);
+      window.removeEventListener('pagehide', sendVisit);
+      lcpObs?.disconnect();
+      clsObs?.disconnect();
       window.removeEventListener('odontosalud_data_updated', onDataUpdated);
       window.removeEventListener('storage', onDataUpdated);
     };
@@ -838,6 +881,13 @@ export const LandingView: React.FC = () => {
                 });
                 const activeVic = new Set(doc.diasVictoria || []);
                 const activeTov = new Set(doc.diasTovar || []);
+                const resolveHorasTurno = (sede: typeof sedeVictoria) => {
+                  if (doc.turno === 'Mañana') return sede.turnoManana || `${sede.horarioApertura} - 12:00`;
+                  if (doc.turno === 'Tarde') return sede.turnoTarde || `13:00 - ${sede.horarioCierre}`;
+                  return `${sede.horarioApertura} - ${sede.horarioCierre}`;
+                };
+                const horarioVictoria = resolveHorasTurno(sedeVictoria);
+                const horarioTovar = resolveHorasTurno(sedeTovar);
 
                 return (
                   <article
@@ -882,9 +932,16 @@ export const LandingView: React.FC = () => {
                             {doc.nombres}
                           </h3>
                           <p className="text-[11px] font-bold text-teal-800 mt-0.5">{doc.cov}</p>
-                          <span className="inline-block mt-1 px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-[10px] font-bold">
-                            Turno {doc.turno || 'Completo'}
-                          </span>
+                          <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                            <span className="inline-block px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-[10px] font-bold">
+                              Turno {doc.turno || 'Completo'}
+                            </span>
+                            {doc.estado === 'en_guardia' && (
+                              <span className="inline-block px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-bold">
+                                Previa cita
+                              </span>
+                            )}
+                          </div>
                         </div>
                       </div>
 
@@ -896,11 +953,9 @@ export const LandingView: React.FC = () => {
                       <div className="space-y-2 pt-1">
                         {activeVic.size > 0 && (
                           <div className="bg-white rounded-2xl p-2.5 border border-slate-200/80">
-                            <div className="flex items-center justify-between text-[10px] font-extrabold text-teal-900 mb-1.5">
+                            <div className="flex items-center justify-between text-[10px] font-extrabold text-teal-900 mb-1">
                               <span>La Victoria</span>
-                              <span className="text-teal-700">
-                                {activeVic.size} {activeVic.size === 1 ? 'día' : 'días'}
-                              </span>
+                              <span className="text-teal-700 tabular-nums">{horarioVictoria}</span>
                             </div>
                             <div className="grid grid-cols-6 gap-1">
                               {DIAS_SEMANA_CLINICOS.map((dia) => {
@@ -908,13 +963,14 @@ export const LandingView: React.FC = () => {
                                 return (
                                   <span
                                     key={`vic-${doc.id}-${dia}`}
+                                    title={`${dia}: ${on ? horarioVictoria : 'No atiende en La Victoria'}`}
                                     className={`py-1 rounded-md text-center text-[9px] font-extrabold motion-safe:transition-transform motion-safe:duration-200 ${
                                       on
                                         ? 'bg-teal-700 text-white shadow-2xs motion-safe:group-hover:scale-[1.03]'
-                                        : 'bg-slate-100 text-slate-400'
+                                        : 'bg-slate-100 text-slate-600'
                                     }`}
                                   >
-                                    {dia.slice(0, 1)}
+                                    {dia}
                                   </span>
                                 );
                               })}
@@ -924,11 +980,9 @@ export const LandingView: React.FC = () => {
 
                         {activeTov.size > 0 && (
                           <div className="bg-white rounded-2xl p-2.5 border border-slate-200/80">
-                            <div className="flex items-center justify-between text-[10px] font-extrabold text-emerald-900 mb-1.5">
+                            <div className="flex items-center justify-between text-[10px] font-extrabold text-emerald-900 mb-1">
                               <span>Colonia Tovar</span>
-                              <span className="text-emerald-700">
-                                {activeTov.size} {activeTov.size === 1 ? 'día' : 'días'}
-                              </span>
+                              <span className="text-emerald-700 tabular-nums">{horarioTovar}</span>
                             </div>
                             <div className="grid grid-cols-6 gap-1">
                               {DIAS_SEMANA_CLINICOS.map((dia) => {
@@ -936,13 +990,14 @@ export const LandingView: React.FC = () => {
                                 return (
                                   <span
                                     key={`tov-${doc.id}-${dia}`}
+                                    title={`${dia}: ${on ? horarioTovar : 'No atiende en Colonia Tovar'}`}
                                     className={`py-1 rounded-md text-center text-[9px] font-extrabold motion-safe:transition-transform motion-safe:duration-200 ${
                                       on
-                                        ? 'bg-emerald-600 text-white shadow-2xs motion-safe:group-hover:scale-[1.03]'
-                                        : 'bg-slate-100 text-slate-400'
+                                        ? 'bg-emerald-700 text-white shadow-2xs motion-safe:group-hover:scale-[1.03]'
+                                        : 'bg-slate-100 text-slate-600'
                                     }`}
                                   >
-                                    {dia.slice(0, 1)}
+                                    {dia}
                                   </span>
                                 );
                               })}
@@ -1108,16 +1163,54 @@ export const LandingView: React.FC = () => {
                 </div>
               </div>
 
-              <div className="sm:col-span-7 rounded-3xl overflow-hidden border border-slate-200 bg-white shadow-xs min-h-[300px]">
-                <iframe
-                  title={`Mapa de ubicación ${sedeSeleccionada.nombre}`}
-                  src={mapsEmbedUrl}
-                  width="100%"
-                  height="100%"
-                  loading="lazy"
-                  referrerPolicy="no-referrer-when-downgrade"
-                  className="w-full h-full min-h-[300px] border-0"
-                />
+              <div className="sm:col-span-7 rounded-3xl overflow-hidden border border-slate-200 bg-white shadow-xs min-h-[300px] flex flex-col">
+                {mapaInteractivoActivo ? (
+                  <iframe
+                    title={`Mapa de ubicación ${sedeSeleccionada.nombre}`}
+                    src={mapsEmbedUrl}
+                    width="100%"
+                    height="100%"
+                    loading="lazy"
+                    referrerPolicy="no-referrer-when-downgrade"
+                    className="w-full h-full min-h-[300px] border-0 flex-1"
+                  />
+                ) : (
+                  <div className="flex-1 min-h-[300px] p-6 bg-gradient-to-br from-teal-50 via-white to-emerald-50 flex flex-col items-center justify-center text-center gap-3">
+                    <div className="w-14 h-14 rounded-2xl bg-teal-700 text-white flex items-center justify-center shadow-sm">
+                      <span className="material-symbols-outlined text-[28px]" aria-hidden="true">
+                        location_on
+                      </span>
+                    </div>
+                    <div className="max-w-sm space-y-1">
+                      <p className="font-display font-extrabold text-sm text-[#0F172A]">
+                        {sedeSeleccionada.nombre}
+                      </p>
+                      <p className="text-xs text-slate-600 leading-relaxed">
+                        {sedeSeleccionada.direccion}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => setMapaInteractivoActivo(true)}
+                        className="px-4 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-bold text-xs shadow-xs transition-colors inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+                          map
+                        </span>
+                        <span>Cargar Mapa Interactivo</span>
+                      </button>
+                      <a
+                        href={mapsExternalUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-4 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-[#0F172A] font-bold text-xs transition-colors"
+                      >
+                        Ver en Google Maps ↗
+                      </a>
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           </div>
@@ -1317,6 +1410,14 @@ export const LandingView: React.FC = () => {
             </a>
             <a href={bookingUrlPrincipal} className="text-teal-800 hover:underline">
               Portal de Citas
+            </a>
+            <a
+              href={buildAppLoginHref()}
+              rel="nofollow"
+              className="text-slate-500 hover:text-teal-800 transition-colors"
+              title="Acceso al Portal Clínico (app.odontosaludlv.com)"
+            >
+              Portal Clínico (App)
             </a>
           </div>
         </div>

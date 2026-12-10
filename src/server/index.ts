@@ -191,6 +191,10 @@ app.use('/api/*', async (c, next) => {
   const elapsedMs = Date.now() - startMs;
   c.header('X-Edge-Latency-Ms', String(elapsedMs));
   c.header('X-Edge-SLA-Target', '50ms');
+  c.header('X-Content-Type-Options', 'nosniff');
+  c.header('X-Frame-Options', 'DENY');
+  c.header('Referrer-Policy', 'strict-origin-when-cross-origin');
+  c.header('Permissions-Policy', 'camera=(self), microphone=(), geolocation=()');
 });
 
 // =========================================================================
@@ -362,11 +366,11 @@ function requireBillingAccess(c: Context<{ Bindings: Bindings; Variables: Variab
 function isPublicApiRoute(method: string, path: string): boolean {
   if (method === 'OPTIONS') return true;
   if (method === 'POST' && path === '/api/auth/login') return true;
-  if (method === 'GET' && path === '/api/auth/profiles') return true;
   if (method === 'GET' && path === '/api/tasas/bcv') return true;
   if (method === 'GET' && path === '/api/config/palette') return true;
   if (method === 'GET' && path === '/api/config/sedes') return true;
   if (method === 'GET' && path === '/api/public/reserva-catalogo') return true;
+  if (method === 'POST' && path === '/api/public/metrics') return true;
   if (method === 'POST' && path === '/api/public/pacientes/autoregistro') return true;
   if (method === 'GET' && path.startsWith('/api/pacientes/cedula/')) return true;
   if (method === 'POST' && path === '/api/citas') return true;
@@ -3507,6 +3511,8 @@ function mapUsuarioDbRow(r: any) {
 }
 
 app.get('/api/auth/profiles', async (c) => {
+  const denied = requireRoles(c, ['superadmin', 'directora_clinica']);
+  if (denied) return denied;
   const db = c.env.DB;
   await ensureControlDataTables(db);
   const res: any = await db
@@ -3536,6 +3542,38 @@ app.post('/api/auth/login', async (c) => {
   const cache = c.env.CACHE;
   await ensureControlDataTables(db);
 
+  const clientIp = c.req.header('cf-connecting-ip') || c.req.header('x-forwarded-for') || '127.0.0.1';
+  const cfCountry = (
+    c.req.header('cf-ipcountry') ||
+    ((c.req.raw as any)?.cf?.country as string | undefined) ||
+    ''
+  )
+    .toUpperCase()
+    .trim();
+
+  // Geocerca Venezuela (VE): en producción exige país VE; en local/tests solo bloquea si viene país explícito != VE
+  const isLocalReq = clientIp === '127.0.0.1' || clientIp === '::1' || !c.req.header('cf-connecting-ip');
+  const requireVe = c.env?.ENVIRONMENT === 'production' || (cfCountry !== '' && cfCountry !== 'XX' && cfCountry !== 'T1');
+  if (requireVe && (!isLocalReq || cfCountry !== '') && cfCountry !== 'VE') {
+    try {
+      await db
+        .prepare(
+          `INSERT INTO auditoria_acciones (id, usuario_id, usuario_nombre, rol, sede_id, modulo, accion, detalle)
+           VALUES (?, 'anon', 'Acceso Bloqueado Geo', 'seguridad', 'victoria', 'auth', 'GEO_BLOCK_LOGIN', ?)`
+        )
+        .bind(`aud-${Date.now()}`, `Intento desde país=${cfCountry || 'DESCONOCIDO'} IP=${clientIp}`)
+        .run();
+    } catch {}
+    return c.json(
+      {
+        success: false,
+        code: 'GEO_BLOCKED_OUTSIDE_VE',
+        error: 'Acceso denegado: el inicio de sesión clínico solo está permitido desde Venezuela (VE).',
+      },
+      403
+    );
+  }
+
   let body: any;
   try {
     body = await c.req.json();
@@ -3549,21 +3587,38 @@ app.post('/api/auth/login', async (c) => {
     return c.json({ success: false, error: 'Ingresa tu cédula/correo y PIN clínico.' }, 400);
   }
 
-  const clientIp = c.req.header('cf-connecting-ip') || c.req.header('x-forwarded-for') || '127.0.0.1';
   const idNorm = identificador.toLowerCase().replace(/[^a-z0-9@.]/g, '');
   const loginRlKey = `login_rl:${clientIp}:${idNorm}`;
+  const loginIpRlKey = `login_rl_ip:${clientIp}`;
 
   if (cache) {
     try {
-      const fails = Number((await cache.get(loginRlKey)) || '0');
-      if (fails >= 10) {
+      const [fails, ipFails] = await Promise.all([
+        cache.get(loginRlKey).then((v) => Number(v || '0')),
+        cache.get(loginIpRlKey).then((v) => Number(v || '0')),
+      ]);
+      if (fails >= 5 || ipFails >= 12) {
         return c.json(
-          { success: false, error: 'Demasiados intentos fallidos. Espera 5 minutos antes de reintentar.' },
+          { success: false, error: 'Demasiados intentos fallidos. Bloqueo preventivo de 15 minutos.' },
           429
         );
       }
     } catch {}
   }
+
+  const recordFailedLogin = async () => {
+    if (!cache) return;
+    try {
+      const [prev, prevIp] = await Promise.all([
+        cache.get(loginRlKey).then((v) => Number(v || '0')),
+        cache.get(loginIpRlKey).then((v) => Number(v || '0')),
+      ]);
+      await Promise.all([
+        cache.put(loginRlKey, String(prev + 1), { expirationTtl: 900 }),
+        cache.put(loginIpRlKey, String(prevIp + 1), { expirationTtl: 900 }),
+      ]);
+    } catch {}
+  };
 
   const cleanDigits = identificador.replace(/[^0-9]/g, '');
   const cleanLower = identificador.toLowerCase();
@@ -3579,31 +3634,21 @@ app.post('/api/auth/login', async (c) => {
     .first();
 
   if (!row) {
-    if (cache) {
-      try {
-        const prev = Number((await cache.get(loginRlKey)) || '0');
-        await cache.put(loginRlKey, String(prev + 1), { expirationTtl: 300 });
-      } catch {}
-    }
-    return c.json({ success: false, error: 'Credenciales inválidas. Verifica cédula, correo y PIN.' }, 401);
+    // Mitiga enumeración por tiempo ejecutando PBKDF2 ficticio
+    await verifyPinPbkdf2(pin, '0'.repeat(64), '0'.repeat(32));
+    await recordFailedLogin();
+    return c.json({ success: false, error: 'Credenciales inválidas. Verifica tu identificador y PIN.' }, 401);
   }
 
   if (!row.activo) {
-    return c.json(
-      { success: false, error: `El acceso clínico para ${row.nombres} se encuentra suspendido.` },
-      403
-    );
+    await recordFailedLogin();
+    return c.json({ success: false, error: 'Credenciales inválidas. Verifica tu identificador y PIN.' }, 401);
   }
 
   const pinOk = await verifyPinPbkdf2(pin, row.pin_hash, row.pin_salt);
   if (!pinOk) {
-    if (cache) {
-      try {
-        const prev = Number((await cache.get(loginRlKey)) || '0');
-        await cache.put(loginRlKey, String(prev + 1), { expirationTtl: 300 });
-      } catch {}
-    }
-    return c.json({ success: false, error: 'PIN o contraseña clínica incorrecta.' }, 401);
+    await recordFailedLogin();
+    return c.json({ success: false, error: 'Credenciales inválidas. Verifica tu identificador y PIN.' }, 401);
   }
 
   if (cache) {
@@ -3611,6 +3656,23 @@ app.post('/api/auth/login', async (c) => {
       await cache.delete(loginRlKey);
     } catch {}
   }
+
+  try {
+    await db
+      .prepare(
+        `INSERT INTO auditoria_acciones (id, usuario_id, usuario_nombre, rol, sede_id, modulo, accion, detalle)
+         VALUES (?, ?, ?, ?, ?, 'auth', 'LOGIN_OK', ?)`
+      )
+      .bind(
+        `aud-${Date.now()}`,
+        row.id,
+        row.nombres,
+        row.rol,
+        row.sede_asignada || 'victoria',
+        `Login exitoso país=${cfCountry || 'LOCAL'} IP=${clientIp}`
+      )
+      .run();
+  } catch {}
 
   const user = mapUsuarioDbRow(row);
   const jti = `ses-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`;
@@ -3900,6 +3962,8 @@ app.get('/api/public/reserva-catalogo', async (c) => {
     })
   );
 
+  // Datos vivos de #Data: nunca servir desde caché de navegador/CDN
+  c.header('Cache-Control', 'no-store');
   return c.json({
     odontologos: odontologosSigned,
     tratamientos: (tratamientosRes?.results || []).map((r: any) => ({
@@ -3998,6 +4062,7 @@ app.post('/api/public/pacientes/autoregistro', async (c) => {
 app.get('/api/config/sedes', async (c) => {
   const db = c.env.DB;
   await ensureControlDataTables(db);
+  c.header('Cache-Control', 'no-store');
 
   try {
     const result: any = await db.prepare(`SELECT * FROM configuraciones_sedes ORDER BY id ASC`).all();
@@ -4156,11 +4221,11 @@ app.get('/api/control-data', async (c) => {
 
       if (!Array.isArray(diasVictoria) && !Array.isArray(diasTovar)) {
         if (esMaria) {
-          diasVictoria = ['LUN', 'MAR', 'MIÉ', 'JUE'];
-          diasTovar = ['VIE', 'SÁB'];
+          diasVictoria = ['JUE', 'VIE', 'SÁB'];
+          diasTovar = ['MAR', 'MIÉ'];
         } else if (esJulianny) {
-          diasVictoria = ['MAR', 'JUE', 'SÁB'];
-          diasTovar = ['LUN', 'MIÉ', 'VIE'];
+          diasVictoria = ['LUN', 'MAR', 'MIÉ', 'SÁB'];
+          diasTovar = ['JUE'];
         } else if (r.sede_id === 'victoria') {
           diasVictoria = ['LUN', 'MAR', 'MIÉ', 'JUE', 'VIE', 'SÁB'];
           diasTovar = [];
@@ -4168,8 +4233,8 @@ app.get('/api/control-data', async (c) => {
           diasVictoria = [];
           diasTovar = ['LUN', 'MAR', 'MIÉ', 'JUE', 'VIE', 'SÁB'];
         } else {
-          diasVictoria = ['LUN', 'MAR', 'MIÉ', 'JUE'];
-          diasTovar = ['VIE', 'SÁB'];
+          diasVictoria = ['JUE', 'VIE', 'SÁB'];
+          diasTovar = ['MAR', 'MIÉ'];
         }
       }
 
@@ -5516,6 +5581,129 @@ app.get('/api/auditoria', async (c) => {
   }));
 
   return c.json(items);
+});
+
+// 9.6. Telemetría Anónima de Landing, Google Web Vitals (LCP/CLS) y Detección de Bots
+const classifyUserAgent = (ua: string): 'verified_bot' | 'automated_bot' | 'human' => {
+  const lower = ua.toLowerCase();
+  if (/googlebot|bingbot|applebot|duckduckbot|whatsapp|facebookexternalhit|twitterbot|linkedinbot|slackbot/i.test(lower)) {
+    return 'verified_bot';
+  }
+  if (/bot|crawler|spider|curl|wget|python|headless|puppeteer|playwright|scrapy|httpclient/i.test(lower)) {
+    return 'automated_bot';
+  }
+  return 'human';
+};
+
+app.post('/api/public/metrics', async (c) => {
+  const cache = c.env.CACHE;
+  const ua = c.req.header('user-agent') || '';
+  const uaKind = classifyUserAgent(ua);
+  const country = (c.req.header('cf-ipcountry') || 'LOCAL').toUpperCase().slice(0, 8);
+
+  let body: any = {};
+  try {
+    body = await c.req.json();
+  } catch {
+    return c.json({ ok: false }, 400);
+  }
+
+  const allowedEvents = new Set(['landing_view', 'cta_reservar', 'cta_whatsapp', 'reserva_confirmada']);
+  const event = allowedEvents.has(String(body?.event)) ? String(body.event) : 'landing_view';
+  const lcpMs = typeof body?.lcpMs === 'number' && body.lcpMs > 0 && body.lcpMs < 60000 ? Math.round(body.lcpMs) : null;
+  const cls = typeof body?.cls === 'number' && body.cls >= 0 && body.cls < 10 ? Number(body.cls.toFixed(3)) : null;
+
+  if (cache) {
+    const day = new Date().toISOString().slice(0, 10);
+    const key = `metrics:${day}`;
+    try {
+      const raw = await cache.get(key);
+      const data = raw
+        ? JSON.parse(raw)
+        : {
+            day,
+            events: { landing_view: 0, cta_reservar: 0, cta_whatsapp: 0, reserva_confirmada: 0 },
+            traffic: { human: 0, verified_bot: 0, automated_bot: 0 },
+            lcpSum: 0,
+            lcpCount: 0,
+            clsSum: 0,
+            clsCount: 0,
+            countries: {} as Record<string, number>,
+          };
+      data.events[event] = (data.events[event] || 0) + 1;
+      data.traffic[uaKind] = (data.traffic[uaKind] || 0) + 1;
+      data.countries[country] = (data.countries[country] || 0) + 1;
+      if (lcpMs !== null) {
+        data.lcpSum += lcpMs;
+        data.lcpCount += 1;
+      }
+      if (cls !== null) {
+        data.clsSum += cls;
+        data.clsCount += 1;
+      }
+      await cache.put(key, JSON.stringify(data), { expirationTtl: 60 * 60 * 24 * 30 });
+    } catch {}
+  }
+
+  return c.json({ ok: true, uaKind });
+});
+
+app.get('/api/superadmin/metrics', async (c) => {
+  const denied = requireRoles(c, ['superadmin', 'directora_clinica']);
+  if (denied) return denied;
+  const cache = c.env.CACHE;
+  const days: string[] = [];
+  for (let i = 0; i < 7; i++) {
+    const d = new Date(Date.now() - i * 86400000).toISOString().slice(0, 10);
+    days.push(d);
+  }
+
+  const summary = {
+    days: 7,
+    events: { landing_view: 0, cta_reservar: 0, cta_whatsapp: 0, reserva_confirmada: 0 },
+    traffic: { human: 0, verified_bot: 0, automated_bot: 0 },
+    avgLcpMs: null as number | null,
+    avgCls: null as number | null,
+    topCountries: [] as Array<{ country: string; count: number }>,
+  };
+
+  if (!cache) return c.json(summary);
+
+  let lcpSum = 0;
+  let lcpCount = 0;
+  let clsSum = 0;
+  let clsCount = 0;
+  const countryMap: Record<string, number> = {};
+
+  const rows = await Promise.all(days.map((d) => cache.get(`metrics:${d}`).catch(() => null)));
+  for (const raw of rows) {
+    if (!raw) continue;
+    try {
+      const parsed = JSON.parse(raw);
+      for (const k of Object.keys(summary.events) as Array<keyof typeof summary.events>) {
+        summary.events[k] += Number(parsed?.events?.[k] || 0);
+      }
+      for (const k of Object.keys(summary.traffic) as Array<keyof typeof summary.traffic>) {
+        summary.traffic[k] += Number(parsed?.traffic?.[k] || 0);
+      }
+      lcpSum += Number(parsed?.lcpSum || 0);
+      lcpCount += Number(parsed?.lcpCount || 0);
+      clsSum += Number(parsed?.clsSum || 0);
+      clsCount += Number(parsed?.clsCount || 0);
+      for (const [ct, cnt] of Object.entries(parsed?.countries || {})) {
+        countryMap[ct] = (countryMap[ct] || 0) + Number(cnt || 0);
+      }
+    } catch {}
+  }
+
+  if (lcpCount > 0) summary.avgLcpMs = Math.round(lcpSum / lcpCount);
+  if (clsCount > 0) summary.avgCls = Number((clsSum / clsCount).toFixed(3));
+  summary.topCountries = Object.entries(countryMap)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 5)
+    .map(([country, count]) => ({ country, count }));
+
+  return c.json(summary);
 });
 
 export default app;

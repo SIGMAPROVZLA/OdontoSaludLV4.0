@@ -115,6 +115,11 @@ export function resolveGoogleMapsExternalUrl(
   return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`;
 }
 
+const KNOWN_MAPS_SHORTLINK_CIDS: Record<string, string> = {
+  '8UWpxQeaDif2vGGu5': '6186258510291259307', // OdontoSalud La Victoria
+  'nD8Q8uNAg2dx946s5': '15520429294063616540', // OdontoSalud La Victoria (Sede Colonia Tovar)
+};
+
 export function resolveGoogleMapsEmbedUrl(
   sede: Pick<SedeInfo, 'nombre' | 'direccion' | 'ciudad' | 'estadoVzla' | 'googleMapsUrl'>
 ): string {
@@ -123,14 +128,41 @@ export function resolveGoogleMapsEmbedUrl(
     return rawUrl;
   }
 
-  // Extraer coordenadas exactas si vienen en googleMapsUrl desde Data (@lat,lng o q=lat,lng)
+  // 1. Si es un enlace completo de Google Maps Place con FTID (0x...:0x...), extraer CID exacto de Google Business
+  const ftidMatch = rawUrl.match(/0x[0-9a-fA-F]+:0x([0-9a-fA-F]+)/);
+  if (ftidMatch?.[1]) {
+    try {
+      const cid = BigInt(`0x${ftidMatch[1]}`).toString();
+      return `https://maps.google.com/maps?cid=${cid}&hl=es&output=embed`;
+    } catch (_) {
+      // continuar con otros métodos
+    }
+  }
+
+  // 2. Si es un shortlink conocido de #Data (maps.app.goo.gl/...), resolver directamente a su ficha Google Business (CID)
+  for (const [shortCode, cid] of Object.entries(KNOWN_MAPS_SHORTLINK_CIDS)) {
+    if (rawUrl.includes(shortCode)) {
+      return `https://maps.google.com/maps?cid=${cid}&hl=es&output=embed`;
+    }
+  }
+
+  // 3. Extraer coordenadas exactas del PIN (!3dLAT!4dLNG) o cámara (@lat,lng / q=lat,lng)
+  const pinMatch = rawUrl.match(/!3d(-?\d{1,3}\.\d+)!4d(-?\d{1,3}\.\d+)/);
+  if (pinMatch?.[1] && pinMatch?.[2]) {
+    const coords = `${pinMatch[1]},${pinMatch[2]}`;
+    const label = (sede.nombre || '').trim();
+    return label
+      ? `https://maps.google.com/maps?q=${encodeURIComponent(label)}&ll=${encodeURIComponent(coords)}&z=17&hl=es&output=embed`
+      : `https://maps.google.com/maps?q=${encodeURIComponent(coords)}&hl=es&z=17&output=embed`;
+  }
+
   const coordsMatch = rawUrl.match(/(?:@|[?&]q=)(-?\d{1,3}\.\d+,\s*-?\d{1,3}\.\d+)/);
   if (coordsMatch?.[1]) {
     const coords = coordsMatch[1].replace(/\s+/g, '');
     return `https://maps.google.com/maps?q=${encodeURIComponent(coords)}&hl=es&z=17&output=embed`;
   }
 
-  // Si hay dirección explícita en Data, usarla como ubicación confiable embebible (shortlinks maps.app.goo.gl bloquean iframe)
+  // 4. Fallback por dirección explícita en Data (si es un shortlink desconocido sin coordenadas ni CID)
   const direccionQuery = [sede.direccion, sede.ciudad, sede.estadoVzla]
     .map((s) => (s || '').trim())
     .filter(Boolean)
@@ -140,8 +172,7 @@ export function resolveGoogleMapsEmbedUrl(
     return `https://maps.google.com/maps?q=${encodeURIComponent(direccionQuery)}&hl=es&z=16&output=embed`;
   }
 
-  const fallbackQuery = [sede.nombre, sede.ciudad].filter(Boolean).join(', ') || 'OdontoSalud La Victoria';
-  return `https://maps.google.com/maps?q=${encodeURIComponent(fallbackQuery)}&hl=es&z=16&output=embed`;
+  return `https://maps.google.com/maps?q=${encodeURIComponent('OdontoSalud La Victoria')}&hl=es&z=16&output=embed`;
 }
 
 export interface BookingDeepLinkParams {

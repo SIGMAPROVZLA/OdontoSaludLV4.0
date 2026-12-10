@@ -200,6 +200,7 @@ export class ApiClient {
     try {
       const res = await fetch(`${API_BASE_URL}/public/reserva-catalogo`, {
         headers: this.getHeaders(undefined, false),
+        cache: 'no-store',
       });
       if (!res.ok) return null;
       return await res.json();
@@ -1358,6 +1359,7 @@ export class ApiClient {
     try {
       const res = await fetch(`${API_BASE_URL}/config/sedes`, {
         headers: this.getHeaders(undefined, false),
+        cache: 'no-store',
       });
       if (!res.ok) throw new Error('Error al obtener sedes');
       return await res.json();
@@ -1377,6 +1379,43 @@ export class ApiClient {
       return await res.json();
     } catch (err: any) {
       return { success: false, message: err?.message || 'Error de red' };
+    }
+  }
+
+  // 16. Telemetría anónima de Landing, Core Web Vitals (Google) y Bots
+  static trackPublicMetric(payload: {
+    event: 'landing_view' | 'cta_reservar' | 'cta_whatsapp' | 'reserva_confirmada';
+    lcpMs?: number;
+    cls?: number;
+  }): void {
+    try {
+      const url = `${API_BASE_URL}/public/metrics`;
+      const body = JSON.stringify(payload);
+      if (typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
+        const blob = new Blob([body], { type: 'application/json' });
+        navigator.sendBeacon(url, blob);
+        return;
+      }
+      fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, keepalive: true }).catch(() => {});
+    } catch {}
+  }
+
+  static async getLandingMetrics(): Promise<{
+    days: number;
+    events: { landing_view: number; cta_reservar: number; cta_whatsapp: number; reserva_confirmada: number };
+    traffic: { human: number; verified_bot: number; automated_bot: number };
+    avgLcpMs: number | null;
+    avgCls: number | null;
+    topCountries: Array<{ country: string; count: number }>;
+  } | null> {
+    try {
+      const res = await fetch(`${API_BASE_URL}/superadmin/metrics`, {
+        headers: this.getHeaders(undefined, false),
+      });
+      if (!res.ok) return null;
+      return await res.json();
+    } catch {
+      return null;
     }
   }
 }

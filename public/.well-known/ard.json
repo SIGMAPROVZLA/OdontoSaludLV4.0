@@ -1,0 +1,38 @@
+{
+  "version": "1.0",
+  "name": "OdontoSalud La Victoria & Colonia Tovar",
+  "description": "Plataforma odontológica multisede en Aragua, Venezuela. Catálogo de tratamientos, especialistas, horarios y reserva de citas en línea.",
+  "homepage": "https://odontosaludlavictoria.com/",
+  "entries": [
+    {
+      "name": "Landing Oficial OdontoSalud",
+      "description": "Información de sedes en La Victoria y Colonia Tovar, especialistas, horarios y ubicaciones.",
+      "url": "https://odontosaludlavictoria.com/",
+      "type": "webpage"
+    },
+    {
+      "name": "Portal de Reservas Online",
+      "description": "Agendamiento paso a paso de citas odontológicas con emisión de pase digital QR.",
+      "url": "https://citas.odontosaludlv.com/#reserva",
+      "type": "webpage"
+    },
+    {
+      "name": "Catálogo Público de Especialistas y Tratamientos",
+      "description": "API JSON de solo lectura con especialidades, horarios semanales y tratamientos activos.",
+      "url": "https://odontosaludlavictoria.com/api/public/reserva-catalogo",
+      "type": "api"
+    },
+    {
+      "name": "Configuración Pública de Sedes",
+      "description": "API JSON con direcciones, teléfonos y enlaces de Google Business de ambas sedes.",
+      "url": "https://odontosaludlavictoria.com/api/config/sedes",
+      "type": "api"
+    },
+    {
+      "name": "Documentación para Agentes (llms.txt)",
+      "description": "Resumen estructurado en Markdown de los servicios y rutas públicas.",
+      "url": "https://odontosaludlavictoria.com/llms.txt",
+      "type": "document"
+    }
+  ]
+}

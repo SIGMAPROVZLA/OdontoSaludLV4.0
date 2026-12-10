@@ -17,17 +17,20 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({ onNavigateTab })
   const [subTab, setSubTab] = useState<'usuarios_auth' | 'paletas' | 'motion_apis' | 'novedades' | 'auditoria'>('usuarios_auth');
   const [health, setHealth] = useState<EdgeHealthMetrics | null>(null);
   const [auditorias, setAuditorias] = useState<AuditoriaAccionItem[]>([]);
+  const [landingMetrics, setLandingMetrics] = useState<Awaited<ReturnType<typeof ApiClient.getLandingMetrics>>>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
   const cargarTelemetriaYAuditoria = async () => {
     setIsRefreshing(true);
     try {
-      const [h, aud] = await Promise.all([
+      const [h, aud, lm] = await Promise.all([
         ApiClient.getEdgeHealthMetrics(),
         ApiClient.getAuditoriaAcciones(30),
+        ApiClient.getLandingMetrics(),
       ]);
       setHealth(h);
       setAuditorias(aud || []);
+      setLandingMetrics(lm);
     } finally {
       setIsRefreshing(false);
     }
@@ -135,6 +138,53 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({ onNavigateTab })
                 {health?.d1Stats.totalSellosForenses ?? 0}
               </span>
               <span className="text-[10px] font-mono text-white/70">Inmutables</span>
+            </div>
+          </div>
+        </div>
+
+        {/* Métricas Landing, Google Core Web Vitals (LCP/CLS) y Bots (Últimos 7 días en KV) */}
+        <div className="relative z-10 grid grid-cols-2 md:grid-cols-4 gap-3 mt-3 pt-3 border-t border-white/10">
+          <div className="p-3 rounded-2xl bg-white/5 border border-white/10">
+            <span className="text-[10px] uppercase font-bold text-surface-container block">Visitas Landing (7d)</span>
+            <div className="flex items-baseline gap-1.5 mt-1">
+              <span className="font-display font-black text-xl text-white">
+                {landingMetrics?.events.landing_view ?? 0}
+              </span>
+              <span className="text-[10px] font-bold text-sky-300">
+                {landingMetrics?.traffic.human ?? 0} humanos
+              </span>
+            </div>
+          </div>
+
+          <div className="p-3 rounded-2xl bg-white/5 border border-white/10">
+            <span className="text-[10px] uppercase font-bold text-surface-container block">Bots Detectados (7d)</span>
+            <div className="flex items-baseline gap-1.5 mt-1">
+              <span className="font-display font-black text-xl text-amber-300">
+                {(landingMetrics?.traffic.verified_bot ?? 0) + (landingMetrics?.traffic.automated_bot ?? 0)}
+              </span>
+              <span className="text-[10px] text-slate-300">
+                {landingMetrics?.traffic.verified_bot ?? 0} Google/OK · {landingMetrics?.traffic.automated_bot ?? 0} auto
+              </span>
+            </div>
+          </div>
+
+          <div className="p-3 rounded-2xl bg-white/5 border border-white/10">
+            <span className="text-[10px] uppercase font-bold text-surface-container block">Google LCP Promedio</span>
+            <div className="flex items-baseline gap-1.5 mt-1">
+              <span className="font-display font-black text-xl text-emerald-300">
+                {landingMetrics?.avgLcpMs != null ? `${(landingMetrics.avgLcpMs / 1000).toFixed(2)} s` : '—'}
+              </span>
+              <span className="text-[10px] text-emerald-400 font-bold">Meta ≤ 2.5s</span>
+            </div>
+          </div>
+
+          <div className="p-3 rounded-2xl bg-white/5 border border-white/10">
+            <span className="text-[10px] uppercase font-bold text-surface-container block">Google CLS Promedio</span>
+            <div className="flex items-baseline gap-1.5 mt-1">
+              <span className="font-display font-black text-xl text-emerald-300">
+                {landingMetrics?.avgCls != null ? landingMetrics.avgCls : '—'}
+              </span>
+              <span className="text-[10px] text-emerald-400 font-bold">Meta ≤ 0.1</span>
             </div>
           </div>
         </div>

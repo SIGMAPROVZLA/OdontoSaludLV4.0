@@ -16,7 +16,7 @@ import {
   getAuthToken,
   setAuthSession,
 } from './utils/userSession';
-import { isCitasHost, isLandingHost } from './utils/publicPortalUrl';
+import { isAppHost, isCitasHost, isLandingHost } from './utils/publicPortalUrl';
 
 const DashboardView = lazy(() => import('./components/dashboard/DashboardView').then((m) => ({ default: m.DashboardView })));
 const BookingFlow = lazy(() => import('./components/booking/BookingFlow').then((m) => ({ default: m.BookingFlow })));
@@ -31,14 +31,54 @@ const VictoriaAssistantModal = lazy(() =>
 );
 const ControlDataView = lazy(() => import('./components/data/ControlDataView').then((m) => ({ default: m.ControlDataView })));
 const SuperAdminView = lazy(() => import('./components/superadmin/SuperAdminView').then((m) => ({ default: m.SuperAdminView })));
+import { LandingView } from './components/landing/LandingView';
 const LoginView = lazy(() => import('./components/auth/LoginView').then((m) => ({ default: m.LoginView })));
-const LandingView = lazy(() => import('./components/landing/LandingView').then((m) => ({ default: m.LandingView })));
 
-const ViewFallback: React.FC = () => (
-  <div className="flex items-center justify-center py-16 text-sm text-slate-400">
-    Cargando módulo clínico...
-  </div>
-);
+const ViewFallback: React.FC = () => {
+  const [progreso, setProgreso] = useState(14);
+
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      setProgreso((prev) => {
+        if (prev >= 92) return 92;
+        const paso = prev < 50 ? 11 : prev < 78 ? 6 : 2;
+        return Math.min(92, prev + paso);
+      });
+    }, 110);
+    return () => window.clearInterval(id);
+  }, []);
+
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className="flex flex-col items-center justify-center min-h-[55vh] py-16 px-4"
+    >
+      <div className="w-full max-w-xs rounded-3xl border border-slate-200/80 bg-white/85 backdrop-blur-md p-6 shadow-sm flex flex-col items-center gap-4 text-center">
+        <img
+          src="/brand/logo-odontosalud-vertical.png"
+          alt="OdontoSalud La Victoria"
+          width={96}
+          height={96}
+          className="h-20 w-auto object-contain motion-safe:animate-pulse"
+        />
+
+        <div className="w-full space-y-2">
+          <div className="flex items-center justify-between text-xs font-bold text-slate-700">
+            <span>Cargando módulo clínico...</span>
+            <span className="tabular-nums text-teal-700 font-extrabold">{progreso}%</span>
+          </div>
+          <div className="w-full h-2 rounded-full bg-slate-100 overflow-hidden">
+            <div
+              className="h-full rounded-full bg-gradient-to-r from-teal-600 to-emerald-500 motion-safe:transition-all motion-safe:duration-150"
+              style={{ width: `${progreso}%` }}
+            />
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
 
 const parseTabFromLocation = (): TabId => {
   if (typeof window === 'undefined') return 'dashboard';
@@ -118,6 +158,13 @@ export const AppContent: React.FC = () => {
       window.removeEventListener(EVENT_SESION_ACTUALIZADA, handleSessionSync);
     };
   }, []);
+
+  useEffect(() => {
+    const robotsMeta = document.querySelector('meta[name="robots"]');
+    if (!robotsMeta) return;
+    const isPrivate = isAppHost() || (activeTab !== 'landing' && activeTab !== 'reserva');
+    robotsMeta.setAttribute('content', isPrivate ? 'noindex, nofollow' : 'index, follow');
+  }, [activeTab]);
 
   const hasTabPermission = (tab: TabId, user: UsuarioSistemaItem | null): boolean => {
     if (tab === 'login' || tab === 'reserva' || tab === 'landing') return true;

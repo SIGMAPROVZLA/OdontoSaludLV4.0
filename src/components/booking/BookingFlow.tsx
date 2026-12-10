@@ -27,6 +27,50 @@ import { getActiveSessionUser, getAuthToken } from '../../utils/userSession';
 import { buildPublicBookingUrl, parseBookingDeepLink } from '../../utils/publicPortalUrl';
 import { validateNuevoPacienteForm } from '../../utils/bookingValidation';
 import { QrCodeSvg } from '../common/QrCodeSvg';
+import { buildPdfFromJpeg } from '../../utils/pdfFromJpeg';
+
+const loadImage = (src: string) =>
+  new Promise<HTMLImageElement>((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => resolve(image);
+    image.onerror = reject;
+    image.src = src;
+  });
+
+// Ajusta texto largo a varias líneas dentro de un ancho máximo; devuelve la Y final
+const drawWrapped = (
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  y: number,
+  maxWidth: number,
+  lineHeight: number,
+  maxLines = 2
+): number => {
+  const words = text.split(/\s+/);
+  let line = '';
+  let lines = 0;
+  for (const word of words) {
+    const test = line ? `${line} ${word}` : word;
+    if (ctx.measureText(test).width > maxWidth && line) {
+      if (lines === maxLines - 1) {
+        ctx.fillText(`${line}…`, x, y);
+        return y + lineHeight;
+      }
+      ctx.fillText(line, x, y);
+      y += lineHeight;
+      lines++;
+      line = word;
+    } else {
+      line = test;
+    }
+  }
+  if (line) {
+    ctx.fillText(line, x, y);
+    y += lineHeight;
+  }
+  return y;
+};
 
 interface DoctorOption {
   id: string;
@@ -217,7 +261,7 @@ const getDoctorAvatar = (nombre: string = '', box: number = 1): string => {
     return 'https://images.unsplash.com/photo-1559839734-2b71ea197ec2?auto=format&fit=crop&w=200&q=80';
   }
   if (n.includes('julianny') || n.includes('rebolledo') || n.includes('ramos')) {
-    return 'https://images.unsplash.com/photo-1594824813637-4560767733a1?auto=format&fit=crop&w=200&q=80';
+    return 'https://images.unsplash.com/photo-1551836022-d5d88e9218df?auto=format&fit=crop&w=200&fm=webp&q=75';
   }
   if (n.includes('sandra') || n.includes('carreño') || n.includes('carreno')) {
     return 'https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?auto=format&fit=crop&w=200&q=80';
@@ -232,11 +276,11 @@ const getDoctorAvatar = (nombre: string = '', box: number = 1): string => {
     return 'https://images.unsplash.com/photo-1622253692010-333f2da6031d?auto=format&fit=crop&w=200&q=80';
   }
   if (n.includes('páez') || n.includes('paez') || n.includes('valentina') || n.includes('gómez') || n.includes('gomez')) {
-    return 'https://images.unsplash.com/photo-1594824813637-4560767733a1?auto=format&fit=crop&w=200&q=80';
+    return 'https://images.unsplash.com/photo-1551836022-d5d88e9218df?auto=format&fit=crop&w=200&fm=webp&q=75';
   }
   return box % 2 === 0
     ? 'https://images.unsplash.com/photo-1622253692010-333f2da6031d?auto=format&fit=crop&w=200&q=80'
-    : 'https://images.unsplash.com/photo-1594824813637-4560767733a1?auto=format&fit=crop&w=200&q=80';
+    : 'https://images.unsplash.com/photo-1551836022-d5d88e9218df?auto=format&fit=crop&w=200&fm=webp&q=75';
 };
 
 const cleanAvatar = (rawAvatar?: string, nombre: string = '', box: number = 1): string => {
@@ -371,7 +415,12 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
     loader.then((remote) => {
       if (!remote) return;
       if (remote.odontologos && remote.odontologos.length > 0) {
-        setDataOdontologos(normalizarListaOdontologos(remote.odontologos));
+        const vivos = normalizarListaOdontologos(remote.odontologos);
+        setDataOdontologos(vivos);
+        // Reemplaza la caché local obsoleta con los datos vivos de D1 (#Data)
+        try {
+          localStorage.setItem('odontosalud_data_odontologos', JSON.stringify(vivos));
+        } catch {}
       }
       if (remote.citas && Array.isArray(remote.citas)) {
         setDataCitas(remote.citas);
@@ -1404,120 +1453,193 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
     setIsSubmitting(false);
   };
 
-  const generarQrComprobantePngBlob = async (): Promise<Blob | null> => {
+  // Tarjeta Resumen de Cita (Canvas 100% cliente): logo + datos + QR. Base para PNG y PDF.
+  const generarTarjetaResumenCanvas = async (): Promise<HTMLCanvasElement | null> => {
     const svgEl = qrWrapperRef.current?.querySelector('svg');
-    if (!svgEl) return null;
+    const sedeFinal = getSedeInfo(selectedSedeId);
+    const W = 720;
+    const H = 1080;
+    const canvas = document.createElement('canvas');
+    canvas.width = W;
+    canvas.height = H;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
 
-    const svgData = new XMLSerializer().serializeToString(svgEl);
-    const svgBlob = new Blob([svgData], { type: 'image/svg+xml;charset=utf-8' });
-    const svgUrl = URL.createObjectURL(svgBlob);
+    // Fondo y encabezado
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, W, H);
+    const grad = ctx.createLinearGradient(0, 0, W, 0);
+    grad.addColorStop(0, '#0F766E');
+    grad.addColorStop(1, '#10B981');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, W, 170);
 
     try {
-      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-        const image = new Image();
-        image.onload = () => resolve(image);
-        image.onerror = reject;
-        image.src = svgUrl;
-      });
-
-      const canvas = document.createElement('canvas');
-      canvas.width = 520;
-      canvas.height = 640;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return null;
-
+      const logo = await loadImage('/brand/logo-odontosalud-vertical.png');
+      const lh = 130;
+      const lw = (logo.width / logo.height) * lh;
       ctx.fillStyle = '#FFFFFF';
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-      ctx.fillStyle = '#0F2B48';
-      ctx.font = 'bold 24px sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText('OdontoSalud • Pase Digital', canvas.width / 2, 48);
-
-      ctx.fillStyle = '#0D9488';
-      ctx.font = 'bold 20px monospace';
-      ctx.fillText(`Turno: ${codigoConfirmacion || 'ODL'}`, canvas.width / 2, 82);
-
-      ctx.drawImage(img, 100, 108, 320, 320);
-
-      ctx.fillStyle = '#1E293B';
-      ctx.font = 'bold 18px sans-serif';
-      ctx.fillText((nombres || 'Paciente').slice(0, 34), canvas.width / 2, 468);
-
-      ctx.fillStyle = '#475569';
-      ctx.font = '15px sans-serif';
-      ctx.fillText(`${cedulaTipo}-${cedulaNumero} • ${getSedeInfo(selectedSedeId).nombre}`, canvas.width / 2, 498);
-      ctx.fillText(`${formatearFechaLegibleIso(selectedDate)} • ${selectedSlot}`, canvas.width / 2, 526);
-      ctx.fillText(`${selectedDoctor ? selectedDoctor.nombre : 'Por asignar'}`, canvas.width / 2, 554);
-
-      ctx.fillStyle = '#64748B';
-      ctx.font = '12px sans-serif';
-      ctx.fillText('Presentar en recepción 10 minutos antes de tu cita', canvas.width / 2, 602);
-
-      return await new Promise<Blob | null>((resolve) => canvas.toBlob((b) => resolve(b), 'image/png'));
+      ctx.beginPath();
+      ctx.roundRect(32, 20, lw + 20, lh + 10, 18);
+      ctx.fill();
+      ctx.drawImage(logo, 42, 25, lw, lh);
     } catch {
-      return null;
-    } finally {
-      URL.revokeObjectURL(svgUrl);
+      // logo opcional
     }
+
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = 'bold 34px sans-serif';
+    ctx.fillText('Tarjeta de Cita', W - 36, 72);
+    ctx.font = '20px sans-serif';
+    ctx.fillText(sedeFinal.nombre, W - 36, 106);
+    ctx.font = 'bold 26px monospace';
+    ctx.fillText(codigoConfirmacion || 'ODL', W - 36, 146);
+
+    // Filas de datos
+    ctx.textAlign = 'left';
+    const filas: Array<[string, string]> = [
+      ['PACIENTE', `${nombres || 'Paciente'} • ${cedulaTipo}-${cedulaNumero}`],
+      ['TRATAMIENTO', treatment || 'Evaluación'],
+      ['FECHA Y HORA', `${formatearFechaLegibleIso(selectedDate)} • ${selectedSlot}`],
+      [
+        'ESPECIALISTA',
+        `${selectedDoctor ? selectedDoctor.nombre : 'Por asignar'} (Box 0${selectedDoctor ? selectedDoctor.box : 1})`,
+      ],
+      ['SEDE', `${sedeFinal.nombre} • ${sedeFinal.direccion}`],
+    ];
+    let y = 222;
+    for (const [label, value] of filas) {
+      ctx.fillStyle = '#64748B';
+      ctx.font = 'bold 16px sans-serif';
+      ctx.fillText(label, 48, y);
+      ctx.fillStyle = '#0F172A';
+      ctx.font = 'bold 24px sans-serif';
+      y = drawWrapped(ctx, value, 48, y + 32, W - 96, 30, 2) + 14;
+      ctx.strokeStyle = '#E2E8F0';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(48, y - 10);
+      ctx.lineTo(W - 48, y - 10);
+      ctx.stroke();
+      y += 22;
+    }
+
+    // QR de check-in
+    if (svgEl) {
+      const svgUrl = URL.createObjectURL(
+        new Blob([new XMLSerializer().serializeToString(svgEl)], { type: 'image/svg+xml;charset=utf-8' })
+      );
+      try {
+        const qr = await loadImage(svgUrl);
+        const size = 260;
+        ctx.strokeStyle = '#34D399';
+        ctx.setLineDash([10, 8]);
+        ctx.lineWidth = 3;
+        ctx.strokeRect((W - size) / 2 - 16, y - 4, size + 32, size + 32);
+        ctx.setLineDash([]);
+        ctx.drawImage(qr, (W - size) / 2, y + 12, size, size);
+        y += size + 50;
+      } catch {
+        // QR opcional
+      } finally {
+        URL.revokeObjectURL(svgUrl);
+      }
+    }
+
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#475569';
+    ctx.font = '18px sans-serif';
+    ctx.fillText('Presenta esta tarjeta en recepción 10 minutos antes de tu cita.', W / 2, Math.min(y + 10, H - 60));
+    ctx.fillStyle = '#0F766E';
+    ctx.font = 'bold 18px sans-serif';
+    ctx.fillText(`WhatsApp ${sedeFinal.whatsapp || sedeFinal.telefono}`, W / 2, H - 30);
+    return canvas;
   };
 
-  const guardarComprobanteEnDispositivo = async () => {
-    const blob = await generarQrComprobantePngBlob();
-    if (!blob) {
-      await copiarResumenCita();
-      setQrActionStatus('Resumen copiado al portapapeles.');
-      setTimeout(() => setQrActionStatus(null), 2500);
-      return;
-    }
-    const url = URL.createObjectURL(blob);
+  const generarArchivosTarjeta = async (): Promise<{ png: File; pdf: File } | null> => {
+    const canvas = await generarTarjetaResumenCanvas();
+    if (!canvas) return null;
+    const toBlob = (type: string, q?: number) =>
+      new Promise<Blob | null>((resolve) => canvas.toBlob((b) => resolve(b), type, q));
+    const [pngBlob, jpgBlob] = await Promise.all([toBlob('image/png'), toBlob('image/jpeg', 0.92)]);
+    if (!pngBlob || !jpgBlob) return null;
+    const pdfBytes = buildPdfFromJpeg(new Uint8Array(await jpgBlob.arrayBuffer()), canvas.width, canvas.height);
+    const base = `cita-odontosalud-${codigoConfirmacion || 'resumen'}`;
+    return {
+      png: new File([pngBlob], `${base}.png`, { type: 'image/png' }),
+      pdf: new File([pdfBytes], `${base}.pdf`, { type: 'application/pdf' }),
+    };
+  };
+
+  const descargarArchivo = (file: File) => {
+    const url = URL.createObjectURL(file);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `comprobante-odontosalud-${codigoConfirmacion || 'cita'}.png`;
+    a.download = file.name;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-    setQrActionStatus('Pase QR guardado en tu dispositivo.');
-    setTimeout(() => setQrActionStatus(null), 2500);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
-  const compartirComprobante = async () => {
-    const sedeFinal = getSedeInfo(selectedSedeId);
-    const texto =
-      `OdontoSalud (${sedeFinal.nombre}) - Código ${codigoConfirmacion}\n` +
-      `Paciente: ${nombres} (${cedulaTipo}-${cedulaNumero})\n` +
-      `Tratamiento: ${treatment}\n` +
-      `Fecha y Hora: ${formatearFechaLegibleIso(selectedDate)} • ${selectedSlot}\n` +
-      `Especialista: ${selectedDoctor ? selectedDoctor.nombre : 'Por asignar'}`;
+  const avisarQr = (msg: string) => {
+    setQrActionStatus(msg);
+    setTimeout(() => setQrActionStatus(null), 3000);
+  };
 
-    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
-      try {
-        const blob = await generarQrComprobantePngBlob();
-        if (blob) {
-          const file = new File([blob], `pase-odontosalud-${codigoConfirmacion || 'cita'}.png`, {
-            type: 'image/png',
-          });
-          if (typeof navigator.canShare === 'function' && navigator.canShare({ files: [file] })) {
-            await navigator.share({
-              title: `Pase de Cita ${codigoConfirmacion} • OdontoSalud`,
-              text: texto,
-              files: [file],
-            });
+  const guardarComprobanteEnDispositivo = async () => {
+    const files = await generarArchivosTarjeta();
+    if (!files) {
+      await copiarResumenCita();
+      avisarQr('Resumen copiado al portapapeles.');
+      return;
+    }
+    descargarArchivo(files.png);
+    descargarArchivo(files.pdf);
+    avisarQr('Imagen (PNG) y tarjeta PDF guardadas en tu dispositivo.');
+  };
+
+  const textoCompartirCita = () => {
+    const sedeFinal = getSedeInfo(selectedSedeId);
+    return (
+      `🦷 OdontoSalud (${sedeFinal.nombre}) • Código ${codigoConfirmacion}\n` +
+      `👤 ${nombres} (${cedulaTipo}-${cedulaNumero})\n` +
+      `🩺 ${treatment}\n` +
+      `📅 ${formatearFechaLegibleIso(selectedDate)} • ${selectedSlot}\n` +
+      `👩‍⚕️ ${selectedDoctor ? selectedDoctor.nombre : 'Por asignar'}`
+    );
+  };
+
+  // Comparte imagen + PDF por la hoja nativa (WhatsApp en móvil). Escritorio: descarga ambos y abre WhatsApp Web.
+  const compartirTarjetaWhatsApp = async (formato: 'imagen' | 'pdf' | 'ambos' = 'ambos') => {
+    const files = await generarArchivosTarjeta();
+    const texto = textoCompartirCita();
+    if (files && typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      const candidatos =
+        formato === 'imagen' ? [files.png] : formato === 'pdf' ? [files.pdf] : [files.png, files.pdf];
+      // Algunos navegadores no permiten compartir varios archivos: degradar a uno solo
+      const opciones = [candidatos, [files.png], [files.pdf]];
+      for (const set of opciones) {
+        if (typeof navigator.canShare === 'function' && navigator.canShare({ files: set })) {
+          try {
+            await navigator.share({ title: `Cita ${codigoConfirmacion} • OdontoSalud`, text: texto, files: set });
             return;
+          } catch (err: any) {
+            if (err?.name === 'AbortError') return;
           }
         }
-        await navigator.share({
-          title: `Pase de Cita ${codigoConfirmacion} • OdontoSalud`,
-          text: texto,
-        });
-        return;
-      } catch (err: any) {
-        if (err?.name === 'AbortError') return;
       }
+    }
+    if (files) {
+      if (formato !== 'pdf') descargarArchivo(files.png);
+      if (formato !== 'imagen') descargarArchivo(files.pdf);
+      avisarQr('Archivos descargados: adjúntalos en el chat de WhatsApp que se abrió.');
     }
     compartirPorWhatsApp();
   };
+
+  const compartirComprobante = () => compartirTarjetaWhatsApp('ambos');
 
   const compartirPorWhatsApp = () => {
     const sedeFinal = getSedeInfo(selectedSedeId);
@@ -2152,23 +2274,39 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
                 </div>
               )}
 
-              <div className="grid grid-cols-2 gap-2 w-full">
+              <button
+                type="button"
+                onClick={compartirComprobante}
+                className="w-full py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-all active:scale-95 flex items-center justify-center gap-1.5 cursor-pointer shadow-xs"
+              >
+                <span className="material-symbols-outlined text-[16px]">share</span>
+                <span>Compartir por WhatsApp (Imagen + PDF)</span>
+              </button>
+
+              <div className="grid grid-cols-3 gap-2 w-full">
+                <button
+                  type="button"
+                  onClick={() => compartirTarjetaWhatsApp('imagen')}
+                  className="py-2 px-2 rounded-xl bg-white hover:bg-emerald-50 border border-emerald-300 text-emerald-800 text-[11px] font-bold transition-all active:scale-95 flex items-center justify-center gap-1 cursor-pointer"
+                >
+                  <span className="material-symbols-outlined text-[15px]">image</span>
+                  <span>Imagen</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => compartirTarjetaWhatsApp('pdf')}
+                  className="py-2 px-2 rounded-xl bg-white hover:bg-emerald-50 border border-emerald-300 text-emerald-800 text-[11px] font-bold transition-all active:scale-95 flex items-center justify-center gap-1 cursor-pointer"
+                >
+                  <span className="material-symbols-outlined text-[15px]">picture_as_pdf</span>
+                  <span>PDF</span>
+                </button>
                 <button
                   type="button"
                   onClick={guardarComprobanteEnDispositivo}
-                  className="py-2 px-3 rounded-xl bg-dental-deep-navy hover:bg-primary text-white text-[11px] font-bold transition-all active:scale-95 flex items-center justify-center gap-1.5 cursor-pointer shadow-xs"
+                  className="py-2 px-2 rounded-xl bg-dental-deep-navy hover:bg-primary text-white text-[11px] font-bold transition-all active:scale-95 flex items-center justify-center gap-1 cursor-pointer"
                 >
                   <span className="material-symbols-outlined text-[15px]">download</span>
-                  <span>Guardar en dispositivo</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={compartirComprobante}
-                  className="py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold transition-all active:scale-95 flex items-center justify-center gap-1.5 cursor-pointer shadow-xs"
-                >
-                  <span className="material-symbols-outlined text-[15px]">share</span>
-                  <span>Compartir</span>
+                  <span>Guardar</span>
                 </button>
               </div>
 
