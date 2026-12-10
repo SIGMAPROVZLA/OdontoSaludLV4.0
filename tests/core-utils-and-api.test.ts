@@ -7,6 +7,7 @@ import {
 } from '../src/utils/dateNormalization';
 import { parseBankReceiptText } from '../src/utils/bankOcrScanner';
 import { computeSha256Hex, generateForensicSeal } from '../src/utils/forensicHash';
+import { validateNuevoPacienteForm } from '../src/utils/bookingValidation';
 import app, { type Bindings } from '../src/server/index';
 
 describe('dateNormalization', () => {
@@ -116,5 +117,48 @@ describe('API Hono Edge (src/server/index.ts)', () => {
     const json = (await res.json()) as { success: boolean; error: string };
     expect(json.success).toBe(false);
     expect(json.error).toContain('Rate Limit KV');
+  });
+});
+
+describe('validateNuevoPacienteForm (#reserva)', () => {
+  const baseValid = {
+    cedulaTipo: 'V' as const,
+    cedulaNumero: '16.762.319',
+    nombres: 'María Alejandra Domínguez',
+    sexo: 'Femenino',
+    fechaNacimiento: '1990-05-14',
+    telefono: '+58 412-8365687',
+    email: 'maria@odontosalud.ve',
+  };
+
+  it('acepta un registro completo válido (con o sin email opcional)', () => {
+    expect(validateNuevoPacienteForm(baseValid, '2026-12-10').isValid).toBe(true);
+    expect(validateNuevoPacienteForm({ ...baseValid, email: '' }, '2026-12-10').isValid).toBe(true);
+  });
+
+  it('rechaza nombres incompletos, cédula inválida, fecha faltante/futura, teléfono corto y email inválido', () => {
+    const res1 = validateNuevoPacienteForm({ ...baseValid, nombres: 'María' }, '2026-12-10');
+    expect(res1.isValid).toBe(false);
+    expect(res1.errors.nombres).toBeTruthy();
+
+    const res2 = validateNuevoPacienteForm({ ...baseValid, cedulaNumero: '123' }, '2026-12-10');
+    expect(res2.isValid).toBe(false);
+    expect(res2.errors.cedula).toBeTruthy();
+
+    const res3 = validateNuevoPacienteForm({ ...baseValid, fechaNacimiento: '' }, '2026-12-10');
+    expect(res3.isValid).toBe(false);
+    expect(res3.errors.fechaNacimiento).toBeTruthy();
+
+    const res4 = validateNuevoPacienteForm({ ...baseValid, fechaNacimiento: '2027-01-01' }, '2026-12-10');
+    expect(res4.isValid).toBe(false);
+    expect(res4.errors.fechaNacimiento).toBeTruthy();
+
+    const res5 = validateNuevoPacienteForm({ ...baseValid, telefono: '412123' }, '2026-12-10');
+    expect(res5.isValid).toBe(false);
+    expect(res5.errors.telefono).toBeTruthy();
+
+    const res6 = validateNuevoPacienteForm({ ...baseValid, email: 'correo-malo' }, '2026-12-10');
+    expect(res6.isValid).toBe(false);
+    expect(res6.errors.email).toBeTruthy();
   });
 });

@@ -25,6 +25,7 @@ import {
 } from '../../utils/dateNormalization';
 import { getActiveSessionUser, getAuthToken } from '../../utils/userSession';
 import { buildPublicBookingUrl, parseBookingDeepLink } from '../../utils/publicPortalUrl';
+import { validateNuevoPacienteForm } from '../../utils/bookingValidation';
 import { QrCodeSvg } from '../common/QrCodeSvg';
 
 interface DoctorOption {
@@ -483,6 +484,23 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
   const [isRegisteringNew, setIsRegisteringNew] = useState<boolean>(false);
   const [authSubmitError, setAuthSubmitError] = useState<string | null>(null);
 
+  const nuevoPacienteValidation = useMemo(
+    () =>
+      validateNuevoPacienteForm(
+        {
+          cedulaTipo: authCedulaTipo,
+          cedulaNumero: authCedulaInput,
+          nombres: nuevoNombres,
+          sexo: nuevoSexo,
+          fechaNacimiento: nuevoFechaNacimiento,
+          telefono: nuevoTelefono,
+          email: nuevoEmail,
+        },
+        getFechaHoyVenezuelaIso()
+      ),
+    [authCedulaTipo, authCedulaInput, nuevoNombres, nuevoSexo, nuevoFechaNacimiento, nuevoTelefono, nuevoEmail]
+  );
+
   const debounceTimerRef = useRef<any>(null);
   const lastLookedUpCleanRef = useRef<string>('');
   const dataPacientesRef = useRef<PacienteItem[]>(dataPacientes);
@@ -635,25 +653,16 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
     }
 
     setShowAuthModal(false);
-    setOpenStep(deepLink.sede ? 'doctor' : 'sede');
+    setOpenStep('sede');
   };
 
   const handleContinuarPacienteNuevo = async () => {
-    const cleanNombres = nuevoNombres.trim();
+    if (!nuevoPacienteValidation.isValid) {
+      setAuthSubmitError(nuevoPacienteValidation.firstError || 'Por favor completa todos los campos con formato válido.');
+      return;
+    }
+    const cleanNombres = nuevoNombres.trim().replace(/\s+/g, ' ');
     const cleanTelefono = nuevoTelefono.trim();
-    const digitsCedula = authCedulaInput.replace(/[^0-9]/g, '');
-    if (cleanNombres.length < 2) {
-      setAuthSubmitError('Por favor ingresa tu nombre y apellido completo.');
-      return;
-    }
-    if (digitsCedula.length < 5) {
-      setAuthSubmitError('Por favor ingresa un número de cédula válido.');
-      return;
-    }
-    if (cleanTelefono.replace(/\D/g, '').length < 7) {
-      setAuthSubmitError('Por favor ingresa un número de teléfono WhatsApp válido.');
-      return;
-    }
 
     setIsRegisteringNew(true);
     setAuthSubmitError(null);
@@ -735,7 +744,7 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
 
     setIsRegisteringNew(false);
     setShowAuthModal(false);
-    setOpenStep(deepLink.sede ? 'doctor' : 'sede');
+    setOpenStep('sede');
   };
 
   // Handler para captar y comprimir la foto selfie del paciente con HTML5 Canvas en cliente
@@ -1318,6 +1327,10 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [bookingConfirmed, setBookingConfirmed] = useState(false);
   const [codigoConfirmacion, setCodigoConfirmacion] = useState('');
+  const [showSummaryModal, setShowSummaryModal] = useState(false);
+  const [isEditingSummary, setIsEditingSummary] = useState(false);
+  const [qrActionStatus, setQrActionStatus] = useState<string | null>(null);
+  const qrWrapperRef = useRef<HTMLDivElement>(null);
 
   const handleSubmit = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
@@ -1385,8 +1398,125 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
       window.dispatchEvent(new CustomEvent('odontosalud_data_updated', { detail: { tipo: 'citas', data: list } }));
     } catch {}
 
+    setShowSummaryModal(false);
+    setIsEditingSummary(false);
     setBookingConfirmed(true);
     setIsSubmitting(false);
+  };
+
+  const generarQrComprobantePngBlob = async (): Promise<Blob | null> => {
+    const svgEl = qrWrapperRef.current?.querySelector('svg');
+    if (!svgEl) return null;
+
+    const svgData = new XMLSerializer().serializeToString(svgEl);
+    const svgBlob = new Blob([svgData], { type: 'image/svg+xml;charset=utf-8' });
+    const svgUrl = URL.createObjectURL(svgBlob);
+
+    try {
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const image = new Image();
+        image.onload = () => resolve(image);
+        image.onerror = reject;
+        image.src = svgUrl;
+      });
+
+      const canvas = document.createElement('canvas');
+      canvas.width = 520;
+      canvas.height = 640;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return null;
+
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      ctx.fillStyle = '#0F2B48';
+      ctx.font = 'bold 24px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('OdontoSalud • Pase Digital', canvas.width / 2, 48);
+
+      ctx.fillStyle = '#0D9488';
+      ctx.font = 'bold 20px monospace';
+      ctx.fillText(`Turno: ${codigoConfirmacion || 'ODL'}`, canvas.width / 2, 82);
+
+      ctx.drawImage(img, 100, 108, 320, 320);
+
+      ctx.fillStyle = '#1E293B';
+      ctx.font = 'bold 18px sans-serif';
+      ctx.fillText((nombres || 'Paciente').slice(0, 34), canvas.width / 2, 468);
+
+      ctx.fillStyle = '#475569';
+      ctx.font = '15px sans-serif';
+      ctx.fillText(`${cedulaTipo}-${cedulaNumero} • ${getSedeInfo(selectedSedeId).nombre}`, canvas.width / 2, 498);
+      ctx.fillText(`${formatearFechaLegibleIso(selectedDate)} • ${selectedSlot}`, canvas.width / 2, 526);
+      ctx.fillText(`${selectedDoctor ? selectedDoctor.nombre : 'Por asignar'}`, canvas.width / 2, 554);
+
+      ctx.fillStyle = '#64748B';
+      ctx.font = '12px sans-serif';
+      ctx.fillText('Presentar en recepción 10 minutos antes de tu cita', canvas.width / 2, 602);
+
+      return await new Promise<Blob | null>((resolve) => canvas.toBlob((b) => resolve(b), 'image/png'));
+    } catch {
+      return null;
+    } finally {
+      URL.revokeObjectURL(svgUrl);
+    }
+  };
+
+  const guardarComprobanteEnDispositivo = async () => {
+    const blob = await generarQrComprobantePngBlob();
+    if (!blob) {
+      await copiarResumenCita();
+      setQrActionStatus('Resumen copiado al portapapeles.');
+      setTimeout(() => setQrActionStatus(null), 2500);
+      return;
+    }
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `comprobante-odontosalud-${codigoConfirmacion || 'cita'}.png`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    setQrActionStatus('Pase QR guardado en tu dispositivo.');
+    setTimeout(() => setQrActionStatus(null), 2500);
+  };
+
+  const compartirComprobante = async () => {
+    const sedeFinal = getSedeInfo(selectedSedeId);
+    const texto =
+      `OdontoSalud (${sedeFinal.nombre}) - Código ${codigoConfirmacion}\n` +
+      `Paciente: ${nombres} (${cedulaTipo}-${cedulaNumero})\n` +
+      `Tratamiento: ${treatment}\n` +
+      `Fecha y Hora: ${formatearFechaLegibleIso(selectedDate)} • ${selectedSlot}\n` +
+      `Especialista: ${selectedDoctor ? selectedDoctor.nombre : 'Por asignar'}`;
+
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        const blob = await generarQrComprobantePngBlob();
+        if (blob) {
+          const file = new File([blob], `pase-odontosalud-${codigoConfirmacion || 'cita'}.png`, {
+            type: 'image/png',
+          });
+          if (typeof navigator.canShare === 'function' && navigator.canShare({ files: [file] })) {
+            await navigator.share({
+              title: `Pase de Cita ${codigoConfirmacion} • OdontoSalud`,
+              text: texto,
+              files: [file],
+            });
+            return;
+          }
+        }
+        await navigator.share({
+          title: `Pase de Cita ${codigoConfirmacion} • OdontoSalud`,
+          text: texto,
+        });
+        return;
+      } catch (err: any) {
+        if (err?.name === 'AbortError') return;
+      }
+    }
+    compartirPorWhatsApp();
   };
 
   const compartirPorWhatsApp = () => {
@@ -1739,10 +1869,18 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
                         type="text"
                         required
                         value={nuevoNombres}
-                        onChange={(e) => setNuevoNombres(e.target.value)}
+                        onChange={(e) => {
+                          setNuevoNombres(e.target.value);
+                          if (authSubmitError) setAuthSubmitError(null);
+                        }}
                         placeholder="Ej. Roberto Carlos Gómez"
                         className="w-full h-10 px-3 rounded-xl bg-surface-subtle-ice border border-border-subtle text-xs font-semibold text-dental-deep-navy focus:bg-white focus:outline-none focus:ring-2 focus:ring-primary"
                       />
+                      {nuevoNombres.trim().length > 0 && nuevoPacienteValidation.errors.nombres && (
+                        <p className="text-[10px] text-rose-600 font-semibold mt-1">
+                          {nuevoPacienteValidation.errors.nombres}
+                        </p>
+                      )}
                     </div>
 
                     <div className="grid grid-cols-2 gap-2">
@@ -1768,10 +1906,20 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
                         <input
                           type="date"
                           required
+                          max={getFechaHoyVenezuelaIso()}
+                          min="1905-01-01"
                           value={nuevoFechaNacimiento}
-                          onChange={(e) => setNuevoFechaNacimiento(e.target.value)}
+                          onChange={(e) => {
+                            setNuevoFechaNacimiento(e.target.value);
+                            if (authSubmitError) setAuthSubmitError(null);
+                          }}
                           className="w-full h-10 px-2.5 rounded-xl bg-surface-subtle-ice border border-border-subtle text-xs font-semibold text-dental-deep-navy focus:bg-white focus:outline-none focus:ring-2 focus:ring-primary"
                         />
+                        {nuevoFechaNacimiento.trim().length > 0 && nuevoPacienteValidation.errors.fechaNacimiento && (
+                          <p className="text-[10px] text-rose-600 font-semibold mt-1">
+                            {nuevoPacienteValidation.errors.fechaNacimiento}
+                          </p>
+                        )}
                       </div>
                     </div>
 
@@ -1783,10 +1931,18 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
                         type="tel"
                         required
                         value={nuevoTelefono}
-                        onChange={(e) => setNuevoTelefono(e.target.value)}
+                        onChange={(e) => {
+                          setNuevoTelefono(e.target.value);
+                          if (authSubmitError) setAuthSubmitError(null);
+                        }}
                         placeholder="+58 412-0000000"
                         className="w-full h-10 px-3 rounded-xl bg-surface-subtle-ice border border-border-subtle text-xs font-semibold text-dental-deep-navy focus:bg-white focus:outline-none focus:ring-2 focus:ring-primary"
                       />
+                      {nuevoTelefono.trim().length > 0 && nuevoPacienteValidation.errors.telefono && (
+                        <p className="text-[10px] text-rose-600 font-semibold mt-1">
+                          {nuevoPacienteValidation.errors.telefono}
+                        </p>
+                      )}
                     </div>
 
                     <div>
@@ -1796,10 +1952,18 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
                       <input
                         type="email"
                         value={nuevoEmail}
-                        onChange={(e) => setNuevoEmail(e.target.value)}
+                        onChange={(e) => {
+                          setNuevoEmail(e.target.value);
+                          if (authSubmitError) setAuthSubmitError(null);
+                        }}
                         placeholder="paciente@correo.com"
                         className="w-full h-10 px-3 rounded-xl bg-surface-subtle-ice border border-border-subtle text-xs font-semibold text-dental-deep-navy focus:bg-white focus:outline-none focus:ring-2 focus:ring-primary"
                       />
+                      {nuevoEmail.trim().length > 0 && nuevoPacienteValidation.errors.email && (
+                        <p className="text-[10px] text-rose-600 font-semibold mt-1">
+                          {nuevoPacienteValidation.errors.email}
+                        </p>
+                      )}
                     </div>
                   </div>
 
@@ -1815,7 +1979,7 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
 
                   <button
                     type="button"
-                    disabled={isRegisteringNew || !nuevoNombres.trim() || nuevoTelefono.replace(/\D/g, '').length < 7}
+                    disabled={isRegisteringNew || !nuevoPacienteValidation.isValid}
                     onClick={handleContinuarPacienteNuevo}
                     className="w-full py-3 px-4 rounded-xl bg-primary hover:bg-dental-deep-navy disabled:opacity-50 text-white font-bold text-xs shadow-md transition-all active:scale-95 flex items-center justify-center gap-2 cursor-pointer"
                   >
@@ -1969,7 +2133,7 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
               </div>
 
               {/* Imagen QR SVG 100% Local (sin envío de PII clínica a terceros) */}
-              <div className="p-2.5 bg-white rounded-2xl border border-border-subtle shadow-xs">
+              <div ref={qrWrapperRef} className="p-2.5 bg-white rounded-2xl border border-border-subtle shadow-xs">
                 <QrCodeSvg
                   value={`ODONTOSALUD-CITA|COD:${codigoConfirmacion}|PAC:${nombres}|CED:${cedulaTipo}-${cedulaNumero}|FEC:${selectedDate}|HORA:${selectedSlot}|DR:${selectedDoctor?.nombre || 'General'}|SEDE:${selectedSedeId || sedeId}`}
                   size={160}
@@ -1979,8 +2143,34 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
               </div>
 
               <p className="text-[10px] text-secondary font-medium leading-tight text-center px-2">
-                Muestra este código QR en recepción al llegar o compártelo por WhatsApp para acceder directo a tu Box clínico.
+                Muestra este código QR en recepción al llegar o compártelo para acceder directo a tu Box clínico.
               </p>
+
+              {qrActionStatus && (
+                <div className="w-full py-1.5 px-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-bold text-center">
+                  {qrActionStatus}
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 gap-2 w-full">
+                <button
+                  type="button"
+                  onClick={guardarComprobanteEnDispositivo}
+                  className="py-2 px-3 rounded-xl bg-dental-deep-navy hover:bg-primary text-white text-[11px] font-bold transition-all active:scale-95 flex items-center justify-center gap-1.5 cursor-pointer shadow-xs"
+                >
+                  <span className="material-symbols-outlined text-[15px]">download</span>
+                  <span>Guardar en dispositivo</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={compartirComprobante}
+                  className="py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold transition-all active:scale-95 flex items-center justify-center gap-1.5 cursor-pointer shadow-xs"
+                >
+                  <span className="material-symbols-outlined text-[15px]">share</span>
+                  <span>Compartir</span>
+                </button>
+              </div>
 
               <button
                 type="button"
@@ -2061,7 +2251,7 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
                       setSelectedDoctor(null);
                       setSelectedDate('');
                       setSelectedSlot('');
-                      setOpenStep(deepLink.sede ? 'doctor' : 'sede');
+                      setOpenStep('sede');
                     }
                   }}
                   className="w-full py-2.5 px-3 rounded-xl bg-surface-subtle-ice hover:bg-surface-container text-dental-deep-navy font-bold text-xs transition-all active:scale-95 flex items-center justify-center gap-1.5 cursor-pointer border border-border-subtle shadow-2xs"
@@ -3251,7 +3441,7 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
       )}
 
       {/* =====================================================================
-          PASO 4: DATOS PERSONALES Y MÉDICOS (EDITABLES)
+          PASO 5: FOTO DE PERFIL Y REPORTE DE CONDICIÓN MÉDICA (VISUAL)
          ===================================================================== */}
       {openStep === 'patient' && (
         <form
@@ -3259,10 +3449,8 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
           onSubmit={async (e) => {
             e.preventDefault();
             await persistirDatosPaciente();
-            setOpenStep(null);
-            setTimeout(() => {
-              summaryCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-            }, 80);
+            setIsEditingSummary(false);
+            setShowSummaryModal(true);
           }}
           className="bg-surface-clean-white rounded-3xl p-5 shadow-soft-elevated border border-border-subtle flex flex-col gap-4 animate-in fade-in slide-in-from-top-3 duration-300 scroll-mt-4"
         >
@@ -3272,10 +3460,10 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
                 <span className="text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-md bg-surface-container text-dental-deep-navy">
                   Paso 5 de 5
                 </span>
-                <span className="text-xs text-secondary">• Anamnesis y Validación</span>
+                <span className="text-xs text-secondary">• Selfie &amp; Condición Médica</span>
               </div>
               <h2 className="font-display font-extrabold text-lg text-dental-deep-navy mt-1">
-                Datos personales y Médicos
+                Foto de Perfil y Anamnesis
               </h2>
             </div>
             <button
@@ -3292,61 +3480,8 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
           </div>
 
           <p className="text-xs text-secondary">
-            Verifica tus datos. Puedes editar cualquier campo libremente en caso de corrección ortográfica o cambio de contacto.
+            Tus datos personales ya están vinculados. Adjunta tu foto de perfil (opcional) y reporta tu condición médica antes de revisar el resumen final.
           </p>
-
-          {/* Banner de Verificación si el paciente ya existe en la data clínica */}
-          {pacienteEncontrado && (
-            <div className="p-3.5 rounded-2xl bg-emerald-50/80 border border-emerald-200/90 flex items-start gap-2.5 text-xs text-emerald-950 shadow-xs">
-              <span className="material-symbols-outlined text-[20px] text-emerald-600 shrink-0 mt-0.5">verified</span>
-              <div className="flex-1 min-w-0">
-                <span className="font-extrabold block text-emerald-950 text-xs">
-                  Expediente Clínico Verificado en Base de Datos
-                </span>
-                <p className="text-[11px] text-emerald-800 leading-snug mt-0.5">
-                  Tus datos personales y médicos han sido precargados automáticamente. Solo verifica que la información esté correcta o edita cualquier campo si lo necesitas.
-                </p>
-              </div>
-            </div>
-          )}
-
-          {/* Notificación amigable si ya tiene data cargada pero falta la imagen selfie */}
-          {(pacienteEncontrado || nombres.trim().length > 2) && !fotoSelfie && (
-            <div className="p-3.5 rounded-2xl bg-amber-50/90 border border-amber-200/90 flex items-start gap-3 text-xs text-amber-950 shadow-xs animate-in fade-in slide-in-from-top-1 duration-200">
-              <div className="w-10 h-10 rounded-2xl bg-amber-500/15 text-amber-700 flex items-center justify-center shrink-0 mt-0.5">
-                <span className="material-symbols-outlined text-[22px]">add_a_photo</span>
-              </div>
-              <div className="flex-1 min-w-0">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className="font-extrabold text-amber-950 text-xs">
-                    Expediente Activo • ¡Falta tu Foto Selfie!
-                  </span>
-                  <span className="text-[9px] bg-amber-200/80 text-amber-900 font-extrabold px-2 py-0.5 rounded-full">
-                    Recomendado para Ficha Clínica
-                  </span>
-                </div>
-                <p className="text-[11px] text-amber-800 leading-snug mt-1">
-                  Hola <strong className="text-amber-950">{nombres.split(' ')[0] || 'Estimado Paciente'}</strong>, tus datos están precargados pero aún no cuentas con foto selfie de perfil. Tómate una selfie rápida o sube una imagen para que el odontólogo te reconozca inmediatamente al pasar al Box clínico.
-                </p>
-                <div className="mt-2.5 flex items-center gap-2 flex-wrap">
-                  <label
-                    htmlFor="input-selfie-paciente-camera"
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white font-extrabold text-[11px] rounded-xl cursor-pointer shadow-xs active:scale-95 transition-all"
-                  >
-                    <span className="material-symbols-outlined text-[15px]">photo_camera</span>
-                    <span>Tomar Selfie Ahora</span>
-                  </label>
-                  <label
-                    htmlFor="input-selfie-paciente-file"
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-amber-100 text-amber-900 border border-amber-300 font-bold text-[11px] rounded-xl cursor-pointer shadow-2xs active:scale-95 transition-all"
-                  >
-                    <span className="material-symbols-outlined text-[15px]">upload</span>
-                    <span>Elegir de Galería</span>
-                  </label>
-                </div>
-              </div>
-            </div>
-          )}
 
           {/* Tarjeta de Captación y Previsualización de Foto Selfie del Paciente */}
           <div className="p-4 rounded-2xl bg-surface-subtle-ice border border-border-subtle flex flex-col sm:flex-row items-center gap-4 shadow-2xs">
@@ -3375,8 +3510,8 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
                 </div>
               ) : (
                 <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl border-2 border-dashed border-primary/40 bg-white flex flex-col items-center justify-center text-secondary gap-1 shadow-inner">
-                  <span className="material-symbols-outlined text-[30px] text-primary">face</span>
-                  <span className="text-[9px] font-extrabold text-center px-1 text-dental-deep-navy">Sin Selfie</span>
+                  <span className="material-symbols-outlined text-[30px] text-primary">add_a_photo</span>
+                  <span className="text-[9px] font-extrabold text-center px-1 text-dental-deep-navy">Sin Foto</span>
                 </div>
               )}
             </div>
@@ -3384,7 +3519,7 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
             <div className="flex-1 min-w-0 text-center sm:text-left">
               <div className="flex items-center justify-center sm:justify-start gap-2 flex-wrap">
                 <h4 className="font-display font-extrabold text-xs sm:text-sm text-dental-deep-navy">
-                  Foto Selfie del Paciente
+                  Foto de Perfil del Paciente
                 </h4>
                 {fotoSelfie ? (
                   <span className="text-[9.5px] font-black px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300 inline-flex items-center gap-1">
@@ -3393,17 +3528,16 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
                   </span>
                 ) : (
                   <span className="text-[9.5px] font-black px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-300">
-                    Pendiente de Captura
+                    Recomendada para Box Clínico
                   </span>
                 )}
               </div>
               <p className="text-[11px] text-secondary mt-1 leading-snug">
                 {fotoSelfie
-                  ? 'Foto procesada y optimizada en tu navegador. Aparecerá en tu ficha clínica y expediente digital.'
-                  : 'Tómate una selfie rápida o selecciona una foto desde tu galería para registrar tu rostro en el expediente digital.'}
+                  ? 'Foto optimizada en tu navegador. Aparecerá en tu ficha clínica y expediente digital.'
+                  : 'Tómate una selfie rápida o selecciona una imagen de tu galería para identificarte al llegar.'}
               </p>
 
-              {/* Botones de Acción */}
               <div className="mt-2.5 flex items-center justify-center sm:justify-start gap-2 flex-wrap">
                 <input
                   type="file"
@@ -3438,199 +3572,471 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
             </div>
           </div>
 
-          {/* Grid de 2 columnas para optimizar espacio y eliminar vacíos */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 sm:gap-4">
-            {/* Columna 1: Nombres y Apellidos */}
-            <div className="flex flex-col gap-1">
-              <label className="text-xs font-bold text-dental-deep-navy flex items-center justify-between">
-                <span className="flex items-center gap-1">
-                  <span className="material-symbols-outlined text-[16px] text-secondary">person</span>
-                  Nombres y Apellidos completos *
-                </span>
-                <span className="text-[10px] text-primary font-semibold">Editable</span>
-              </label>
-              <input
-                type="text"
-                required
-                value={nombres}
-                onChange={(e) => setNombres(e.target.value)}
-                placeholder="Ej. Patricia Velásquez"
-                className="w-full h-11 px-3.5 rounded-xl bg-surface-subtle-ice border border-border-subtle text-xs font-semibold text-dental-deep-navy focus:bg-white focus:outline-none focus:ring-2 focus:ring-primary shadow-2xs"
-              />
-            </div>
+          {/* Tarjeta Visual de Reporte de Condición Médica / Semáforo de Riesgo */}
+          {(() => {
+            const isSano = selectedCondicionId === 'ninguna' || !condicionSeleccionada;
+            const isAlto = Boolean(
+              condicionSeleccionada?.requiereProfilaxisAntibiotica ||
+                String(condicionSeleccionada?.nivelRiesgo || '').toLowerCase().includes('alto')
+            );
+            const semaforoCardClass = isSano
+              ? 'bg-emerald-50/70 border-emerald-300'
+              : isAlto
+              ? 'bg-rose-50/80 border-rose-300'
+              : 'bg-amber-50/80 border-amber-300';
+            const semaforoBadgeClass = isSano
+              ? 'bg-emerald-600 text-white'
+              : isAlto
+              ? 'bg-rose-600 text-white'
+              : 'bg-amber-500 text-white';
 
-            {/* Columna 2: Cédula de Identidad / DNI */}
-            <div className="flex flex-col gap-1">
-              <label className="text-xs font-bold text-dental-deep-navy flex items-center justify-between">
-                <span className="flex items-center gap-1">
-                  <span className="material-symbols-outlined text-[16px] text-secondary">badge</span>
-                  Cédula de Identidad / DNI *
-                </span>
-                <span className="text-[10px] text-primary font-semibold">Editable</span>
-              </label>
-              <div className="flex gap-2">
-                <select
-                  value={cedulaTipo}
-                  onChange={(e) => setCedulaTipo(e.target.value as any)}
-                  className="h-11 px-3 rounded-xl bg-surface-subtle-ice border border-border-subtle text-xs font-bold text-dental-deep-navy focus:bg-white focus:outline-none focus:ring-2 focus:ring-primary shadow-2xs"
-                >
-                  <option value="V">V-</option>
-                  <option value="E">E-</option>
-                  <option value="J">J-</option>
-                  <option value="G">G-</option>
-                </select>
-                <input
-                  type="text"
-                  required
-                  value={cedulaNumero}
-                  onChange={(e) => setCedulaNumero(e.target.value)}
-                  placeholder="19.845.221"
-                  className="flex-1 h-11 px-3.5 rounded-xl bg-surface-subtle-ice border border-border-subtle text-xs font-semibold text-dental-deep-navy focus:bg-white focus:outline-none focus:ring-2 focus:ring-primary shadow-2xs"
-                />
-              </div>
-            </div>
-
-            {/* Columna 1: Sexo Biológico */}
-            <div className="flex flex-col gap-1">
-              <label className="text-xs font-bold text-dental-deep-navy flex items-center gap-1">
-                <span className="material-symbols-outlined text-[16px] text-secondary">wc</span>
-                Sexo Biológico *
-              </label>
-              <select
-                value={sexo}
-                onChange={(e) => setSexo(e.target.value as any)}
-                className="w-full h-11 px-3.5 rounded-xl bg-surface-subtle-ice border border-border-subtle text-xs font-bold text-dental-deep-navy focus:bg-white focus:outline-none focus:ring-2 focus:ring-primary shadow-2xs"
-              >
-                <option value="">Seleccionar sexo</option>
-                <option value="Femenino">Femenino</option>
-                <option value="Masculino">Masculino</option>
-                <option value="Otro">Otro</option>
-              </select>
-            </div>
-
-            {/* Columna 2: Fecha de Nacimiento */}
-            <div className="flex flex-col gap-1">
-              <label className="text-xs font-bold text-dental-deep-navy flex items-center gap-1">
-                <span className="material-symbols-outlined text-[16px] text-secondary">calendar_today</span>
-                Fecha de Nacimiento *
-              </label>
-              <input
-                type="date"
-                value={normalizarFechaInput(fechaNacimiento)}
-                onChange={(e) => setFechaNacimiento(e.target.value)}
-                className="w-full h-11 px-3.5 rounded-xl bg-surface-subtle-ice border border-border-subtle text-xs font-semibold text-dental-deep-navy focus:bg-white focus:outline-none focus:ring-2 focus:ring-primary shadow-2xs"
-              />
-            </div>
-
-            {/* Columna 1: WhatsApp / Teléfono Móvil */}
-            <div className="flex flex-col gap-1">
-              <div className="flex items-center justify-between">
-                <label className="text-xs font-bold text-dental-deep-navy flex items-center gap-1">
-                  <span className="material-symbols-outlined text-[16px] text-secondary">chat</span>
-                  WhatsApp / Teléfono Móvil *
-                </label>
-                <span className="text-[10px] text-status-success font-bold bg-status-success/15 px-2 py-0.5 rounded-full inline-flex items-center gap-0.5">
-                  <span className="material-symbols-outlined text-[12px]">check</span>
-                  SMS / WhatsApp
-                </span>
-              </div>
-              <input
-                type="tel"
-                required
-                value={telefono}
-                onChange={(e) => setTelefono(e.target.value)}
-                placeholder="+58 (412) 987-6543"
-                className="w-full h-11 px-3.5 rounded-xl bg-surface-subtle-ice border border-border-subtle text-xs font-semibold text-dental-deep-navy focus:bg-white focus:outline-none focus:ring-2 focus:ring-primary shadow-2xs"
-              />
-            </div>
-
-            {/* Columna 2: Correo Electrónico */}
-            <div className="flex flex-col gap-1">
-              <label className="text-xs font-bold text-dental-deep-navy flex items-center gap-1">
-                <span className="material-symbols-outlined text-[16px] text-secondary">mail</span>
-                Correo Electrónico (Comprobante digital)
-              </label>
-              <input
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="correo@ejemplo.com"
-                className="w-full h-11 px-3.5 rounded-xl bg-surface-subtle-ice border border-border-subtle text-xs font-semibold text-dental-deep-navy focus:bg-white focus:outline-none focus:ring-2 focus:ring-primary shadow-2xs"
-              />
-            </div>
-
-            {/* Ancho completo: Selección de Patologías */}
-            <div className="md:col-span-2 flex flex-col gap-1.5 p-3.5 bg-surface-subtle-ice rounded-2xl border border-border-subtle shadow-2xs">
-              <div className="flex items-center justify-between">
-                <label className="text-xs font-bold text-dental-deep-navy flex items-center gap-1.5">
-                  <span className="material-symbols-outlined text-[18px] text-primary">health_and_safety</span>
-                  Condición Médica o Patología Especial (Anamnesis)
-                </label>
-                <span className="text-[10px] font-bold text-primary px-2 py-0.5 rounded-full bg-white border border-border-subtle">
-                  Catálogo #DATA
-                </span>
-              </div>
-
-              <select
-                value={selectedCondicionId}
-                onChange={(e) => setSelectedCondicionId(e.target.value)}
-                className="w-full h-11 px-3 rounded-xl bg-white border border-border-subtle text-xs font-bold text-dental-deep-navy focus:outline-none focus:ring-2 focus:ring-primary"
-              >
-                <option value="ninguna">
-                  Ninguna condición médica previa (Paciente Sano)
-                </option>
-                {condicionesMedicas.map((cond) => (
-                  <option key={cond.id} value={cond.id}>
-                    [{cond.codigoCie}] {cond.nombre} — Riesgo {cond.nivelRiesgo} ({cond.categoria})
-                  </option>
-                ))}
-              </select>
-
-              {condicionSeleccionada && (
-                <div className="mt-1 space-y-1.5">
-                  {condicionSeleccionada.requiereProfilaxisAntibiotica && (
-                    <div className="p-2.5 rounded-xl bg-status-danger/10 border border-status-danger/30 text-status-danger text-xs font-bold flex items-center gap-2">
-                      <span className="material-symbols-outlined text-[18px] shrink-0">vaccines</span>
-                      <span>¡Alerta Clínica! Esta condición requiere Profilaxis Antibiótica Previa.</span>
+            return (
+              <div className={`p-4 rounded-2xl border-2 flex flex-col gap-3 shadow-xs transition-colors ${semaforoCardClass}`}>
+                <div className="flex items-start justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-2.5">
+                    <div className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 shadow-xs ${semaforoBadgeClass}`}>
+                      <span className="material-symbols-outlined text-[22px]">
+                        {isSano ? 'verified_user' : isAlto ? 'emergency' : 'warning'}
+                      </span>
                     </div>
-                  )}
-                  {condicionSeleccionada.anestesicoContraindicado && (
-                    <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-950 text-xs font-semibold flex items-center gap-2">
-                      <span className="material-symbols-outlined text-[18px] text-amber-600 shrink-0">warning</span>
-                      <span>Restricción Farmacológica: {condicionSeleccionada.anestesicoContraindicado}</span>
+                    <div>
+                      <span className="text-[10px] font-black uppercase tracking-wider text-secondary block">
+                        Señalización Clínica • Anamnesis
+                      </span>
+                      <h4 className="font-display font-extrabold text-sm text-dental-deep-navy">
+                        {isSano
+                          ? 'Sin Condición Médica Previa (Apto)'
+                          : `[${condicionSeleccionada?.codigoCie}] ${condicionSeleccionada?.nombre}`}
+                      </h4>
                     </div>
-                  )}
-                  <div className="p-2 rounded-xl bg-white text-[11px] text-secondary border border-border-subtle">
-                    <strong>Protocolo:</strong> {condicionSeleccionada.protocoloDental}
                   </div>
+                  <span className={`text-[10px] font-black uppercase tracking-wider px-2.5 py-1 rounded-full shadow-2xs ${semaforoBadgeClass}`}>
+                    {isSano ? 'Riesgo Bajo • Verde' : isAlto ? 'Alerta Alta • Rojo' : 'Precaución • Ámbar'}
+                  </span>
                 </div>
-              )}
-            </div>
 
-            {/* Ancho completo: Motivo */}
-            <div className="md:col-span-2 flex flex-col gap-1">
-              <label className="text-xs font-bold text-dental-deep-navy flex items-center gap-1">
-                <span className="material-symbols-outlined text-[16px] text-secondary">medical_services</span>
-                Motivo de consulta o molestia principal
-              </label>
-              <textarea
-                rows={2}
-                value={motivo}
-                onChange={(e) => setMotivo(e.target.value)}
-                placeholder="Indica brevemente si presentas dolor o el tratamiento deseado..."
-                className="w-full p-2.5 rounded-xl bg-surface-subtle-ice border border-border-subtle text-xs font-semibold text-dental-deep-navy focus:bg-white focus:outline-none focus:ring-2 focus:ring-primary resize-none shadow-2xs"
-              />
-            </div>
-          </div>
+                {/* Selección rápida visual */}
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedCondicionId('ninguna')}
+                    className={`py-2 px-3 rounded-xl text-xs font-extrabold border transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+                      isSano
+                        ? 'bg-emerald-600 text-white border-emerald-700 shadow-xs'
+                        : 'bg-white text-dental-deep-navy border-border-subtle hover:bg-emerald-50'
+                    }`}
+                  >
+                    <span className="material-symbols-outlined text-[16px]">check_circle</span>
+                    <span>Paciente Sano</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (isSano && condicionesMedicas.length > 0) {
+                        setSelectedCondicionId(condicionesMedicas[0].id);
+                      }
+                    }}
+                    className={`py-2 px-3 rounded-xl text-xs font-extrabold border transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+                      !isSano
+                        ? isAlto
+                          ? 'bg-rose-600 text-white border-rose-700 shadow-xs'
+                          : 'bg-amber-500 text-white border-amber-600 shadow-xs'
+                        : 'bg-white text-dental-deep-navy border-border-subtle hover:bg-amber-50'
+                    }`}
+                  >
+                    <span className="material-symbols-outlined text-[16px]">medical_information</span>
+                    <span>Reportar Condición</span>
+                  </button>
+                </div>
+
+                <select
+                  value={selectedCondicionId}
+                  onChange={(e) => setSelectedCondicionId(e.target.value)}
+                  className="w-full h-11 px-3 rounded-xl bg-white border border-border-subtle text-xs font-bold text-dental-deep-navy focus:outline-none focus:ring-2 focus:ring-primary"
+                >
+                  <option value="ninguna">
+                    Ninguna condición médica previa (Paciente Sano)
+                  </option>
+                  {condicionesMedicas.map((cond) => (
+                    <option key={cond.id} value={cond.id}>
+                      [{cond.codigoCie}] {cond.nombre} — Riesgo {cond.nivelRiesgo} ({cond.categoria})
+                    </option>
+                  ))}
+                </select>
+
+                {condicionSeleccionada && (
+                  <div className="space-y-1.5">
+                    {condicionSeleccionada.requiereProfilaxisAntibiotica && (
+                      <div className="p-2.5 rounded-xl bg-rose-100 border border-rose-300 text-rose-900 text-xs font-bold flex items-center gap-2">
+                        <span className="material-symbols-outlined text-[18px] shrink-0">vaccines</span>
+                        <span>¡Alerta Clínica! Esta condición requiere Profilaxis Antibiótica Previa.</span>
+                      </div>
+                    )}
+                    {condicionSeleccionada.anestesicoContraindicado && (
+                      <div className="p-2.5 rounded-xl bg-amber-100 border border-amber-300 text-amber-950 text-xs font-semibold flex items-center gap-2">
+                        <span className="material-symbols-outlined text-[18px] text-amber-700 shrink-0">warning</span>
+                        <span>Restricción Farmacológica: {condicionSeleccionada.anestesicoContraindicado}</span>
+                      </div>
+                    )}
+                    <div className="p-2.5 rounded-xl bg-white text-[11px] text-secondary border border-border-subtle">
+                      <strong>Protocolo:</strong> {condicionSeleccionada.protocoloDental}
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex flex-col gap-1">
+                  <label className="text-[11px] font-bold text-dental-deep-navy flex items-center gap-1">
+                    <span className="material-symbols-outlined text-[15px] text-secondary">medical_services</span>
+                    Motivo o nota adicional (opcional)
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={motivo}
+                    onChange={(e) => setMotivo(e.target.value)}
+                    placeholder="Indica brevemente si presentas dolor, alergia o detalle clínico..."
+                    className="w-full p-2.5 rounded-xl bg-white border border-border-subtle text-xs font-semibold text-dental-deep-navy focus:outline-none focus:ring-2 focus:ring-primary resize-none"
+                  />
+                </div>
+              </div>
+            );
+          })()}
 
           <button
             type="submit"
             className="w-full py-3.5 rounded-2xl bg-primary hover:bg-dental-deep-navy text-white font-bold text-xs shadow-md transition-all active:scale-95 flex items-center justify-center gap-2 cursor-pointer mt-1"
           >
-            <span className="material-symbols-outlined text-[18px]">check_circle</span>
-            <span>Confirmar Datos</span>
+            <span className="material-symbols-outlined text-[18px]">fact_check</span>
+            <span>Ver Resumen y Confirmar Cita</span>
           </button>
         </form>
+      )}
+
+      {/* =====================================================================
+          VENTANA FLOTANTE DE RESUMEN (CON MODIFICAR EDITABLE Y CONFIRMAR)
+         ===================================================================== */}
+      {showSummaryModal && !bookingConfirmed && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Resumen de Reserva Clínica"
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in duration-200"
+        >
+          <div className="bg-surface-clean-white rounded-3xl p-5 sm:p-6 w-full max-w-lg shadow-2xl border border-border-subtle flex flex-col gap-4 max-h-[92vh] overflow-y-auto animate-in zoom-in-95 duration-200">
+            <div className="flex items-center justify-between border-b border-border-subtle pb-3 gap-2">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-primary text-white flex items-center justify-center shrink-0">
+                  <span className="material-symbols-outlined text-[20px]">
+                    {isEditingSummary ? 'edit_note' : 'fact_check'}
+                  </span>
+                </div>
+                <div>
+                  <h2 className="font-display font-extrabold text-base sm:text-lg text-dental-deep-navy leading-tight">
+                    {isEditingSummary ? 'Modificar Resumen de Cita' : 'Resumen de tu Reserva'}
+                  </h2>
+                  <p className="text-[11px] text-secondary">
+                    {isEditingSummary
+                      ? 'Edita tus datos o selecciona otro paso y guarda los cambios.'
+                      : 'Verifica todos los detalles antes de confirmar tu turno.'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowSummaryModal(false);
+                  setIsEditingSummary(false);
+                }}
+                className="w-8 h-8 rounded-xl bg-surface-subtle-ice hover:bg-surface-container text-secondary flex items-center justify-center cursor-pointer"
+                title="Cerrar ventana"
+              >
+                <span className="material-symbols-outlined text-[18px]">close</span>
+              </button>
+            </div>
+
+            {!isEditingSummary ? (
+              <div className="space-y-3">
+                {/* Tarjeta Paciente */}
+                <div className="p-3.5 rounded-2xl bg-surface-subtle-ice border border-border-subtle flex items-center gap-3">
+                  {fotoSelfie ? (
+                    <img
+                      src={fotoSelfie}
+                      alt={nombres}
+                      className="w-14 h-14 rounded-2xl object-cover ring-2 ring-primary/25 shrink-0"
+                    />
+                  ) : (
+                    <div className="w-14 h-14 rounded-2xl bg-dental-deep-navy text-white font-display font-black text-base flex items-center justify-center shrink-0">
+                      {nombres.trim() ? nombres.slice(0, 2).toUpperCase() : 'OD'}
+                    </div>
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-secondary block">
+                      Paciente
+                    </span>
+                    <p className="font-display font-extrabold text-sm text-dental-deep-navy truncate">
+                      {nombres || 'Por completar (toca Modificar)'}
+                    </p>
+                    <p className="text-[11px] text-secondary truncate">
+                      {cedulaNumero ? `${cedulaTipo}-${cedulaNumero}` : 'Sin cédula'}
+                      {sexo ? ` • ${sexo}` : ''}
+                      {fechaNacimiento ? ` • ${fechaNacimiento}` : ''}
+                    </p>
+                    <p className="text-[11px] text-primary font-semibold truncate">
+                      {telefono || 'Sin teléfono'}
+                      {email ? ` • ${email}` : ''}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Grid de detalles de cita */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div className="p-3 rounded-2xl bg-[#FAF8FB] border border-border-subtle">
+                    <span className="text-[9.5px] font-bold uppercase text-secondary block">Sede Clínica</span>
+                    <p className="text-xs font-extrabold text-dental-deep-navy mt-0.5">
+                      {getSedeInfo(selectedSedeId).nombre}
+                    </p>
+                    <p className="text-[10px] text-secondary truncate">{getSedeInfo(selectedSedeId).direccion}</p>
+                  </div>
+
+                  <div className="p-3 rounded-2xl bg-[#FAF8FB] border border-border-subtle">
+                    <span className="text-[9.5px] font-bold uppercase text-secondary block">Odontólogo</span>
+                    <p className="text-xs font-extrabold text-dental-deep-navy mt-0.5">
+                      {selectedDoctor ? selectedDoctor.nombre : 'Por asignar'}
+                    </p>
+                    <p className="text-[10px] text-primary font-semibold">
+                      {selectedDoctor ? `Box 0${selectedDoctor.box} • ${selectedDoctor.titulo}` : 'Pendiente'}
+                    </p>
+                  </div>
+
+                  <div className="p-3 rounded-2xl bg-[#FAF8FB] border border-border-subtle">
+                    <span className="text-[9.5px] font-bold uppercase text-secondary block">Tratamiento</span>
+                    <p className="text-xs font-extrabold text-dental-deep-navy mt-0.5">{treatment || 'Por seleccionar'}</p>
+                  </div>
+
+                  <div className="p-3 rounded-2xl bg-[#FAF8FB] border border-border-subtle">
+                    <span className="text-[9.5px] font-bold uppercase text-secondary block">Fecha y Turno</span>
+                    <p className="text-xs font-extrabold text-dental-deep-navy mt-0.5">
+                      {selectedDate ? formatearFechaLegibleIso(selectedDate) : 'Pendiente'}
+                    </p>
+                    <p className="text-[10px] text-emerald-700 font-extrabold">{selectedSlot || 'Pendiente'}</p>
+                  </div>
+                </div>
+
+                {/* Condición Médica */}
+                <div
+                  className={`p-3 rounded-2xl border flex items-center gap-2.5 ${
+                    selectedCondicionId === 'ninguna' || !condicionSeleccionada
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                      : condicionSeleccionada.requiereProfilaxisAntibiotica
+                      ? 'bg-rose-50 border-rose-200 text-rose-900'
+                      : 'bg-amber-50 border-amber-200 text-amber-900'
+                  }`}
+                >
+                  <span className="material-symbols-outlined text-[20px] shrink-0">
+                    {selectedCondicionId === 'ninguna' || !condicionSeleccionada ? 'verified_user' : 'health_and_safety'}
+                  </span>
+                  <div className="min-w-0 flex-1 text-xs">
+                    <span className="font-extrabold block">
+                      {selectedCondicionId === 'ninguna' || !condicionSeleccionada
+                        ? 'Anamnesis: Sin condición médica previa (Paciente Sano)'
+                        : `Anamnesis: [${condicionSeleccionada.codigoCie}] ${condicionSeleccionada.nombre}`}
+                    </span>
+                    {motivo && <span className="text-[11px] opacity-85 block truncate">Nota: {motivo}</span>}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsEditingSummary(true)}
+                    className="py-3 px-4 rounded-2xl bg-surface-subtle-ice hover:bg-surface-container border border-border-subtle text-dental-deep-navy font-bold text-xs transition-all active:scale-95 flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <span className="material-symbols-outlined text-[17px] text-primary">edit</span>
+                    <span>Modificar</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={isSubmitting || !nombres.trim() || telefono.replace(/\D/g, '').length < 7}
+                    onClick={() => handleSubmit()}
+                    className="py-3 px-4 rounded-2xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-extrabold text-xs shadow-md transition-all active:scale-95 flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <span className="material-symbols-outlined text-[17px]">
+                      {isSubmitting ? 'progress_activity' : 'check_circle'}
+                    </span>
+                    <span>{isSubmitting ? 'Confirmando...' : 'Confirmar Cita'}</span>
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowSummaryModal(false);
+                      setIsEditingSummary(false);
+                      irAPaso('sede');
+                    }}
+                    className="py-1.5 px-2 rounded-xl bg-surface-subtle-ice hover:bg-surface-container border border-border-subtle text-[11px] font-bold text-primary cursor-pointer"
+                  >
+                    Cambiar Sede
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowSummaryModal(false);
+                      setIsEditingSummary(false);
+                      irAPaso('doctor');
+                    }}
+                    className="py-1.5 px-2 rounded-xl bg-surface-subtle-ice hover:bg-surface-container border border-border-subtle text-[11px] font-bold text-primary cursor-pointer"
+                  >
+                    Cambiar Doctor
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowSummaryModal(false);
+                      setIsEditingSummary(false);
+                      irAPaso('treatment');
+                    }}
+                    className="py-1.5 px-2 rounded-xl bg-surface-subtle-ice hover:bg-surface-container border border-border-subtle text-[11px] font-bold text-primary cursor-pointer"
+                  >
+                    Cambiar Tratam.
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowSummaryModal(false);
+                      setIsEditingSummary(false);
+                      irAPaso('datetime');
+                    }}
+                    className="py-1.5 px-2 rounded-xl bg-surface-subtle-ice hover:bg-surface-container border border-border-subtle text-[11px] font-bold text-primary cursor-pointer"
+                  >
+                    Cambiar Horario
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 bg-surface-subtle-ice p-3 rounded-2xl border border-border-subtle">
+                  <div className="sm:col-span-2">
+                    <label className="text-[11px] font-bold text-dental-deep-navy block mb-1">Nombres y Apellidos *</label>
+                    <input
+                      type="text"
+                      value={nombres}
+                      onChange={(e) => setNombres(e.target.value)}
+                      className="w-full h-10 px-3 rounded-xl bg-white border border-border-subtle text-xs font-semibold text-dental-deep-navy"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[11px] font-bold text-dental-deep-navy block mb-1">Cédula *</label>
+                    <div className="flex gap-1.5">
+                      <select
+                        value={cedulaTipo}
+                        onChange={(e) => setCedulaTipo(e.target.value as any)}
+                        className="h-10 px-2 rounded-xl bg-white border border-border-subtle text-xs font-bold text-dental-deep-navy"
+                      >
+                        <option value="V">V-</option>
+                        <option value="E">E-</option>
+                        <option value="J">J-</option>
+                        <option value="G">G-</option>
+                        <option value="P">P-</option>
+                      </select>
+                      <input
+                        type="text"
+                        value={cedulaNumero}
+                        onChange={(e) => setCedulaNumero(e.target.value)}
+                        className="flex-1 h-10 px-3 rounded-xl bg-white border border-border-subtle text-xs font-semibold text-dental-deep-navy"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="text-[11px] font-bold text-dental-deep-navy block mb-1">Sexo *</label>
+                    <select
+                      value={sexo}
+                      onChange={(e) => setSexo(e.target.value as any)}
+                      className="w-full h-10 px-3 rounded-xl bg-white border border-border-subtle text-xs font-bold text-dental-deep-navy"
+                    >
+                      <option value="Femenino">Femenino</option>
+                      <option value="Masculino">Masculino</option>
+                      <option value="Otro">Otro</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="text-[11px] font-bold text-dental-deep-navy block mb-1">Fecha de Nacimiento *</label>
+                    <input
+                      type="date"
+                      value={normalizarFechaInput(fechaNacimiento)}
+                      onChange={(e) => setFechaNacimiento(e.target.value)}
+                      className="w-full h-10 px-3 rounded-xl bg-white border border-border-subtle text-xs font-semibold text-dental-deep-navy"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[11px] font-bold text-dental-deep-navy block mb-1">WhatsApp *</label>
+                    <input
+                      type="tel"
+                      value={telefono}
+                      onChange={(e) => setTelefono(e.target.value)}
+                      className="w-full h-10 px-3 rounded-xl bg-white border border-border-subtle text-xs font-semibold text-dental-deep-navy"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="text-[11px] font-bold text-dental-deep-navy block mb-1">Correo Electrónico</label>
+                    <input
+                      type="email"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      className="w-full h-10 px-3 rounded-xl bg-white border border-border-subtle text-xs font-semibold text-dental-deep-navy"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="text-[11px] font-bold text-dental-deep-navy block mb-1">Condición Médica</label>
+                    <select
+                      value={selectedCondicionId}
+                      onChange={(e) => setSelectedCondicionId(e.target.value)}
+                      className="w-full h-10 px-3 rounded-xl bg-white border border-border-subtle text-xs font-bold text-dental-deep-navy"
+                    >
+                      <option value="ninguna">Ninguna condición médica previa (Paciente Sano)</option>
+                      {condicionesMedicas.map((cond) => (
+                        <option key={cond.id} value={cond.id}>
+                          [{cond.codigoCie}] {cond.nombre} — Riesgo {cond.nivelRiesgo}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="text-[11px] font-bold text-dental-deep-navy block mb-1">Motivo o nota</label>
+                    <textarea
+                      rows={2}
+                      value={motivo}
+                      onChange={(e) => setMotivo(e.target.value)}
+                      className="w-full p-2.5 rounded-xl bg-white border border-border-subtle text-xs font-semibold text-dental-deep-navy resize-none"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setIsEditingSummary(false)}
+                    className="py-3 px-4 rounded-2xl bg-surface-subtle-ice hover:bg-surface-container border border-border-subtle text-dental-deep-navy font-bold text-xs cursor-pointer"
+                  >
+                    Volver al Resumen
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await persistirDatosPaciente();
+                      setIsEditingSummary(false);
+                    }}
+                    className="py-3 px-4 rounded-2xl bg-primary hover:bg-dental-deep-navy text-white font-extrabold text-xs shadow-md cursor-pointer flex items-center justify-center gap-1.5"
+                  >
+                    <span className="material-symbols-outlined text-[16px]">save</span>
+                    <span>Guardar Cambios</span>
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
       )}
 
       {/* =====================================================================
