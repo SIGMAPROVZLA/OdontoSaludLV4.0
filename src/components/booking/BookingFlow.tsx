@@ -1688,6 +1688,20 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
   const semana6Dias = getSemana6Dias();
   const diasDelMes = getDiasDelMes();
 
+  // Precargar odontólogo si viene desde un enlace directo (?doc=...)
+  const docDeepLinkAppliedRef = useRef(false);
+  useEffect(() => {
+    if (docDeepLinkAppliedRef.current || !deepLink.doc || doctoresEmpadronados.length === 0) return;
+    const q = deepLink.doc.trim().toLowerCase();
+    const match = doctoresEmpadronados.find(
+      (d) => d.id.toLowerCase() === q || d.nombre.toLowerCase().includes(q)
+    );
+    if (match) {
+      setSelectedDoctor(match);
+      docDeepLinkAppliedRef.current = true;
+    }
+  }, [deepLink.doc, doctoresEmpadronados]);
+
   // Garantizar que la fecha y turno elegidos siempre respeten la disponibilidad en #Data para la sede y odontólogo activos
   useEffect(() => {
     if (selectedDoctor) {

@@ -571,7 +571,7 @@ export const LandingView: React.FC = () => {
                   <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
                     event_available
                   </span>
-                  <span>Agendar Cita Online ({sedeSeleccionada.ciudad})</span>
+                  <span>Agendar Cita Online</span>
                 </a>
 
                 <a
@@ -583,7 +583,7 @@ export const LandingView: React.FC = () => {
                   <span className="material-symbols-outlined text-[19px] text-emerald-700" aria-hidden="true">
                     chat
                   </span>
-                  <span>WhatsApp {sedeSeleccionada.ciudad}</span>
+                  <span>Chatea con nosotros</span>
                 </a>
               </div>
 
@@ -877,6 +877,7 @@ export const LandingView: React.FC = () => {
                     : sedeActivaLanding;
                 const docBookingHref = buildLandingBookingHref({
                   sede: docSedeTarget,
+                  doc: doc.id,
                   src: 'landing',
                 });
                 const activeVic = new Set(doc.diasVictoria || []);
@@ -1011,7 +1012,7 @@ export const LandingView: React.FC = () => {
                       href={docBookingHref}
                       className="w-full py-2.5 px-3 rounded-xl bg-white group-hover:bg-teal-700 text-[#0F172A] group-hover:text-white border border-slate-300 group-hover:border-teal-700 font-bold text-xs text-center transition-colors inline-flex items-center justify-center gap-1.5"
                     >
-                      <span>Agendar ({docSedeTarget === 'tovar' ? 'Tovar' : 'La Victoria'})</span>
+                      <span>Agendar Cita</span>
                       <span
                         className="material-symbols-outlined text-[15px] motion-safe:transition-transform motion-safe:group-hover:translate-x-0.5"
                         aria-hidden="true"
@@ -1400,14 +1401,36 @@ export const LandingView: React.FC = () => {
           </div>
 
           <div className="flex flex-wrap items-center gap-4 font-semibold">
-            {sedeVictoria.instagramUrl && (
-              <a href={sedeVictoria.instagramUrl} target="_blank" rel="noopener noreferrer" className="hover:text-teal-800">
+            {(sedeSeleccionada.instagramUrl || sedeVictoria.instagramUrl) && (
+              <a
+                href={sedeSeleccionada.instagramUrl || sedeVictoria.instagramUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="hover:text-teal-800"
+              >
                 Instagram
               </a>
             )}
-            <a href={mapsExternalUrl} target="_blank" rel="noopener noreferrer" className="hover:text-teal-800">
-              Google Maps ({sedeSeleccionada.ciudad})
-            </a>
+            {(sedeSeleccionada.facebookUrl || sedeVictoria.facebookUrl) && (
+              <a
+                href={sedeSeleccionada.facebookUrl || sedeVictoria.facebookUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="hover:text-teal-800"
+              >
+                Facebook
+              </a>
+            )}
+            {(sedeSeleccionada.tiktokUrl || sedeVictoria.tiktokUrl) && (
+              <a
+                href={sedeSeleccionada.tiktokUrl || sedeVictoria.tiktokUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="hover:text-teal-800"
+              >
+                TikTok
+              </a>
+            )}
             <a href={bookingUrlPrincipal} className="text-teal-800 hover:underline">
               Portal de Citas
             </a>

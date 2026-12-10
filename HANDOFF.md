@@ -34,11 +34,13 @@
   - Retiradas todas las pistas visuales de seguridad y longitud de PIN en `LoginView.tsx`.
 - **Pantalla de Carga (`src/App.tsx`):** `ViewFallback` actualizado con logo OdontoSalud y progreso `%`.
 
-### D. Verificación Local Observada
-- `npx tsc --noEmit`: exit `0`
-- `npx vitest run`: **2/2 archivos, 28/28 pruebas aprobadas**
-- `npm run build`: exit `0` (105 módulos en `11.46s`)
-- Despliegues Cloudflare activos: `odontosalud-landing`, `odontosalud-citas`, `odontosalud-app`, `odontosalud-api`.
+- **Landing (`LandingView.tsx`, `SedeContext.tsx`) & Precarga de Odontóloga (`BookingFlow.tsx`):**
+  - Sincronizados los cambios en vivo de D1 remoto (`staff_odontologos` con fotos/horarios y `configuraciones_sedes` con URLs de redes) hacia D1 local.
+  - Botones del hero actualizados a **`Agendar Cita Online`** (sin ciudad) y **`Chatea con nosotros`**.
+  - Footer actualizado con **Instagram**, **Facebook** y **TikTok**, y retirado el enlace de Google Maps del pie de página.
+  - Botones **`Agendar Cita`** de cada odontóloga ahora pasan `?doc=<id>` y `BookingFlow.tsx` precarga automáticamente a esa odontóloga en `#reserva`.
+- **Verificación Local Observada:** `tsc` (`0`), `vitest` (`28/28`), `vite build` (`105` módulos en `9.16s`).
+- **Despliegues Cloudflare:** `odontosalud-landing` (`ca1299c3`), `odontosalud-citas` (`12ff4224`), `odontosalud-app` (`odontosalud-app`), `odontosalud-api`.
 
 ---
 

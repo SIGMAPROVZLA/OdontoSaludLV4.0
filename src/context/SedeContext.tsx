@@ -35,9 +35,9 @@ export const SEDES_DEFAULT: Record<SedeId, SedeInfo> = {
         doctorDefault: 'Dra. Carmen Elena Silva',
       },
     ],
-    instagramUrl: 'https://instagram.com/odontosaludlv',
+    instagramUrl: 'https://instagram.com/odontosalud_lv',
     facebookUrl: 'https://facebook.com/odontosaludlv',
-    tiktokUrl: 'https://tiktok.com/@odontosaludlv',
+    tiktokUrl: 'https://tiktok.com/@odontosalud_lv',
     webUrl: 'https://odontosaludlv.com',
   },
   tovar: {
