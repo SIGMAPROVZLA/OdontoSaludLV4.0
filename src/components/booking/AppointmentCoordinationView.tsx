@@ -319,7 +319,8 @@ export const AppointmentCoordinationView: React.FC<AppointmentCoordinationViewPr
   useEffect(() => {
     cargarCitasDesdeD1();
 
-    const handleActualizacion = () => {
+    const handleActualizacion = (e?: any) => {
+      if (e?.detail?.source === 'triaje') return;
       cargarCitasDesdeD1();
     };
     window.addEventListener('odontosalud_data_updated', handleActualizacion);
@@ -354,7 +355,7 @@ export const AppointmentCoordinationView: React.FC<AppointmentCoordinationViewPr
     setModalHorario(null);
   };
 
-  // Botón 1: Enviar enlace de confirmación por WhatsApp y aprobar la cita
+  // Botón 1: Enviar solicitud/enlace de confirmación por WhatsApp al paciente (sin forzar estado Citado hasta que el odontólogo apruebe)
   const handleEnviarWhatsAppConfirmacion = async (sol: SolicitudCita) => {
     const horaFin = calcularHoraFin(sol.horaTexto, sol.duracionMinutos);
     const cleanPhone = sol.pacienteTelefono.replace(/[^0-9]/g, '');
@@ -362,57 +363,27 @@ export const AppointmentCoordinationView: React.FC<AppointmentCoordinationViewPr
     const enlaceConfirmacion = `https://odontosaludlv.com/#confirmar?id=${sol.id}&p=${encodeURIComponent(sol.pacienteCedula)}`;
 
     const mensaje = encodeURIComponent(
-      `¡Hola ${sol.pacienteNombre}! Le saludamos de OdontoSalud (${sedeActiva.nombre}). Su cita para *${sol.motivo}* ha sido APROBADA para hoy a las *${sol.horaTexto} a ${horaFin}* (${sol.duracionMinutos} min) en Box 0${sol.boxSugerido} con ${sol.doctorSugerido}.\n\nPara verificar su ficha digital pulse aquí:\n👉 ${enlaceConfirmacion}\n\n¡Le esperamos con puntualidad!`
+      `¡Hola ${sol.pacienteNombre}! Le saludamos de OdontoSalud (${sedeActiva.nombre}). Le escribimos para confirmar su cita de *${sol.motivo}* para ${sol.fechaTexto} a las *${sol.horaTexto} a ${horaFin}* (${sol.duracionMinutos} min) en Box 0${sol.boxSugerido} con ${sol.doctorSugerido}.\n\nPor favor confírmenos su asistencia respondiendo este mensaje o verificando su ficha aquí:\n👉 ${enlaceConfirmacion}\n\n¡Le esperamos!`
     );
 
-    // Actualizar estado a confirmada / aprobada
     setSolicitudes((prev) =>
-      prev.map((s) => (s.id === sol.id ? { ...s, estado: 'confirmada', confirmacionPaciente: 'confirmado' } : s))
+      prev.map((s) =>
+        s.id === sol.id
+          ? {
+              ...s,
+              confirmacionPaciente:
+                s.estado === 'confirmada' ? 'confirmado' : 'enlace_enviado',
+            }
+          : s
+      )
     );
 
-    await ApiClient.actualizarEstadoCita(
-      sol.id,
-      'confirmada',
-      sedeId,
-      sol.boxSugerido,
-      sol.horaTexto,
-      sol.fechaIso,
-      sol.doctorSugerido
-    );
-
-    // Sincronizar en localStorage para que la vista Ficha la reciba inmediatamente en su carrusel
-    try {
-      const saved = localStorage.getItem('odontosalud_data_citas');
-      let list = saved ? JSON.parse(saved) : [];
-      let found = false;
-      list = list.map((c: any) => {
-        if (c.id === sol.id) {
-          found = true;
-          return { ...c, estado: 'confirmada', horaInicio: sol.horaTexto, boxNumero: sol.boxSugerido, fechaCita: sol.fechaIso };
-        }
-        return c;
-      });
-      if (!found) {
-        list.push({
-          id: sol.id,
-          pacienteNombre: sol.pacienteNombre,
-          pacienteCedula: sol.pacienteCedula,
-          pacienteTelefono: sol.pacienteTelefono,
-          motivo: sol.motivo,
-          fechaCita: sol.fechaIso,
-          horaInicio: sol.horaTexto,
-          boxNumero: sol.boxSugerido,
-          doctorNombre: sol.doctorSugerido,
-          sedeId,
-          estado: 'confirmada',
-        });
-      }
-      localStorage.setItem('odontosalud_data_citas', JSON.stringify(list));
-      window.dispatchEvent(new CustomEvent('odontosalud_data_updated', { detail: { tipo: 'citas', data: list } }));
-    } catch {}
-
-    window.open(`https://wa.me/${cleanPhone}?text=${mensaje}`, '_blank');
-    mostrarNotificacion(`💬 Cita de ${sol.pacienteNombre} aprobada y enviada vía WhatsApp.`);
+    if (cleanPhone.length >= 10) {
+      window.open(`https://wa.me/${cleanPhone}?text=${mensaje}`, '_blank');
+    } else {
+      window.open(`https://api.whatsapp.com/send?text=${mensaje}`, '_blank');
+    }
+    mostrarNotificacion(`📱 Solicitud de confirmación enviada por WhatsApp a ${sol.pacienteNombre}.`);
   };
 
   // Botón Especial (Optimización 3): Notificación Proactiva de Saldo Pendiente por WhatsApp
@@ -530,26 +501,45 @@ export const AppointmentCoordinationView: React.FC<AppointmentCoordinationViewPr
   const handleAsignarCitaAHora = async (citaId: string, boxNumero: number, hora: string) => {
     const cita = solicitudes.find((s) => s.id === citaId);
     if (!cita) return;
-    if (cita.boxSugerido === boxNumero && cita.horaTexto === hora) return;
+
+    const targetFecha =
+      filtroDia === 'hoy'
+        ? fechasRelativas.hoyIso
+        : filtroDia === 'manana'
+        ? fechasRelativas.mananaIso
+        : filtroDia === 'ayer'
+        ? fechasRelativas.ayerIso
+        : cita.fechaIso || fechasRelativas.hoyIso;
+    const targetFechaTexto =
+      filtroDia === 'hoy'
+        ? 'Hoy'
+        : filtroDia === 'manana'
+        ? 'Mañana'
+        : filtroDia === 'ayer'
+        ? 'Ayer'
+        : cita.fechaTexto;
+
+    if (cita.boxSugerido === boxNumero && cita.horaTexto === hora && cita.fechaIso === targetFecha) return;
 
     const ocupante = solicitudes.find(
       (s) =>
         s.id !== citaId &&
-        s.fechaIso === cita.fechaIso &&
+        s.fechaIso === targetFecha &&
         (s.boxSugerido || 1) === boxNumero &&
         s.horaTexto === hora
     );
 
     const oldBox = cita.boxSugerido || 1;
     const oldHora = cita.horaTexto;
+    const oldFecha = cita.fechaIso;
 
     setSolicitudes((prev) =>
       prev.map((s) => {
         if (s.id === citaId) {
-          return { ...s, boxSugerido: boxNumero, horaTexto: hora };
+          return { ...s, boxSugerido: boxNumero, horaTexto: hora, fechaIso: targetFecha, fechaTexto: targetFechaTexto };
         }
         if (ocupante && s.id === ocupante.id) {
-          return { ...s, boxSugerido: oldBox, horaTexto: oldHora };
+          return { ...s, boxSugerido: oldBox, horaTexto: oldHora, fechaIso: oldFecha };
         }
         return s;
       })
@@ -560,7 +550,9 @@ export const AppointmentCoordinationView: React.FC<AppointmentCoordinationViewPr
       cita.estado === 'confirmada' ? 'confirmada' : 'pendiente',
       sedeId,
       boxNumero,
-      hora
+      hora,
+      targetFecha,
+      cita.doctorSugerido
     );
 
     if (ocupante) {
@@ -569,7 +561,9 @@ export const AppointmentCoordinationView: React.FC<AppointmentCoordinationViewPr
         ocupante.estado === 'confirmada' ? 'confirmada' : 'pendiente',
         sedeId,
         oldBox,
-        oldHora
+        oldHora,
+        oldFecha,
+        ocupante.doctorSugerido
       );
     }
 
@@ -580,10 +574,10 @@ export const AppointmentCoordinationView: React.FC<AppointmentCoordinationViewPr
       list = list.map((c: any) => {
         if (c.id === citaId) {
           found = true;
-          return { ...c, boxNumero, horaInicio: hora };
+          return { ...c, boxNumero, horaInicio: hora, fechaCita: targetFecha };
         }
         if (ocupante && c.id === ocupante.id) {
-          return { ...c, boxNumero: oldBox, horaInicio: oldHora };
+          return { ...c, boxNumero: oldBox, horaInicio: oldHora, fechaCita: oldFecha };
         }
         return c;
       });
@@ -594,22 +588,26 @@ export const AppointmentCoordinationView: React.FC<AppointmentCoordinationViewPr
           pacienteCedula: cita.pacienteCedula,
           pacienteTelefono: cita.pacienteTelefono,
           motivo: cita.motivo,
-          fechaCita: cita.fechaIso,
+          fechaCita: targetFecha,
           horaInicio: hora,
           boxNumero,
           doctorNombre: cita.doctorSugerido,
-          sedeId,
+          sedeId: cita.sedeId || sedeId,
           estado: cita.estado,
         });
       }
       localStorage.setItem('odontosalud_data_citas', JSON.stringify(list));
-      window.dispatchEvent(new CustomEvent('odontosalud_data_updated', { detail: { tipo: 'citas', data: list } }));
+      window.dispatchEvent(
+        new CustomEvent('odontosalud_data_updated', {
+          detail: { tipo: 'citas', data: list, source: 'triaje' },
+        })
+      );
     } catch {}
 
     mostrarNotificacion(
       ocupante
         ? `🔄 Intercambio realizado: ${cita.pacienteNombre} (${hora}) ↔ ${ocupante.pacienteNombre} (${oldHora})`
-        : `✅ Cita de ${cita.pacienteNombre} asignada al Box 0${boxNumero} a las ${hora}`
+        : `✅ Cita de ${cita.pacienteNombre} ubicada en Box 0${boxNumero} (${targetFechaTexto} • ${hora})`
     );
   };
 
@@ -1194,20 +1192,20 @@ export const AppointmentCoordinationView: React.FC<AppointmentCoordinationViewPr
                         <span className="text-[11px]">Cambiar Horario</span>
                       </button>
 
-                      {/* Botón 4: Aprobar Cita */}
+                      {/* Botón 4: Pasar a Paciente Citado (Verde) */}
                       {!isConfirmada ? (
                         <button
                           type="button"
                           onClick={() => handleAprobarCita(sol)}
-                          className="px-3.5 py-1.5 rounded-xl bg-primary hover:bg-dental-deep-navy text-white text-xs font-bold transition-all shadow-xs active:scale-95 flex items-center gap-1 cursor-pointer"
+                          className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-all shadow-xs active:scale-95 flex items-center gap-1 cursor-pointer"
                         >
-                          <span className="material-symbols-outlined text-[16px] text-vibrant-cyan">verified</span>
-                          <span className="text-[11px]">Aprobar Cita</span>
+                          <span className="material-symbols-outlined text-[16px]">verified</span>
+                          <span className="text-[11px]">Pasar a Citado</span>
                         </button>
                       ) : (
-                        <div className="px-3 py-1.5 rounded-xl bg-status-success/15 text-status-success border border-status-success/30 text-xs font-bold flex items-center gap-1">
+                        <div className="px-3 py-1.5 rounded-xl bg-emerald-100 text-emerald-800 border border-emerald-300 text-xs font-bold flex items-center gap-1">
                           <span className="material-symbols-outlined text-[16px]">check_circle</span>
-                          <span className="text-[11px]">Aprobada</span>
+                          <span className="text-[11px]">Paciente Citado</span>
                         </div>
                       )}
                     </>

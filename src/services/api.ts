@@ -321,7 +321,7 @@ export class ApiClient {
       if (!res.ok) throw new Error('Error al consultar citas');
       return await res.json();
     } catch {
-      return this.getMockCitas(sedeId);
+      return [];
     }
   }
 
@@ -1384,46 +1384,30 @@ export class ApiClient {
   }
 
 
-  // Mocks clínicos de alta fidelidad para fallback y desarrollo offline
+  // Fallback limpio sin datos semilla ficticios cuando el servidor no responde
   private static getMockDashboardPulse(sedeId: SedeId): DashboardPulse {
     return {
       sede: sedeId,
       tasaBcv: 49.85,
       timestamp: new Date().toISOString(),
       metricas: {
-        citasTotal: sedeId === 'victoria' ? 12 : 6,
-        enEspera: sedeId === 'victoria' ? 3 : 1,
-        ocupacionPorcentaje: sedeId === 'victoria' ? 85 : 50,
-        presupuestosPendientesUsd: 1420,
-        cobradoHoyUsd: 680,
+        citasTotal: 0,
+        enEspera: 0,
+        ocupacionPorcentaje: 0,
+        presupuestosPendientesUsd: 0,
+        cobradoHoyUsd: 0,
       },
       boxes: [
         {
           boxNumero: 1,
-          estado: 'ocupado',
-          doctorNombre: 'Dra. Domínguez',
-          pacienteNombre: 'Carlos Mendoza',
-          procedimiento: 'Endodoncia #16',
+          estado: 'disponible',
         },
         {
           boxNumero: 2,
-          estado: 'ocupado',
-          doctorNombre: 'Dr. Silva',
-          pacienteNombre: 'Marcos Ramos',
-          procedimiento: 'Control Ortodoncia',
-        },
-        {
-          boxNumero: 3,
-          estado: 'limpieza',
-          doctorNombre: 'Dra. Domínguez',
-          pacienteNombre: 'Siguiente turno',
-        },
-        {
-          boxNumero: 4,
           estado: 'disponible',
         },
       ],
-      citasHoy: this.getMockCitas(sedeId),
+      citasHoy: [],
     };
   }
 

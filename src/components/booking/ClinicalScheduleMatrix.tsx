@@ -174,16 +174,17 @@ export const ClinicalScheduleMatrix: React.FC<ClinicalScheduleMatrixProps> = ({
   // Citas disponibles pendientes de asignación cargadas en orden estricto de solicitud en Reserva
   const citasDisponiblesParaAsignar = useMemo(() => {
     const listado = todasSolicitudes || solicitudes;
+    const ubicadasEnMatriz = new Set(
+      solicitudes
+        .filter((s) => s.horaTexto && s.horaTexto !== 'Por asignar')
+        .map((s) => s.id)
+    );
     const sinAsignar = listado.filter(
       (s) =>
         (s.estado as string) !== 'cancelada' &&
         (s.estado as string) !== 'completada' &&
         (!s.sedeId || s.sedeId === sedeSeleccionada) &&
-        (s.horaTexto === 'Por asignar' ||
-          s.estado === 'por_confirmar' ||
-          s.estado === 'espera' ||
-          s.estado === 'confirmada' ||
-          (s.estado as any) === 'pendiente')
+        (!ubicadasEnMatriz.has(s.id) || s.horaTexto === 'Por asignar')
     );
     // Deduplicar respetando el orden cronológico de reserva
     const vistas = new Set<string>();
