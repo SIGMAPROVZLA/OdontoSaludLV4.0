@@ -877,6 +877,7 @@ export const ControlDataView: React.FC = () => {
     });
 
     const handleDataUpdated = (e: any) => {
+      if (e?.detail?.source === 'control-data') return;
       if (e?.detail?.tipo === 'pacientes' && Array.isArray(e.detail.data)) {
         setPacientes(e.detail.data);
       } else if (e?.detail?.tipo === 'citas' && Array.isArray(e.detail.data)) {
@@ -896,7 +897,7 @@ export const ControlDataView: React.FC = () => {
       if (typeof window !== 'undefined') {
         window.dispatchEvent(
           new CustomEvent('odontosalud_data_updated', {
-            detail: { tipo: 'odontologos', data: odontologos },
+            detail: { tipo: 'odontologos', data: odontologos, source: 'control-data' },
           })
         );
       }
@@ -927,7 +928,7 @@ export const ControlDataView: React.FC = () => {
       if (typeof window !== 'undefined') {
         window.dispatchEvent(
           new CustomEvent('odontosalud_data_updated', {
-            detail: { tipo: 'pacientes', data: pacientes },
+            detail: { tipo: 'pacientes', data: pacientes, source: 'control-data' },
           })
         );
       }

@@ -42,7 +42,34 @@ export interface PublicStaffProfile {
   avatar?: string;
 }
 
+export interface ControlDataPayload {
+  odontologos: OdontologoItem[];
+  higienistas: HigienistaItem[];
+  tratamientos: TratamientoItem[];
+  pacientes?: PacienteItem[];
+  condicionesMedicas?: CondicionMedicaItem[];
+  citas?: Cita[];
+}
+
 export class ApiClient {
+  private static controlDataCache: { tokenKey: string; data: ControlDataPayload; ts: number } | null = null;
+  private static controlDataInFlight: { tokenKey: string; promise: Promise<ControlDataPayload | null> } | null = null;
+  private static readonly CONTROL_DATA_TTL_MS = 10_000;
+
+  private static pulseCache = new Map<SedeId, { data: DashboardPulse; ts: number }>();
+  private static pulseInFlight = new Map<SedeId, Promise<DashboardPulse>>();
+  private static readonly PULSE_TTL_MS = 5_000;
+
+  static invalidateControlDataCache(): void {
+    this.controlDataCache = null;
+    this.controlDataInFlight = null;
+  }
+
+  static invalidatePulseCache(): void {
+    this.pulseCache.clear();
+    this.pulseInFlight.clear();
+  }
+
   private static getHeaders(sedeId?: SedeId, includeJsonContentType = true): Record<string, string> {
     const headers: Record<string, string> = {
       'x-sede-id': sedeId || 'victoria',
@@ -254,16 +281,35 @@ export class ApiClient {
     }
   }
 
-  static async getDashboardPulse(sedeId: SedeId): Promise<DashboardPulse> {
-    try {
-      const res = await fetch(`${API_BASE_URL}/dashboard/pulse`, {
-        headers: this.getHeaders(sedeId),
-      });
-      if (!res.ok) throw new Error('Error al obtener pulso clínico');
-      return await res.json();
-    } catch {
-      return this.getMockDashboardPulse(sedeId);
+  static async getDashboardPulse(sedeId: SedeId, forceRefresh = false): Promise<DashboardPulse> {
+    const now = Date.now();
+    if (!forceRefresh) {
+      const cached = this.pulseCache.get(sedeId);
+      if (cached && now - cached.ts < this.PULSE_TTL_MS) {
+        return cached.data;
+      }
+      const inFlight = this.pulseInFlight.get(sedeId);
+      if (inFlight) return inFlight;
     }
+
+    const request = (async () => {
+      try {
+        const res = await fetch(`${API_BASE_URL}/dashboard/pulse`, {
+          headers: this.getHeaders(sedeId),
+        });
+        if (!res.ok) throw new Error('Error al obtener pulso clínico');
+        const data = (await res.json()) as DashboardPulse;
+        this.pulseCache.set(sedeId, { data, ts: Date.now() });
+        return data;
+      } catch {
+        return this.getMockDashboardPulse(sedeId);
+      } finally {
+        this.pulseInFlight.delete(sedeId);
+      }
+    })();
+
+    this.pulseInFlight.set(sedeId, request);
+    return request;
   }
 
   static async getCitas(sedeId: SedeId, fecha?: string): Promise<Cita[]> {
@@ -302,7 +348,10 @@ export class ApiClient {
         const errData = (await res.json().catch(() => ({}))) as { error?: string };
         return { success: false, id: '', error: errData?.error || 'Error al crear cita' };
       }
-      return await res.json();
+      const created = (await res.json()) as { success: boolean; id: string; error?: string; code?: string };
+      this.invalidateControlDataCache();
+      this.invalidatePulseCache();
+      return created;
     } catch (err: any) {
       return { success: false, id: '', error: err?.message || 'Error de conexión al crear cita' };
     }
@@ -688,6 +737,52 @@ export class ApiClient {
       if (!res.ok) {
         return { success: false, reciboId: '', error: data?.error || 'Error al procesar cobro' };
       }
+      this.invalidatePulseCache();
+      return data;
+    } catch (err: any) {
+      return { success: false, reciboId: '', error: err?.message || 'Error de conexión con el servidor' };
+    }
+  }
+
+  static async registrarCobroXpress(
+    datos: {
+      pacienteNombre: string;
+      pacienteCedula: string;
+      tratamiento: string;
+      montoUsd: number;
+      metodo: string;
+      referencia?: string;
+      tasaBcv: number;
+      fotoComprobanteData?: string;
+      sha256Hash?: string;
+      selladoUtc?: string;
+      fechaRegistroSilenciosa: string;
+      sedeId?: SedeId;
+      ocrMetadata?: PagoRegistroRequest['ocrMetadata'];
+    },
+    sedeId: SedeId
+  ): Promise<{
+    success: boolean;
+    reciboId: string;
+    presupuestoCodigo?: string;
+    montoUsd?: number;
+    montoBs?: number;
+    tasaBcv?: number;
+    saldoPendienteUsd?: number;
+    error?: string;
+  }> {
+    try {
+      const res = await fetch(`${API_BASE_URL}/cobros/xpress`, {
+        method: 'POST',
+        headers: this.getHeaders(sedeId),
+        body: JSON.stringify(datos),
+      });
+      const data: any = await res.json();
+      if (!res.ok) {
+        return { success: false, reciboId: '', error: data?.error || 'Error al procesar Cobranza Xpress' };
+      }
+      this.invalidateControlDataCache();
+      this.invalidatePulseCache();
       return data;
     } catch (err: any) {
       return { success: false, reciboId: '', error: err?.message || 'Error de conexión con el servidor' };
@@ -775,23 +870,44 @@ export class ApiClient {
   }
 
   // 6. Control de Data: Odontólogos, Higienistas, Tratamientos, Pacientes, Condiciones Médicas y Citas
-  static async getControlData(): Promise<{
-    odontologos: OdontologoItem[];
-    higienistas: HigienistaItem[];
-    tratamientos: TratamientoItem[];
-    pacientes?: PacienteItem[];
-    condicionesMedicas?: CondicionMedicaItem[];
-    citas?: Cita[];
-  } | null> {
-    try {
-      const res = await fetch(`${API_BASE_URL}/control-data`, {
-        headers: this.getHeaders(undefined, false),
-      });
-      if (!res.ok) return null;
-      return await res.json();
-    } catch {
-      return null;
+  static async getControlData(forceRefresh = false): Promise<ControlDataPayload | null> {
+    const tokenKey = getAuthToken() || 'anon';
+    const now = Date.now();
+
+    if (!forceRefresh) {
+      if (
+        this.controlDataCache &&
+        this.controlDataCache.tokenKey === tokenKey &&
+        now - this.controlDataCache.ts < this.CONTROL_DATA_TTL_MS
+      ) {
+        return this.controlDataCache.data;
+      }
+      if (this.controlDataInFlight && this.controlDataInFlight.tokenKey === tokenKey) {
+        return this.controlDataInFlight.promise;
+      }
     }
+
+    let promise!: Promise<ControlDataPayload | null>;
+    promise = (async () => {
+      try {
+        const res = await fetch(`${API_BASE_URL}/control-data`, {
+          headers: this.getHeaders(undefined, false),
+        });
+        if (!res.ok) return null;
+        const data = (await res.json()) as ControlDataPayload;
+        this.controlDataCache = { tokenKey, data, ts: Date.now() };
+        return data;
+      } catch {
+        return null;
+      } finally {
+        if (this.controlDataInFlight?.promise === promise) {
+          this.controlDataInFlight = null;
+        }
+      }
+    })();
+
+    this.controlDataInFlight = { tokenKey, promise };
+    return promise;
   }
 
   static async eliminarCita(id: string): Promise<{ success: boolean; error?: string }> {
@@ -804,6 +920,8 @@ export class ApiClient {
         const errData = (await res.json().catch(() => ({}))) as { error?: string };
         return { success: false, error: errData?.error || 'Error al eliminar cita' };
       }
+      this.invalidateControlDataCache();
+      this.invalidatePulseCache();
       return { success: true };
     } catch (err: any) {
       return { success: false, error: err?.message || 'Error de conexión al eliminar cita' };
@@ -821,6 +939,7 @@ export class ApiClient {
         const errData = (await res.json().catch(() => ({}))) as { error?: string };
         return { success: false, id: '', error: errData?.error || 'Error al guardar condición médica' };
       }
+      this.invalidateControlDataCache();
       return await res.json();
     } catch (err: any) {
       return { success: false, id: '', error: err?.message || 'Error de conexión' };
@@ -837,6 +956,7 @@ export class ApiClient {
         const errData = (await res.json().catch(() => ({}))) as { error?: string };
         return { success: false, error: errData?.error || 'Error al eliminar condición médica' };
       }
+      this.invalidateControlDataCache();
       return { success: true };
     } catch (err: any) {
       return { success: false, error: err?.message || 'Error de conexión' };
@@ -854,6 +974,7 @@ export class ApiClient {
         const errData = (await res.json().catch(() => ({}))) as { error?: string };
         return { success: false, id: '', error: errData?.error || 'Error al guardar paciente' };
       }
+      this.invalidateControlDataCache();
       return await res.json();
     } catch (err: any) {
       return { success: false, id: '', error: err?.message || 'Error de conexión' };
@@ -883,6 +1004,7 @@ export class ApiClient {
         const errData = (await res.json().catch(() => ({}))) as { error?: string };
         return { success: false, error: errData?.error || 'Error al eliminar paciente' };
       }
+      this.invalidateControlDataCache();
       return { success: true };
     } catch (err: any) {
       return { success: false, error: err?.message || 'Error de conexión' };
@@ -900,6 +1022,7 @@ export class ApiClient {
         const errData = (await res.json().catch(() => ({}))) as { error?: string };
         return { success: false, id: '', error: errData?.error || 'Error al guardar odontólogo' };
       }
+      this.invalidateControlDataCache();
       return await res.json();
     } catch (err: any) {
       return { success: false, id: '', error: err?.message || 'Error de conexión' };
@@ -916,6 +1039,7 @@ export class ApiClient {
         const errData = (await res.json().catch(() => ({}))) as { error?: string };
         return { success: false, error: errData?.error || 'Error al eliminar odontólogo' };
       }
+      this.invalidateControlDataCache();
       return { success: true };
     } catch (err: any) {
       return { success: false, error: err?.message || 'Error de conexión' };
@@ -933,6 +1057,7 @@ export class ApiClient {
         const errData = (await res.json().catch(() => ({}))) as { error?: string };
         return { success: false, id: '', error: errData?.error || 'Error al guardar higienista' };
       }
+      this.invalidateControlDataCache();
       return await res.json();
     } catch (err: any) {
       return { success: false, id: '', error: err?.message || 'Error de conexión' };
@@ -949,6 +1074,7 @@ export class ApiClient {
         const errData = (await res.json().catch(() => ({}))) as { error?: string };
         return { success: false, error: errData?.error || 'Error al eliminar higienista' };
       }
+      this.invalidateControlDataCache();
       return { success: true };
     } catch (err: any) {
       return { success: false, error: err?.message || 'Error de conexión' };
@@ -966,6 +1092,7 @@ export class ApiClient {
         const errData = (await res.json().catch(() => ({}))) as { error?: string };
         return { success: false, id: '', error: errData?.error || 'Error al guardar tratamiento' };
       }
+      this.invalidateControlDataCache();
       return await res.json();
     } catch (err: any) {
       return { success: false, id: '', error: err?.message || 'Error de conexión' };
@@ -982,6 +1109,7 @@ export class ApiClient {
         const errData = (await res.json().catch(() => ({}))) as { error?: string };
         return { success: false, error: errData?.error || 'Error al eliminar tratamiento' };
       }
+      this.invalidateControlDataCache();
       return { success: true };
     } catch (err: any) {
       return { success: false, error: err?.message || 'Error de conexión' };

@@ -18,6 +18,7 @@ import {
   getInitials,
   sanitizeUserAvatar,
 } from '../../utils/userSession';
+import { buildPublicBookingUrl } from '../../utils/publicPortalUrl';
 
 interface DashboardViewProps {
   onNavigateTab: (tab: TabId) => void;
@@ -300,9 +301,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigateTab }) =
           <span className="text-[11px] text-secondary">Acceso 1-toque</span>
         </div>
         <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
-          <button
-            type="button"
-            onClick={() => onNavigateTab('reserva')}
+          <a
+            href={buildPublicBookingUrl({ sede: sedeId, src: 'app' })}
+            target="_blank"
+            rel="noopener noreferrer"
             className="flex flex-col items-center text-center p-2 rounded-xl bg-surface-subtle-ice hover:bg-surface-container border border-border-subtle transition-all active:scale-95"
           >
             <div className="w-10 h-10 rounded-xl bg-surface-clean-white shadow-sm flex items-center justify-center text-electric-blue">
@@ -311,7 +313,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigateTab }) =
             <span className="text-[11px] font-bold text-dental-deep-navy mt-1 leading-tight">
               Nueva Cita
             </span>
-          </button>
+          </a>
 
           <button
             type="button"

@@ -309,7 +309,7 @@ export const AgendaView: React.FC<AgendaViewProps> = ({ onNavigateTab }) => {
       }
 
       combined.sort((a, b) => {
-        if (a.fechaCita !== b.fechaCita) return a.fechaCita.localeCompare(b.fechaCita);
+        if (a.fechaCita !== b.fechaCita) return b.fechaCita.localeCompare(a.fechaCita);
         return parseTimeToMinutes(a.horaInicio) - parseTimeToMinutes(b.horaInicio);
       });
 
@@ -517,9 +517,10 @@ export const AgendaView: React.FC<AgendaViewProps> = ({ onNavigateTab }) => {
     } catch {}
 
     setCitas((prev) =>
-      [nuevaCita, ...prev].sort(
-        (a, b) => parseTimeToMinutes(a.horaInicio) - parseTimeToMinutes(b.horaInicio)
-      )
+      [nuevaCita, ...prev].sort((a, b) => {
+        if (a.fechaCita !== b.fechaCita) return b.fechaCita.localeCompare(a.fechaCita);
+        return parseTimeToMinutes(a.horaInicio) - parseTimeToMinutes(b.horaInicio);
+      })
     );
     setShowQuickCreate(false);
     setQuickPacNombre('');

@@ -118,6 +118,14 @@ export const BillingView: React.FC = () => {
   const [ocrProgreso, setOcrProgreso] = useState<number>(0);
   const [ocrResultado, setOcrResultado] = useState<BankOcrResult | null>(null);
 
+  // Estado para Cobranza Xpress en Recepción (Selector Verde/Rojo)
+  const [xpressEnabled, setXpressEnabled] = useState(false);
+  const [xpressNombre, setXpressNombre] = useState('');
+  const [xpressCedulaTipo, setXpressCedulaTipo] = useState<'V' | 'E' | 'J' | 'G'>('V');
+  const [xpressCedulaNum, setXpressCedulaNum] = useState('');
+  const [xpressTratamiento, setXpressTratamiento] = useState('');
+  const [tratamientosCatalogo, setTratamientosCatalogo] = useState<string[]>([]);
+
   const montoBsCalculado = (montoUsd * tasaBcv).toLocaleString('es-VE', {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
@@ -215,6 +223,9 @@ export const BillingView: React.FC = () => {
       const data = await ApiClient.getControlData();
       if (data?.odontologos) {
         setOdontologos(data.odontologos);
+      }
+      if (data?.tratamientos && data.tratamientos.length > 0) {
+        setTratamientosCatalogo(data.tratamientos.map((t) => t.nombre).filter(Boolean));
       }
 
       if (selectedDoctorId && selectedDoctorId !== 'todos') {
@@ -369,6 +380,15 @@ export const BillingView: React.FC = () => {
         setReferencia(ocrData.referencia);
       }
 
+      // Autocompletar monto en USD si el campo está vacío y el OCR leyó el monto del comprobante
+      if (ocrData.monto && ocrData.monto > 0 && montoUsd <= 0) {
+        if (ocrData.moneda === 'BS' && tasaBcv > 0) {
+          setMontoUsd(Number((ocrData.monto / tasaBcv).toFixed(2)));
+        } else {
+          setMontoUsd(Number(ocrData.monto.toFixed(2)));
+        }
+      }
+
       // Ajustar método automáticamente si detectó banco venezolano
       if (
         ocrData.banco?.toLowerCase().includes('pago móvil') ||
@@ -413,10 +433,123 @@ export const BillingView: React.FC = () => {
     }
   };
 
-  // Registro de Cobro en D1 con Prevención de Duplicados y Comprobante
+  // Registro de Cobro en D1 con Prevención de Duplicados, Cobranza Xpress y Comprobante
   const handleCobro = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorCobro(null);
+
+    if (xpressEnabled) {
+      const nombreTrim = xpressNombre.trim();
+      const cedulaDigits = xpressCedulaNum.replace(/[^0-9]/g, '');
+      const tratTrim = xpressTratamiento.trim();
+
+      if (nombreTrim.length < 3 || !nombreTrim.includes(' ')) {
+        setErrorCobro('Ingresa el Nombre y Apellido completo del paciente para Cobranza Xpress.');
+        return;
+      }
+      if (cedulaDigits.length < 5 || cedulaDigits.length > 10) {
+        setErrorCobro('Ingresa un número de cédula válido (5 a 10 dígitos).');
+        return;
+      }
+      if (tratTrim.length < 2) {
+        setErrorCobro('Indica el tratamiento o consulta realizada.');
+        return;
+      }
+      if (montoUsd <= 0) {
+        setErrorCobro('El monto a cobrar en USD debe ser mayor a 0.');
+        return;
+      }
+      const esEfectivoXpr = metodo === 'efectivo_usd' || metodo === 'efectivo_bs' || (metodo as any) === 'divisas_efectivo';
+      if (!esEfectivoXpr && !referencia.trim()) {
+        setErrorCobro('Para pagos electrónicos, captura el comprobante con OCR o ingresa la referencia bancaria.');
+        return;
+      }
+
+      setIsProcessing(true);
+      try {
+        const fechaRegistroSilenciosa = new Date().toISOString();
+        const cedulaFormateada = `${xpressCedulaTipo}-${cedulaDigits}`;
+        const sedeDestino = filtroSedeFinanciera === 'tovar' ? 'tovar' : (sedeId as any);
+
+        const seal = await generateForensicSeal(
+          `XPRESS|${cedulaFormateada}|${tratTrim}|${montoUsd}|${metodo}|${referencia.trim()}|${fechaRegistroSilenciosa}`,
+          {
+            pacienteId: cedulaFormateada,
+            doctorNombre: 'Recepción OdontoSalud (Xpress)',
+            tipoDocumento: 'comprobante_pago',
+          }
+        );
+
+        const res = await ApiClient.registrarCobroXpress(
+          {
+            pacienteNombre: nombreTrim,
+            pacienteCedula: cedulaFormateada,
+            tratamiento: tratTrim,
+            montoUsd,
+            metodo,
+            referencia: referencia.trim(),
+            tasaBcv,
+            fotoComprobanteData: fotoComprobante || undefined,
+            sha256Hash: seal.sha256Hash,
+            selladoUtc: seal.selladoUtc,
+            fechaRegistroSilenciosa,
+            sedeId: sedeDestino,
+            ocrMetadata: ocrResultado
+              ? {
+                  ocrSugeridoRef: ocrResultado.referencia,
+                  ocrSugeridoMonto: ocrResultado.monto,
+                  ocrSugeridoMoneda: ocrResultado.moneda,
+                  ocrSugeridoBanco: ocrResultado.banco,
+                  capaUsada: ocrResultado.capaUsada || 'capa1_tesseract',
+                  confianzaOcr: ocrResultado.confianza,
+                  tiempoMs: ocrResultado.tiempoMs,
+                }
+              : undefined,
+          },
+          sedeDestino
+        );
+
+        if (!res.success) {
+          setErrorCobro(res.error || 'Error al procesar Cobranza Xpress.');
+          return;
+        }
+
+        triggerClinicalConfetti();
+        setReciboModalData({
+          reciboId: res.reciboId,
+          paciente: nombreTrim,
+          cedula: cedulaFormateada,
+          procedimiento: `${tratTrim} (Xpress)`,
+          montoUsd,
+          montoBs: montoBsCalculado,
+          metodo,
+          tipoPago: 'completo',
+          referencia: referencia.trim() || undefined,
+          fecha: new Date(fechaRegistroSilenciosa).toLocaleDateString('es-VE', {
+            hour: '2-digit',
+            minute: '2-digit',
+          }),
+          nuevoSaldoUsd: 0,
+        });
+
+        setXpressNombre('');
+        setXpressCedulaNum('');
+        setXpressTratamiento('');
+        setMontoUsd(0);
+        setReferencia('');
+        setFotoComprobante(null);
+        setOcrResultado(null);
+        await Promise.all([
+          cargarPresupuestosYResumen(filtroSedeFinanciera),
+          cargarPagosRealizados(filtroSedeFinanciera),
+        ]);
+      } catch (err: any) {
+        setErrorCobro(err?.message || 'Error de comunicación en Cobranza Xpress.');
+      } finally {
+        setIsProcessing(false);
+      }
+      return;
+    }
 
     if (!selectedPresupuestoId) {
       setErrorCobro('Por favor selecciona el presupuesto clínico fijado para el paciente.');
@@ -914,7 +1047,7 @@ export const BillingView: React.FC = () => {
           }`}
         >
           <span className="material-symbols-outlined text-[18px]">payments</span>
-          <span>Cobros en Box ({presupuestos.length})</span>
+          <span>Cobros en Recepción ({presupuestos.length})</span>
         </button>
 
         <button
@@ -955,17 +1088,124 @@ export const BillingView: React.FC = () => {
             onSubmit={handleCobro}
             className="bg-surface-clean-white rounded-2xl p-4 shadow-sm border border-border-subtle flex flex-col gap-3.5"
           >
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <span className="material-symbols-outlined text-primary text-[22px]">point_of_sale</span>
                 <h3 className="font-display font-bold text-base text-dental-deep-navy">
-                  Registrar Cobro en Box
+                  Registrar Cobro en Recepción
                 </h3>
               </div>
-              <span className="text-xs text-dental-deep-navy font-bold bg-surface-container px-2.5 py-0.5 rounded-full">
-                Conciliación Directa D1
-              </span>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={xpressEnabled}
+                  onClick={() => {
+                    setXpressEnabled((prev) => !prev);
+                    setErrorCobro(null);
+                  }}
+                  className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-[11px] font-extrabold border transition-all active:scale-95 cursor-pointer shadow-xs ${
+                    xpressEnabled
+                      ? 'bg-emerald-600 text-white border-emerald-700'
+                      : 'bg-rose-600 text-white border-rose-700'
+                  }`}
+                  title="Activar o apagar modo Cobranza Xpress"
+                >
+                  <span
+                    className={`w-2.5 h-2.5 rounded-full ${
+                      xpressEnabled ? 'bg-emerald-200 animate-pulse' : 'bg-rose-200'
+                    }`}
+                  />
+                  <span>Cobranza Xpress: {xpressEnabled ? 'ACTIVO' : 'APAGADO'}</span>
+                </button>
+                <span className="hidden sm:inline-block text-xs text-dental-deep-navy font-bold bg-surface-container px-2.5 py-0.5 rounded-full">
+                  Conciliación Directa D1
+                </span>
+              </div>
             </div>
+
+            {xpressEnabled && (
+              <div className="p-3.5 sm:p-4 rounded-2xl bg-emerald-50/70 border border-emerald-200 flex flex-col gap-3 animate-in fade-in slide-in-from-top-2 duration-200">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <div className="w-8 h-8 rounded-xl bg-emerald-600 text-white flex items-center justify-center shadow-xs">
+                      <span className="material-symbols-outlined text-[18px]">bolt</span>
+                    </div>
+                    <div>
+                      <h4 className="font-display font-extrabold text-xs sm:text-sm text-emerald-950">
+                        Cobranza Xpress en Recepción
+                      </h4>
+                      <p className="text-[11px] text-emerald-800">
+                        Registro rápido sin presupuesto previo • Captura silenciosa de fecha y hora
+                      </p>
+                    </div>
+                  </div>
+                  <span className="text-[10px] font-bold bg-white text-emerald-800 border border-emerald-200 px-2.5 py-1 rounded-full flex items-center gap-1">
+                    <span className="material-symbols-outlined text-[13px]">schedule</span>
+                    <span>Fecha/Hora Silenciosa Activa</span>
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <div className="flex flex-col gap-1">
+                    <label className="text-[11px] font-bold text-emerald-950">Nombre y Apellido</label>
+                    <input
+                      type="text"
+                      required={xpressEnabled}
+                      value={xpressNombre}
+                      onChange={(e) => setXpressNombre(e.target.value)}
+                      placeholder="Ej: María Pérez"
+                      className="w-full h-10 px-3 rounded-xl bg-white border border-emerald-200 text-xs font-semibold text-dental-deep-navy focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    />
+                  </div>
+
+                  <div className="flex flex-col gap-1">
+                    <label className="text-[11px] font-bold text-emerald-950">Nro. de Cédula</label>
+                    <div className="flex items-center gap-1.5">
+                      <select
+                        value={xpressCedulaTipo}
+                        onChange={(e) => setXpressCedulaTipo(e.target.value as any)}
+                        aria-label="Tipo de documento"
+                        className="h-10 px-2 rounded-xl bg-white border border-emerald-200 text-xs font-extrabold text-dental-deep-navy focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                      >
+                        <option value="V">V</option>
+                        <option value="E">E</option>
+                        <option value="J">J</option>
+                        <option value="G">G</option>
+                      </select>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        required={xpressEnabled}
+                        value={xpressCedulaNum}
+                        onChange={(e) => setXpressCedulaNum(e.target.value.replace(/[^0-9]/g, '').slice(0, 10))}
+                        placeholder="Ej: 18456789"
+                        className="flex-1 min-w-0 h-10 px-3 rounded-xl bg-white border border-emerald-200 text-xs font-mono font-bold text-dental-deep-navy focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col gap-1">
+                    <label className="text-[11px] font-bold text-emerald-950">Tratamiento</label>
+                    <input
+                      type="text"
+                      list="xpress-tratamientos-list"
+                      required={xpressEnabled}
+                      value={xpressTratamiento}
+                      onChange={(e) => setXpressTratamiento(e.target.value)}
+                      placeholder="Ej: Profilaxis Dental / Consulta"
+                      className="w-full h-10 px-3 rounded-xl bg-white border border-emerald-200 text-xs font-semibold text-dental-deep-navy focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    />
+                    <datalist id="xpress-tratamientos-list">
+                      {tratamientosCatalogo.map((t) => (
+                        <option key={t} value={t} />
+                      ))}
+                    </datalist>
+                  </div>
+                </div>
+              </div>
+            )}
 
             {/* Alerta de Error / Prevención de Duplicados */}
             {errorCobro && (
@@ -980,6 +1220,7 @@ export const BillingView: React.FC = () => {
                 - Operación táctil en 1 toque
                 - Píldoras: Saliendo de Box Hoy | Reservas de Citas | Saldos Pendientes
                ========================================================================= */}
+            {!xpressEnabled && (
             <div className="flex flex-col gap-3 p-3.5 sm:p-4 rounded-3xl bg-surface-subtle-ice border border-border-subtle">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                 <div className="flex items-center gap-2">
@@ -1141,9 +1382,10 @@ export const BillingView: React.FC = () => {
                 )}
               </div>
             </div>
+            )}
 
             {/* Ficha Rica del Paciente / Presupuesto Seleccionado */}
-            {presupuestoSeleccionado && (
+            {!xpressEnabled && presupuestoSeleccionado && (
               <div className="p-3.5 rounded-2xl bg-primary/5 border border-primary/20 flex flex-col gap-2 text-xs animate-in fade-in">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
@@ -1490,10 +1732,22 @@ export const BillingView: React.FC = () => {
             <button
               type="submit"
               disabled={isProcessing}
-              className="w-full mt-1 py-3.5 px-4 rounded-xl bg-primary hover:bg-dental-deep-navy text-surface-clean-white font-bold text-xs shadow-md active:scale-[0.98] transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+              className={`w-full mt-1 py-3.5 px-4 rounded-xl text-surface-clean-white font-bold text-xs shadow-md active:scale-[0.98] transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 ${
+                xpressEnabled
+                  ? 'bg-emerald-600 hover:bg-emerald-700'
+                  : 'bg-primary hover:bg-dental-deep-navy'
+              }`}
             >
-              <span className="material-symbols-outlined text-[18px]">receipt_long</span>
-              {isProcessing ? 'Validando y Conciliando en D1...' : 'Registrar Pago y Emitir Recibo'}
+              <span className="material-symbols-outlined text-[18px]">
+                {xpressEnabled ? 'bolt' : 'receipt_long'}
+              </span>
+              {isProcessing
+                ? 'Validando y Conciliando en D1...'
+                : xpressEnabled
+                ? ocrResultado && (ocrResultado.referencia || ocrResultado.monto)
+                  ? 'Confirmar Cobro Xpress (OCR Verificado)'
+                  : 'Registrar Cobro Xpress en Recepción'
+                : 'Registrar Pago y Emitir Recibo'}
             </button>
           </form>
 
@@ -1584,8 +1838,13 @@ export const BillingView: React.FC = () => {
                             <span className="line-clamp-1 max-w-[140px] text-[11px] text-secondary">
                               {pago.procedimiento || 'Tratamiento'}
                             </span>
-                            <span className="text-[9px] font-mono text-primary font-bold">
-                              {pago.presupuestoCodigo}
+                            <span className="text-[9px] font-mono text-primary font-bold inline-flex items-center gap-1">
+                              <span>{pago.presupuestoCodigo}</span>
+                              {pago.presupuestoCodigo?.startsWith('XPR-') && (
+                                <span className="px-1.5 py-0.2 rounded-full bg-emerald-100 text-emerald-800 font-sans font-extrabold">
+                                  Xpress
+                                </span>
+                              )}
                             </span>
                           </td>
                           <td className="py-3 px-3">

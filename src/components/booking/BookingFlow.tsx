@@ -24,10 +24,16 @@ import {
   normalizarFechaInput,
 } from '../../utils/dateNormalization';
 import { getActiveSessionUser, getAuthToken } from '../../utils/userSession';
-import { buildPublicBookingUrl, parseBookingDeepLink } from '../../utils/publicPortalUrl';
+import {
+  buildLandingReturnHref,
+  buildPublicBookingUrl,
+  isCitasHost,
+  parseBookingDeepLink,
+} from '../../utils/publicPortalUrl';
 import { validateNuevoPacienteForm } from '../../utils/bookingValidation';
 import { QrCodeSvg } from '../common/QrCodeSvg';
 import { buildPdfFromJpeg } from '../../utils/pdfFromJpeg';
+import { ToothLoadingOverlay } from './ToothLoadingOverlay';
 
 const loadImage = (src: string) =>
   new Promise<HTMLImageElement>((resolve, reject) => {
@@ -1379,13 +1385,33 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
   const [showSummaryModal, setShowSummaryModal] = useState(false);
   const [isEditingSummary, setIsEditingSummary] = useState(false);
   const [qrActionStatus, setQrActionStatus] = useState<string | null>(null);
+  const [savingOverlay, setSavingOverlay] = useState<{
+    open: boolean;
+    title: string;
+    subtitle: string;
+  }>({ open: false, title: '', subtitle: '' });
   const qrWrapperRef = useRef<HTMLDivElement>(null);
+
+  const irALanding = () => {
+    setBookingConfirmed(false);
+    if (!isCitasHost() && onNavigateTab) {
+      onNavigateTab('landing');
+      return;
+    }
+    window.location.assign(buildLandingReturnHref());
+  };
 
   const handleSubmit = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     if (progressPercentage < 100) return;
 
+    const startedAt = Date.now();
     setIsSubmitting(true);
+    setSavingOverlay({
+      open: true,
+      title: 'Guardando tu cita...',
+      subtitle: 'Registrando tu reserva clínica en OdontoSalud',
+    });
     const generatedCode = `ODL-${Math.floor(1000 + Math.random() * 9000)}`;
     setCodigoConfirmacion(generatedCode);
 
@@ -1430,6 +1456,7 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
         _formStartedAt: formStartedAtRef.current,
       });
       if (apiRes && apiRes.success === false) {
+        setSavingOverlay((prev) => ({ ...prev, open: false }));
         alert(apiRes.error || 'El horario o sillón seleccionado ya fue ocupado. Por favor elige otro bloque.');
         setSelectedSlot('');
         setIsSubmitting(false);
@@ -1447,6 +1474,12 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
       window.dispatchEvent(new CustomEvent('odontosalud_data_updated', { detail: { tipo: 'citas', data: list } }));
     } catch {}
 
+    const elapsed = Date.now() - startedAt;
+    if (elapsed < 2000) {
+      await new Promise((resolve) => setTimeout(resolve, 2000 - elapsed));
+    }
+
+    setSavingOverlay((prev) => ({ ...prev, open: false }));
     setShowSummaryModal(false);
     setIsEditingSummary(false);
     setBookingConfirmed(true);
@@ -1589,7 +1622,20 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
   };
 
   const guardarComprobanteEnDispositivo = async () => {
+    const startedAt = Date.now();
+    setSavingOverlay({
+      open: true,
+      title: 'Guardando comprobante...',
+      subtitle: 'Preparando tu pase digital en PNG y PDF',
+    });
+
     const files = await generarArchivosTarjeta();
+    const elapsed = Date.now() - startedAt;
+    if (elapsed < 2000) {
+      await new Promise((resolve) => setTimeout(resolve, 2000 - elapsed));
+    }
+    setSavingOverlay((prev) => ({ ...prev, open: false }));
+
     if (!files) {
       await copiarResumenCita();
       avisarQr('Resumen copiado al portapapeles.');
@@ -2392,32 +2438,23 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
 
                 <button
                   type="button"
-                  onClick={() => {
-                    setBookingConfirmed(false);
-                    if (isStaffSession && onNavigateTab) {
-                      onNavigateTab('dashboard');
-                    } else if (isStaffSession && onBack) {
-                      onBack();
-                    } else {
-                      setSelectedSedeId(deepLink.sede ?? null);
-                      setSelectedDoctor(null);
-                      setSelectedDate('');
-                      setSelectedSlot('');
-                      setOpenStep('sede');
-                    }
-                  }}
+                  onClick={irALanding}
                   className="w-full py-2.5 px-3 rounded-xl bg-surface-subtle-ice hover:bg-surface-container text-dental-deep-navy font-bold text-xs transition-all active:scale-95 flex items-center justify-center gap-1.5 cursor-pointer border border-border-subtle shadow-2xs"
                 >
-                  <span className="material-symbols-outlined text-[16px]">
-                    {isStaffSession ? 'close' : 'check_circle'}
-                  </span>
-                  <span>{isStaffSession ? 'Cerrar' : 'Finalizar'}</span>
+                  <span className="material-symbols-outlined text-[16px]">close</span>
+                  <span>Cerrar</span>
                 </button>
               </div>
             </div>
           </div>
         </div>
       )}
+
+      <ToothLoadingOverlay
+        open={savingOverlay.open}
+        title={savingOverlay.title}
+        subtitle={savingOverlay.subtitle}
+      />
 
       {/* =====================================================================
           HEADER COMPACTO CON LOGO Y BOTÓN DE RETROCESO PROFESIONAL
@@ -4529,6 +4566,74 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
           </div>
         )}
       </aside>
+
+      {/* Marquesina pie de página con redes sociales del consultorio */}
+      <footer
+        aria-label="Redes sociales de OdontoSalud"
+        className="w-full rounded-2xl border border-white/60 bg-white/70 backdrop-blur-md shadow-sm overflow-hidden py-2.5 px-3"
+      >
+        <div className="overflow-hidden w-full">
+          <div className="animate-social-marquee flex items-center gap-6 text-xs font-semibold text-slate-700">
+            {[0, 1].map((dupIdx) => {
+              const sedeRef =
+                sedesDisponibles[(selectedSedeId || sedeId) as SedeId] ||
+                sedesDisponibles.victoria;
+              const ig = sedeRef?.instagramUrl || 'https://instagram.com/odontosalud_lv';
+              const fb = sedeRef?.facebookUrl || 'https://facebook.com/odontosaludlv';
+              const tk = sedeRef?.tiktokUrl || 'https://tiktok.com/@odontosalud_lv';
+              const wa = (sedeRef?.whatsapp || '+58 412-8365687').replace(/[^0-9]/g, '');
+              return (
+                <div key={dupIdx} className="flex items-center gap-6 shrink-0 pr-6" aria-hidden={dupIdx === 1}>
+                  <span className="inline-flex items-center gap-1.5 font-extrabold text-teal-800">
+                    <span className="material-symbols-outlined text-[16px]">dentistry</span>
+                    <span>OdontoSalud La Victoria &amp; Colonia Tovar</span>
+                  </span>
+                  <a
+                    href={ig}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    tabIndex={dupIdx === 1 ? -1 : undefined}
+                    className="inline-flex items-center gap-1.5 hover:text-pink-600 transition-colors"
+                  >
+                    <span className="w-2 h-2 rounded-full bg-pink-500" />
+                    <span>Instagram: {ig.replace(/^https?:\/\/(www\.)?instagram\.com\//i, '@')}</span>
+                  </a>
+                  <a
+                    href={fb}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    tabIndex={dupIdx === 1 ? -1 : undefined}
+                    className="inline-flex items-center gap-1.5 hover:text-blue-600 transition-colors"
+                  >
+                    <span className="w-2 h-2 rounded-full bg-blue-600" />
+                    <span>Facebook: {fb.replace(/^https?:\/\/(www\.)?facebook\.com\//i, '/')}</span>
+                  </a>
+                  <a
+                    href={tk}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    tabIndex={dupIdx === 1 ? -1 : undefined}
+                    className="inline-flex items-center gap-1.5 hover:text-slate-950 transition-colors"
+                  >
+                    <span className="w-2 h-2 rounded-full bg-slate-900" />
+                    <span>TikTok: {tk.replace(/^https?:\/\/(www\.)?tiktok\.com\//i, '')}</span>
+                  </a>
+                  <a
+                    href={`https://wa.me/${wa}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    tabIndex={dupIdx === 1 ? -1 : undefined}
+                    className="inline-flex items-center gap-1.5 hover:text-emerald-700 transition-colors"
+                  >
+                    <span className="w-2 h-2 rounded-full bg-emerald-500" />
+                    <span>WhatsApp: {sedeRef?.whatsapp || '+58 412-8365687'}</span>
+                  </a>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </footer>
     </div>
   );
 };

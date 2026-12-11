@@ -9,13 +9,14 @@ import {
   getActiveSessionUser,
   getInitials,
 } from '../../utils/userSession';
+import { buildPublicBookingUrl } from '../../utils/publicPortalUrl';
 
 interface DesktopTopBarProps {
   onNavigateTab: (tab: TabId) => void;
 }
 
 export const DesktopTopBar: React.FC<DesktopTopBarProps> = ({ onNavigateTab }) => {
-  const { doctorActivo, sedeActiva } = useSede();
+  const { doctorActivo, sedeActiva, sedeId } = useSede();
   const { tasaBcv, notificaciones } = useTasaCambio();
   const unreadCount = notificaciones.filter((n) => !n.leido).length;
   const [notificationModalOpen, setNotificationModalOpen] = useState(false);
@@ -172,9 +173,10 @@ export const DesktopTopBar: React.FC<DesktopTopBarProps> = ({ onNavigateTab }) =
           <span className="xl:hidden">Presupuesto</span>
         </button>
 
-        <button
-          type="button"
-          onClick={() => onNavigateTab('reserva')}
+        <a
+          href={buildPublicBookingUrl({ sede: sedeId, src: 'app' })}
+          target="_blank"
+          rel="noopener noreferrer"
           className="inline-flex items-center gap-1.5 px-3 xl:px-4 py-2 rounded-xl bg-primary hover:bg-dental-deep-navy text-white text-xs font-bold transition-all active:scale-95 shadow-sm whitespace-nowrap shrink-0 cursor-pointer"
           title="Agendar Nueva Cita"
         >
@@ -183,7 +185,7 @@ export const DesktopTopBar: React.FC<DesktopTopBarProps> = ({ onNavigateTab }) =
           </span>
           <span className="hidden sm:inline">+ Cita</span>
           <span className="hidden 2xl:inline">Nueva</span>
-        </button>
+        </a>
 
         <div className="h-6 w-px bg-border-subtle mx-0.5 xl:mx-1 shrink-0" />
 

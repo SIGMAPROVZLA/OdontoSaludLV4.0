@@ -125,6 +125,53 @@
   will-change: transform, opacity;
 }
 
+@keyframes tooth-float {
+  0%, 100% {
+    transform: translateY(0) scale(1);
+  }
+  50% {
+    transform: translateY(-4px) scale(1.04);
+  }
+}
+
+.animate-tooth-float {
+  animation: tooth-float 1.15s ease-in-out infinite;
+  will-change: transform;
+}
+
+@keyframes tooth-ring-progress {
+  from {
+    stroke-dashoffset: 264;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.animate-tooth-ring-progress {
+  animation: tooth-ring-progress 2s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes social-marquee {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+.animate-social-marquee {
+  display: flex;
+  width: max-content;
+  animation: social-marquee 26s linear infinite;
+  will-change: transform;
+}
+
+.animate-social-marquee:hover {
+  animation-play-state: paused;
+}
+
 /* Cumplimiento estricto de Accesibilidad Cinética (AGENTS.md §2 Capa 4 y §4) */
 @media (prefers-reduced-motion: reduce) {
   *,

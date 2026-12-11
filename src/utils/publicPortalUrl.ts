@@ -102,6 +102,18 @@ export function buildAppLoginHref(): string {
   return `${baseApp}/#login`;
 }
 
+export function buildLandingReturnHref(): string {
+  const configured = (import.meta.env?.VITE_LANDING_URL || '').trim().replace(/\/+$/, '');
+  const baseLanding = configured || DEFAULT_LANDING_URL;
+  if (typeof window !== 'undefined') {
+    const host = window.location.hostname;
+    if (isLocalOrLanHost(host) || isAppHost(host) || isLandingHost(host)) {
+      return `${window.location.origin}/#landing`;
+    }
+  }
+  return baseLanding;
+}
+
 export function resolveGoogleMapsExternalUrl(
   sede: Pick<SedeInfo, 'nombre' | 'direccion' | 'ciudad' | 'estadoVzla' | 'googleMapsUrl'>
 ): string {

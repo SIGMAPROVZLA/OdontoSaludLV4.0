@@ -176,10 +176,14 @@ export const ClinicalScheduleMatrix: React.FC<ClinicalScheduleMatrixProps> = ({
     const listado = todasSolicitudes || solicitudes;
     const sinAsignar = listado.filter(
       (s) =>
-        s.horaTexto === 'Por asignar' ||
-        s.estado === 'por_confirmar' ||
-        s.estado === 'espera' ||
-        (s.estado as any) === 'pendiente'
+        (s.estado as string) !== 'cancelada' &&
+        (s.estado as string) !== 'completada' &&
+        (!s.sedeId || s.sedeId === sedeSeleccionada) &&
+        (s.horaTexto === 'Por asignar' ||
+          s.estado === 'por_confirmar' ||
+          s.estado === 'espera' ||
+          s.estado === 'confirmada' ||
+          (s.estado as any) === 'pendiente')
     );
     // Deduplicar respetando el orden cronológico de reserva
     const vistas = new Set<string>();
@@ -190,7 +194,7 @@ export const ClinicalScheduleMatrix: React.FC<ClinicalScheduleMatrixProps> = ({
       vistas.add(clave);
       return true;
     });
-  }, [todasSolicitudes, solicitudes]);
+  }, [todasSolicitudes, solicitudes, sedeSeleccionada]);
 
   // Manejar cambio de duración con cascada
   const handleCambiarDuracion = useCallback(
@@ -572,19 +576,30 @@ export const ClinicalScheduleMatrix: React.FC<ClinicalScheduleMatrixProps> = ({
                     >
                       {tratamiento}
                     </p>
-                    <div className="flex items-center justify-between text-[9px] font-bold pt-0.5">
+                    <div className="flex items-center justify-between gap-1 text-[9px] font-bold pt-0.5">
                       <span className={isFloating ? 'text-white/90' : 'text-primary'}>
                         {isFloating ? '👇 Toca un hueco libre' : '✋ Toca o arrastra'}
                       </span>
-                      {isUrg && (
-                        <span
-                          className={`px-1.5 rounded ${
-                            isFloating ? 'bg-white/20 text-white' : 'bg-rose-200 text-rose-900'
-                          }`}
-                        >
-                          Urgencia
-                        </span>
-                      )}
+                      <div className="flex items-center gap-1 shrink-0">
+                        {c.estado === 'confirmada' && (
+                          <span
+                            className={`px-1.5 rounded ${
+                              isFloating ? 'bg-white/20 text-white' : 'bg-emerald-100 text-emerald-800'
+                            }`}
+                          >
+                            Confirmada
+                          </span>
+                        )}
+                        {isUrg && (
+                          <span
+                            className={`px-1.5 rounded ${
+                              isFloating ? 'bg-white/20 text-white' : 'bg-rose-200 text-rose-900'
+                            }`}
+                          >
+                            Urgencia
+                          </span>
+                        )}
+                      </div>
                     </div>
                   </div>
                 );

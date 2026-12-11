@@ -224,286 +224,8 @@ export const AppointmentCoordinationView: React.FC<AppointmentCoordinationViewPr
   // Modal de Historia Clínica Digital en la misma interfaz
   const [modalHistoriaPaciente, setModalHistoriaPaciente] = useState<SolicitudCita | null>(null);
 
-  // Solicitudes de citas previas
-  const [solicitudes, setSolicitudes] = useState<SolicitudCita[]>([
-    // AYER
-    {
-      id: 'sol-ayer-1',
-      pacienteNombre: 'Ricardo Gómez',
-      pacienteCedula: 'V-15.342.901',
-      pacienteTelefono: '+584148901234',
-      pacienteEmail: 'ricardo.gomez@gmail.com',
-      origen: 'web',
-      tipo: 'control',
-      motivo: 'Revisión periódica de carillas dentales superiores',
-      fechaTexto: 'Ayer',
-      fechaIso: fechasRelativas.ayerIso,
-      horaTexto: '09:00 AM',
-      duracionMinutos: 30,
-      boxSugerido: 1,
-      doctorSugerido: 'Dra. María Alejandra Domínguez',
-      estado: 'confirmada',
-      tiempoTranscurrido: 'Ayer',
-      confirmacionPaciente: 'confirmado',
-    },
-    {
-      id: 'sol-ayer-2',
-      pacienteNombre: 'Daniela Salazar',
-      pacienteCedula: 'V-24.819.204',
-      pacienteTelefono: '+584126789123',
-      pacienteEmail: 'daniela.salazar@hotmail.com',
-      origen: 'whatsapp',
-      tipo: 'nuevo',
-      motivo: 'Evaluación general y presupuesto de profilaxis',
-      fechaTexto: 'Ayer',
-      fechaIso: fechasRelativas.ayerIso,
-      horaTexto: '03:00 PM',
-      duracionMinutos: 45,
-      boxSugerido: 2,
-      doctorSugerido: 'Od. Miriel Morillo / Od. Julianny Ramos',
-      estado: 'confirmada',
-      tiempoTranscurrido: 'Ayer',
-      confirmacionPaciente: 'confirmado',
-    },
-
-    // HOY (Horario Clínico Consecuente según Distribución de Sillones)
-    {
-      id: 'sol-hoy-0',
-      pacienteNombre: 'María Alejandra Domínguez Hernández',
-      pacienteCedula: 'V-14.890.123',
-      pacienteTelefono: '+584141234567',
-      pacienteEmail: 'm.dominguez@gmail.com',
-      origen: 'web',
-      tipo: 'nuevo',
-      motivo: 'Profilaxis Ultrasónica & Pulido Coronario • Anamnesis: [Z01.2] Examen odontológico',
-      fechaTexto: 'Hoy',
-      fechaIso: fechasRelativas.hoyIso,
-      horaTexto: '08:00 AM',
-      duracionMinutos: 30,
-      boxSugerido: 2,
-      doctorSugerido: 'Od. Miriel Morillo / Od. Julianny Ramos',
-      estado: 'por_confirmar',
-      tiempoTranscurrido: 'Hace 8m',
-      confirmacionPaciente: 'pendiente',
-    },
-    {
-      id: 'sol-hoy-1',
-      pacienteNombre: 'Patricia Velásquez',
-      pacienteCedula: 'V-19.845.221',
-      pacienteTelefono: '+584145550921',
-      pacienteEmail: 'patricia.velasquez@email.com',
-      origen: 'web',
-      tipo: 'urgencia',
-      motivo: 'Dolor agudo en molar superior derecho al masticar',
-      fechaTexto: 'Hoy',
-      fechaIso: fechasRelativas.hoyIso,
-      horaTexto: '08:00 AM',
-      duracionMinutos: 45,
-      boxSugerido: 1,
-      doctorSugerido: 'Dra. María Alejandra Domínguez',
-      estado: 'por_confirmar',
-      tiempoTranscurrido: 'Hace 14m',
-      confirmacionPaciente: 'pendiente',
-      notaRecepcion: 'Paciente refiere dolor que no cede con analgésicos comunes.',
-      montoReservaUsd: 20,
-      referenciaReserva: 'PM-984210',
-    },
-    {
-      id: 'sol-hoy-elena',
-      pacienteNombre: 'Elena Blanco',
-      pacienteCedula: 'V-25.115.894',
-      pacienteTelefono: '+584129876543',
-      pacienteEmail: 'elena.blanco@gmail.com',
-      origen: 'web',
-      tipo: 'nuevo',
-      motivo: 'Profilaxis & Destartraje ultrasónico completo',
-      fechaTexto: 'Hoy',
-      fechaIso: fechasRelativas.hoyIso,
-      horaTexto: '09:00 AM',
-      duracionMinutos: 45,
-      boxSugerido: 1,
-      doctorSugerido: 'Dra. María Alejandra Domínguez',
-      estado: 'por_confirmar',
-      tiempoTranscurrido: 'Hace 25m',
-      confirmacionPaciente: 'pendiente',
-    },
-    {
-      id: 'sol-hoy-3',
-      pacienteNombre: 'Carlos Mendoza',
-      pacienteCedula: 'V-17.654.321',
-      pacienteTelefono: '+584121234567',
-      pacienteEmail: 'carlos.mendoza@email.com',
-      origen: 'whatsapp',
-      tipo: 'urgencia',
-      motivo: 'Endodoncia #16',
-      fechaTexto: 'Hoy',
-      fechaIso: fechasRelativas.hoyIso,
-      horaTexto: 'Por asignar',
-      duracionMinutos: 45,
-      boxSugerido: 1,
-      doctorSugerido: 'Dra. María Alejandra Domínguez',
-      estado: 'por_confirmar',
-      tiempoTranscurrido: 'Hace 30m',
-      confirmacionPaciente: 'pendiente',
-    },
-    {
-      id: 'sol-hoy-2',
-      pacienteNombre: 'Marcos Rondón',
-      pacienteCedula: 'V-19.463.118',
-      pacienteTelefono: '+584247890123',
-      pacienteEmail: 'marcos.rondon@gmail.com',
-      origen: 'chatbot',
-      tipo: 'control',
-      motivo: 'Ajuste mensual de Brackets metálicos y cambio de arcos',
-      fechaTexto: 'Hoy',
-      fechaIso: fechasRelativas.hoyIso,
-      horaTexto: '09:30 AM',
-      duracionMinutos: 30,
-      boxSugerido: 2,
-      doctorSugerido: 'Od. Miriel Morillo / Od. Julianny Ramos',
-      estado: 'por_confirmar',
-      tiempoTranscurrido: 'Hace 35m',
-      confirmacionPaciente: 'enlace_enviado',
-      saldoPendientePrevioUsd: 35,
-    },
-    {
-      id: 'sol-hoy-raymond',
-      pacienteNombre: 'Raymond Gilbonio',
-      pacienteCedula: 'V-16.782.901',
-      pacienteTelefono: '+584149988112',
-      pacienteEmail: 'raymond.gilbonio@gmail.com',
-      origen: 'web',
-      tipo: 'nuevo',
-      motivo: 'Profilaxis Ultrasónica & Pulido Coronario • Anamnesis: [I10] Hipertensión',
-      fechaTexto: 'Hoy',
-      fechaIso: fechasRelativas.hoyIso,
-      horaTexto: '10:00 AM',
-      duracionMinutos: 30,
-      boxSugerido: 1,
-      doctorSugerido: 'Dra. María Alejandra Domínguez',
-      estado: 'confirmada',
-      tiempoTranscurrido: 'Hace 45m',
-      confirmacionPaciente: 'confirmado',
-    },
-    {
-      id: 'sol-hoy-guillermo',
-      pacienteNombre: 'Guillermo Parra',
-      pacienteCedula: 'V-18.234.567',
-      pacienteTelefono: '+584149988776',
-      pacienteEmail: 'guillermo.parra@gmail.com',
-      origen: 'chatbot',
-      tipo: 'control',
-      motivo: 'Toma de impresión definitiva para prótesis fija',
-      fechaTexto: 'Hoy',
-      fechaIso: fechasRelativas.hoyIso,
-      horaTexto: 'Por asignar',
-      duracionMinutos: 45,
-      boxSugerido: 2,
-      doctorSugerido: 'Od. Miriel Morillo / Od. Julianny Ramos',
-      estado: 'por_confirmar',
-      tiempoTranscurrido: 'Hace 50m',
-      confirmacionPaciente: 'enlace_enviado',
-    },
-    {
-      id: 'sol-hoy-4',
-      pacienteNombre: 'Valeria Quintana',
-      pacienteCedula: 'V-26.789.012',
-      pacienteTelefono: '+584241122334',
-      pacienteEmail: 'valeria.quintana@gmail.com',
-      origen: 'web',
-      tipo: 'nuevo',
-      motivo: 'Profilaxis ultrasónica profunda & Blanqueamiento',
-      fechaTexto: 'Hoy',
-      fechaIso: fechasRelativas.hoyIso,
-      horaTexto: '02:00 PM',
-      duracionMinutos: 45,
-      boxSugerido: 2,
-      doctorSugerido: 'Od. Miriel Morillo / Od. Julianny Ramos',
-      estado: 'confirmada',
-      tiempoTranscurrido: 'Hace 2h',
-      confirmacionPaciente: 'confirmado',
-      pagoAnticipado: 'Pago Móvil ($30)',
-    },
-    {
-      id: 'sol-hoy-5',
-      pacienteNombre: 'Alejandro Bastidas',
-      pacienteCedula: 'V-20.987.654',
-      pacienteTelefono: '+584167890123',
-      pacienteEmail: 'a.bastidas@outlook.com',
-      origen: 'chatbot',
-      tipo: 'control',
-      motivo: 'Control de cicatrización post-exodoncia de cordal',
-      fechaTexto: 'Hoy',
-      fechaIso: fechasRelativas.hoyIso,
-      horaTexto: '04:00 PM',
-      duracionMinutos: 20,
-      boxSugerido: 1,
-      doctorSugerido: 'Dra. María Alejandra Domínguez',
-      estado: 'por_confirmar',
-      tiempoTranscurrido: 'Hace 20m',
-      confirmacionPaciente: 'pendiente',
-    },
-
-    // MAÑANA
-    {
-      id: 'sol-manana-1',
-      pacienteNombre: 'Elena Blanco',
-      pacienteCedula: 'V-25.115.894',
-      pacienteTelefono: '+584129876543',
-      pacienteEmail: 'elena.blanco@gmail.com',
-      origen: 'web',
-      tipo: 'nuevo',
-      motivo: 'Profilaxis & Destartraje ultrasónico completo',
-      fechaTexto: 'Mañana',
-      fechaIso: fechasRelativas.mananaIso,
-      horaTexto: '09:00 AM',
-      duracionMinutos: 45,
-      boxSugerido: 1,
-      doctorSugerido: 'Dra. María Alejandra Domínguez',
-      estado: 'por_confirmar',
-      tiempoTranscurrido: 'Ayer 18:30',
-      confirmacionPaciente: 'pendiente',
-      pagoAnticipado: 'Pago Móvil ($20)',
-    },
-    {
-      id: 'sol-manana-2',
-      pacienteNombre: 'Guillermo Parra',
-      pacienteCedula: 'V-18.234.567',
-      pacienteTelefono: '+584149988776',
-      pacienteEmail: 'guillermo.parra@gmail.com',
-      origen: 'chatbot',
-      tipo: 'control',
-      motivo: 'Toma de impresión definitiva para prótesis fija',
-      fechaTexto: 'Mañana',
-      fechaIso: fechasRelativas.mananaIso,
-      horaTexto: '10:30 AM',
-      duracionMinutos: 45,
-      boxSugerido: 2,
-      doctorSugerido: 'Dra. Andrea Morales',
-      estado: 'por_confirmar',
-      tiempoTranscurrido: 'Hace 3h',
-      confirmacionPaciente: 'enlace_enviado',
-    },
-    {
-      id: 'sol-manana-3',
-      pacienteNombre: 'Mariana Duque',
-      pacienteCedula: 'V-22.456.789',
-      pacienteTelefono: '+584243344556',
-      pacienteEmail: 'mariana.duque@gmail.com',
-      origen: 'whatsapp',
-      tipo: 'urgencia',
-      motivo: 'Caída de bracket con alambre lacerando mucosa yugal',
-      fechaTexto: 'Mañana',
-      fechaIso: fechasRelativas.mananaIso,
-      horaTexto: '03:30 PM',
-      duracionMinutos: 30,
-      boxSugerido: 2,
-      doctorSugerido: 'Dra. Carmen Elena Silva',
-      estado: 'por_confirmar',
-      tiempoTranscurrido: 'Hace 40m',
-      confirmacionPaciente: 'pendiente',
-    },
-  ]);
+  // Solicitudes de citas reales desde D1 y cola local (sin datos semilla ficticios)
+  const [solicitudes, setSolicitudes] = useState<SolicitudCita[]>([]);
 
   const mostrarNotificacion = (texto: string) => {
     setToastMsg(texto);
@@ -572,24 +294,19 @@ export const AppointmentCoordinationView: React.FC<AppointmentCoordinationViewPr
           timestampOrden: idx,
         }));
 
-        setSolicitudes((prev) => {
-          // Deduplicar estrictamente por cédula y por ID; nunca mezclar seeds demo de La Victoria dentro de Colonia Tovar
-          const baseSeedPrev = sedeId === 'victoria' ? prev : prev.filter((item) => item.sedeId === sedeId);
-          const vistasCedula = new Set<string>();
-          const listaUnificada = [...d1Mapeadas, ...baseSeedPrev];
-          const unicos: SolicitudCita[] = [];
+        const vistasCedula = new Set<string>();
+        const unicos: SolicitudCita[] = [];
 
-          for (const item of listaUnificada) {
-            const clean = (item.pacienteCedula || '').replace(/[^0-9]/g, '');
-            const key = clean ? `${clean}-${item.fechaIso}-${item.horaTexto}` : item.id;
-            if (!vistasCedula.has(key)) {
-              vistasCedula.add(key);
-              unicos.push(item);
-            }
+        for (const item of d1Mapeadas) {
+          const clean = (item.pacienteCedula || '').replace(/[^0-9]/g, '');
+          const key = clean ? `${clean}-${item.fechaIso}-${item.horaTexto}` : item.id;
+          if (!vistasCedula.has(key)) {
+            vistasCedula.add(key);
+            unicos.push(item);
           }
-          return unicos;
-        });
-      } else if (sedeId !== 'victoria') {
+        }
+        setSolicitudes(unicos);
+      } else {
         setSolicitudes([]);
       }
     } catch {
@@ -1300,6 +1017,18 @@ export const AppointmentCoordinationView: React.FC<AppointmentCoordinationViewPr
                       Nuevo
                     </span>
                   )}
+
+                  {/* Sede de la cita */}
+                  <span
+                    className={`px-2 py-0.5 rounded-md text-[10px] font-extrabold inline-flex items-center gap-0.5 ${
+                      sol.sedeId === 'tovar'
+                        ? 'bg-amber-100 text-amber-900 border border-amber-200'
+                        : 'bg-teal-50 text-teal-800 border border-teal-200'
+                    }`}
+                  >
+                    <span className="material-symbols-outlined text-[12px]">location_on</span>
+                    <span>{sol.sedeId === 'tovar' ? 'Colonia Tovar' : 'La Victoria'}</span>
+                  </span>
 
                   <span className="text-[10px] text-secondary">• {sol.tiempoTranscurrido}</span>
                 </div>

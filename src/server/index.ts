@@ -2128,6 +2128,205 @@ app.post('/api/presupuestos/cobro', async (c) => {
   });
 });
 
+// Endpoint Atómico de Cobranza Xpress en Recepción (Paciente + Presupuesto Liquidado + Pago + Auditoría OCR)
+app.post('/api/cobros/xpress', async (c) => {
+  const denied = requireBillingAccess(c);
+  if (denied) return denied;
+
+  const db = c.env.DB;
+  await ensureControlDataTables(db);
+
+  let body: any;
+  try {
+    body = await c.req.json();
+  } catch {
+    return c.json({ success: false, error: 'Payload JSON inválido para Cobranza Xpress' }, 400);
+  }
+
+  const {
+    pacienteNombre,
+    pacienteCedula,
+    tratamiento,
+    montoUsd,
+    metodo,
+    referencia,
+    tasaBcv,
+    fotoComprobanteData,
+    sha256Hash: clientHash,
+    selladoUtc: clientUtc,
+    fechaRegistroSilenciosa,
+    ocrMetadata,
+    sedeId: bodySedeId,
+  } = body || {};
+
+  const nombreClean = typeof pacienteNombre === 'string' ? pacienteNombre.trim() : '';
+  const cedulaRaw = typeof pacienteCedula === 'string' ? pacienteCedula.trim().toUpperCase() : '';
+  const tratamientoClean = typeof tratamiento === 'string' ? tratamiento.trim() : '';
+
+  if (nombreClean.length < 3) {
+    return c.json({ success: false, error: 'Nombre y apellido del paciente es obligatorio (mín. 3 caracteres)' }, 400);
+  }
+  if (!cedulaRaw || cedulaRaw.replace(/[^0-9A-Z]/g, '').length < 5) {
+    return c.json({ success: false, error: 'Número de cédula válido es obligatorio' }, 400);
+  }
+  if (tratamientoClean.length < 2) {
+    return c.json({ success: false, error: 'El tratamiento realizado es obligatorio' }, 400);
+  }
+
+  const montoNum = Number(montoUsd);
+  if (!montoNum || isNaN(montoNum) || montoNum <= 0) {
+    return c.json({ success: false, error: 'El monto a cobrar en USD debe ser mayor a 0' }, 400);
+  }
+
+  const esEfectivo = metodo === 'efectivo_usd' || metodo === 'efectivo_bs' || metodo === 'divisas_efectivo';
+  const refClean = typeof referencia === 'string' ? referencia.trim() : '';
+  if (!esEfectivo && !refClean) {
+    return c.json({ success: false, error: 'Se requiere número de referencia para pagos electrónicos' }, 400);
+  }
+
+  if (refClean && !esEfectivo) {
+    const existingPago: any = await db
+      .prepare(
+        `SELECT id FROM pagos
+         WHERE LOWER(TRIM(referencia)) = LOWER(?)
+           AND metodo NOT IN ('efectivo_usd', 'efectivo_bs', 'divisas_efectivo')`
+      )
+      .bind(refClean)
+      .first();
+
+    if (existingPago) {
+      return c.json(
+        {
+          success: false,
+          error: `Riesgo de cobro duplicado: La referencia "${refClean}" ya fue registrada en el recibo ${existingPago.id}.`,
+          reciboExistenteId: existingPago.id,
+        },
+        409
+      );
+    }
+  }
+
+  const sedeDestino = bodySedeId === 'tovar' ? 'tovar' : c.get('sedeId') === 'tovar' ? 'tovar' : 'victoria';
+  const cedulaCompacta = cedulaRaw.replace(/[^0-9A-Z]/g, '');
+  const existingPac: any = await db
+    .prepare(
+      `SELECT id, cedula, nombres, apellidos FROM pacientes
+       WHERE REPLACE(REPLACE(UPPER(TRIM(cedula)), '.', ''), '-', '') = ?
+       LIMIT 1`
+    )
+    .bind(cedulaCompacta)
+    .first();
+
+  const ts = Date.now();
+  const pacienteId = existingPac?.id || `pac-xpr-${ts}`;
+  const presupuestoId = `pre-xpr-${ts}`;
+  const presupuestoCodigo = `XPR-${String(ts).slice(-6)}`;
+  const pagoId = `PAG-XPR-${ts}`;
+
+  const partesNombre = nombreClean.split(/\s+/);
+  const nombres = partesNombre[0] || nombreClean;
+  const apellidos = partesNombre.slice(1).join(' ') || '';
+
+  const clientTasa = Number(tasaBcv);
+  let tasa = clientTasa;
+  if (!clientTasa || isNaN(clientTasa) || clientTasa <= 0) {
+    const tasaInfo = await getOrFetchBcvRate(db, c.env.CACHE);
+    tasa = tasaInfo.tasa;
+  }
+  const montoBs = Number((montoNum * tasa).toFixed(2));
+  const selladoUtc = fechaRegistroSilenciosa || clientUtc || new Date().toISOString();
+  const sha256Hash =
+    clientHash ||
+    (await computeServerSha256(
+      `ODONTOSALUD-XPRESS-V4|${presupuestoCodigo}|${cedulaRaw}|${montoNum}|${metodo}|${refClean || 'EFECTIVO'}|${selladoUtc}`
+    ));
+
+  const statements: D1PreparedStatement[] = [];
+  if (!existingPac) {
+    statements.push(
+      db
+        .prepare(
+          `INSERT INTO pacientes (id, cedula, nombres, apellidos, telefono, email, sexo, fecha_nacimiento, condicion_medica_id)
+           VALUES (?, ?, ?, ?, '', '', 'Femenino', '', 'ninguna')`
+        )
+        .bind(pacienteId, cedulaRaw, nombres, apellidos)
+    );
+  }
+
+  statements.push(
+    db
+      .prepare(
+        `INSERT INTO presupuestos (
+          id, codigo, paciente_id, sede_id, monto_total_usd, monto_abonado_usd,
+          tasa_bcv_referencia, procedimiento, estado
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pagado')`
+      )
+      .bind(presupuestoId, presupuestoCodigo, pacienteId, sedeDestino, montoNum, montoNum, tasa, tratamientoClean),
+    db
+      .prepare(
+        `INSERT INTO pagos (
+          id, presupuesto_id, monto_usd, monto_bs, tasa_bcv, metodo, referencia,
+          tipo_pago, foto_comprobante_data, sha256_hash, sellado_utc, estado
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'completo', ?, ?, ?, 'confirmado')`
+      )
+      .bind(
+        pagoId,
+        presupuestoId,
+        montoNum,
+        montoBs,
+        tasa,
+        metodo,
+        refClean,
+        fotoComprobanteData || null,
+        sha256Hash,
+        selladoUtc
+      )
+  );
+
+  try {
+    await db.batch(statements);
+  } catch (err: any) {
+    const msg = String(err?.message || err);
+    if (msg.toLowerCase().includes('unique')) {
+      return c.json(
+        { success: false, error: 'Riesgo de cobro duplicado (restricción única de referencia bancaria).' },
+        409
+      );
+    }
+    throw err;
+  }
+
+  const actor = c.get('authUser')?.nombres || 'Recepción Xpress';
+  const ocrTag = ocrMetadata?.confianzaOcr ? ` • OCR=${ocrMetadata.confianzaOcr} (${ocrMetadata.capaUsada || 'capa1'})` : '';
+  await registrarAuditoria(db, {
+    modulo: 'cobros',
+    accion: 'COBRANZA_XPRESS_RECEPCION',
+    actor,
+    sedeId: sedeDestino,
+    entidadId: pagoId,
+    detalle: `Xpress ${pagoId} (${presupuestoCodigo}): ${nombreClean} (${cedulaRaw}) • ${tratamientoClean} • $${montoNum.toFixed(2)} USD [${metodo}]${ocrTag}`,
+    sha256Hash,
+  });
+
+  return c.json({
+    success: true,
+    reciboId: pagoId,
+    presupuestoId,
+    presupuestoCodigo,
+    pacienteId,
+    montoUsd: montoNum,
+    montoBs,
+    tasaBcv: tasa,
+    tipoPago: 'completo',
+    sha256Hash,
+    selladoUtc,
+    nuevoAbonadoUsd: montoNum,
+    saldoPendienteUsd: 0,
+    estadoPresupuesto: 'pagado',
+    xpress: true,
+  });
+});
+
 // Endpoint de Historial de Pagos Realizados en Box
 app.get('/api/pagos', async (c) => {
   const db = c.env.DB;
