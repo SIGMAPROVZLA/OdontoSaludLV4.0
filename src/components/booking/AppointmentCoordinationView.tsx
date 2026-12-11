@@ -360,7 +360,7 @@ export const AppointmentCoordinationView: React.FC<AppointmentCoordinationViewPr
     const horaFin = calcularHoraFin(sol.horaTexto, sol.duracionMinutos);
     const cleanPhone = sol.pacienteTelefono.replace(/[^0-9]/g, '');
 
-    const enlaceConfirmacion = `https://odontosaludlv.com/#confirmar?id=${sol.id}&p=${encodeURIComponent(sol.pacienteCedula)}`;
+    const enlaceConfirmacion = `https://app.odontosaludlv.com/#confirmar?id=${sol.id}&p=${encodeURIComponent(sol.pacienteCedula)}`;
 
     const mensaje = encodeURIComponent(
       `¡Hola ${sol.pacienteNombre}! Le saludamos de OdontoSalud (${sedeActiva.nombre}). Le escribimos para confirmar su cita de *${sol.motivo}* para ${sol.fechaTexto} a las *${sol.horaTexto} a ${horaFin}* (${sol.duracionMinutos} min) en Box 0${sol.boxSugerido} con ${sol.doctorSugerido}.\n\nPor favor confírmenos su asistencia respondiendo este mensaje o verificando su ficha aquí:\n👉 ${enlaceConfirmacion}\n\n¡Le esperamos!`
@@ -481,7 +481,20 @@ export const AppointmentCoordinationView: React.FC<AppointmentCoordinationViewPr
       window.dispatchEvent(new CustomEvent('odontosalud_data_updated', { detail: { tipo: 'citas', data: list } }));
     } catch {}
 
-    mostrarNotificacion(`✅ Cita de ${sol.pacienteNombre} aprobada en Agenda.`);
+    window.dispatchEvent(
+      new CustomEvent('odontosalud_cita_confirmada', {
+        detail: {
+          citaId: sol.id,
+          pacienteNombre: sol.pacienteNombre,
+          doctorNombre: sol.doctorSugerido,
+          fechaCita: sol.fechaIso,
+          horaInicio: sol.horaTexto,
+          sedeId: sol.sedeId || sedeId,
+        },
+      })
+    );
+
+    mostrarNotificacion(`✅ ${sol.pacienteNombre} pasó a Paciente Citado y se notificó al odontólogo.`);
   };
 
   // Manejar selección de cita desde la Matriz Horaria (Scroll suave y resalte luminoso)

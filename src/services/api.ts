@@ -325,6 +325,40 @@ export class ApiClient {
     }
   }
 
+  static async confirmarCitaPorEnlace(
+    citaId: string,
+    cedula: string
+  ): Promise<{
+    success: boolean;
+    error?: string;
+    cita?: {
+      id: string;
+      pacienteNombre: string;
+      doctorNombre: string;
+      fechaCita: string;
+      horaInicio: string;
+      sedeId: string;
+      estado: string;
+    };
+  }> {
+    try {
+      const res = await fetch(`${API_BASE_URL}/public/confirmar-cita`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ citaId, cedula }),
+      });
+      const data: any = await res.json();
+      if (!res.ok) {
+        return { success: false, error: data?.error || 'No se pudo confirmar la cita' };
+      }
+      this.invalidateControlDataCache();
+      this.invalidatePulseCache();
+      return data;
+    } catch {
+      return { success: false, error: 'Error de conexión al confirmar la cita' };
+    }
+  }
+
   static async crearCita(
     sedeId: SedeId,
     cita: Omit<Cita, 'id' | 'sedeId'> & { _hpWebsite?: string; _formStartedAt?: number }

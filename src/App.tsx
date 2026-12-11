@@ -32,6 +32,7 @@ const VictoriaAssistantModal = lazy(() =>
 const ControlDataView = lazy(() => import('./components/data/ControlDataView').then((m) => ({ default: m.ControlDataView })));
 const SuperAdminView = lazy(() => import('./components/superadmin/SuperAdminView').then((m) => ({ default: m.SuperAdminView })));
 import { LandingView } from './components/landing/LandingView';
+import { ConfirmarCitaPublicView } from './components/booking/ConfirmarCitaPublicView';
 const LoginView = lazy(() => import('./components/auth/LoginView').then((m) => ({ default: m.LoginView })));
 
 const ViewFallback: React.FC = () => {
@@ -218,6 +219,15 @@ export const AppContent: React.FC = () => {
       </Suspense>
     );
   };
+
+  const isConfirmarRoute =
+    typeof window !== 'undefined' &&
+    (window.location.hash.replace(/^#\/?/, '').split('?')[0].replace(/\/+$/, '').toLowerCase() === 'confirmar' ||
+      window.location.pathname.replace(/^\/+/, '').split('?')[0].replace(/\/+$/, '').toLowerCase() === 'confirmar');
+
+  if (isConfirmarRoute) {
+    return <ConfirmarCitaPublicView />;
+  }
 
   const isPublicTab = activeTab === 'login' || activeTab === 'reserva' || activeTab === 'landing';
 

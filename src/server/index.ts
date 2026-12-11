@@ -4113,6 +4113,72 @@ app.delete('/api/auth/usuarios/:id', async (c) => {
   return c.json({ success: true, id });
 });
 
+app.post('/api/public/confirmar-cita', async (c) => {
+  const db = c.env.DB;
+  await ensureControlDataTables(db);
+
+  let body: any;
+  try {
+    body = await c.req.json();
+  } catch {
+    return c.json({ success: false, error: 'Payload inválido' }, 400);
+  }
+
+  const citaId = typeof body?.citaId === 'string' ? body.citaId.trim() : '';
+  const cedulaRaw = typeof body?.cedula === 'string' ? body.cedula.trim().toUpperCase() : '';
+  const cedulaCompacta = cedulaRaw.replace(/[^0-9A-Z]/g, '');
+
+  if (!citaId || cedulaCompacta.length < 5) {
+    return c.json({ success: false, error: 'Faltan datos de verificación de la cita.' }, 400);
+  }
+
+  const citaRow: any = await db
+    .prepare(
+      `SELECT c.id, c.sede_id, c.doctor_nombre, c.fecha_cita, c.hora_inicio, c.estado,
+              p.nombres, p.apellidos, p.cedula
+       FROM citas c
+       LEFT JOIN pacientes p ON p.id = c.paciente_id
+       WHERE c.id = ?
+       LIMIT 1`
+    )
+    .bind(citaId)
+    .first();
+
+  if (!citaRow) {
+    return c.json({ success: false, error: 'No se encontró la cita solicitada.' }, 404);
+  }
+
+  const dbCedulaCompacta = String(citaRow.cedula || '').toUpperCase().replace(/[^0-9A-Z]/g, '');
+  if (dbCedulaCompacta && dbCedulaCompacta !== cedulaCompacta) {
+    return c.json({ success: false, error: 'La cédula no coincide con la reserva.' }, 403);
+  }
+
+  await db.prepare(`UPDATE citas SET estado = 'confirmada' WHERE id = ?`).bind(citaId).run();
+
+  const pacienteNombre = `${citaRow.nombres || ''} ${citaRow.apellidos || ''}`.trim() || 'Paciente';
+  await registrarAuditoria(db, {
+    modulo: 'seguridad_forense',
+    accion: 'CONFIRMACION_PACIENTE_LINK',
+    actor: pacienteNombre,
+    sedeId: citaRow.sede_id || 'victoria',
+    entidadId: citaId,
+    detalle: `Paciente Citado vía enlace (${citaRow.fecha_cita} ${citaRow.hora_inicio}) • Notificado a ${citaRow.doctor_nombre || 'Odontólogo'} y app.odontosaludlv.com`,
+  });
+
+  return c.json({
+    success: true,
+    cita: {
+      id: citaRow.id,
+      pacienteNombre,
+      doctorNombre: citaRow.doctor_nombre || 'Odontólogo',
+      fechaCita: citaRow.fecha_cita,
+      horaInicio: citaRow.hora_inicio,
+      sedeId: citaRow.sede_id || 'victoria',
+      estado: 'confirmada',
+    },
+  });
+});
+
 app.get('/api/public/reserva-catalogo', async (c) => {
   const db = c.env.DB;
   await ensureControlDataTables(db);

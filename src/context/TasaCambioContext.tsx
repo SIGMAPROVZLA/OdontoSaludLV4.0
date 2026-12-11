@@ -25,6 +25,25 @@ export const TasaCambioProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [notificaciones, setNotificaciones] = useState<NotificacionItem[]>([]);
 
+  useEffect(() => {
+    const handleCitaConfirmada = (e: any) => {
+      const d = e?.detail || {};
+      const nuevaNotif: NotificacionItem = {
+        id: `cita-conf-${Date.now()}`,
+        tipo: 'cita_triaje',
+        titulo: `Paciente Citado: ${d.pacienteNombre || 'Paciente'}`,
+        mensaje: `Confirmado para ${d.fechaCita || 'Hoy'} ${d.horaInicio || ''} • ${d.doctorNombre || 'Odontólogo'} (${d.sedeId === 'tovar' ? 'Colonia Tovar' : 'La Victoria'}).`,
+        timestamp: formatHora(),
+        leido: false,
+        accionTab: 'coordinacion',
+        meta: d,
+      };
+      setNotificaciones((prev) => [nuevaNotif, ...prev.slice(0, 14)]);
+    };
+    window.addEventListener('odontosalud_cita_confirmada', handleCitaConfirmada);
+    return () => window.removeEventListener('odontosalud_cita_confirmada', handleCitaConfirmada);
+  }, []);
+
   const formatHora = () => {
     return new Date().toLocaleTimeString('es-VE', {
       hour: '2-digit',

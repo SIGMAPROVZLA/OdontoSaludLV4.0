@@ -104,6 +104,8 @@ export const ClinicalScheduleMatrix: React.FC<ClinicalScheduleMatrixProps> = ({
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
+  const [floatingDateFilter, setFloatingDateFilter] = useState<'hoy' | 'manana' | 'semana' | 'todas'>('todas');
+
   // Configuración de boxes según sede (La Victoria 2 Boxes, Colonia Tovar 1 Box)
   const allBoxes = useMemo(() => {
     if (sedeSeleccionada === 'tovar') {
@@ -172,6 +174,23 @@ export const ClinicalScheduleMatrix: React.FC<ClinicalScheduleMatrixProps> = ({
   }, [turnoSeleccionado, solicitudes]);
 
   // Citas disponibles pendientes de asignación cargadas en orden estricto de solicitud en Reserva
+  const floatingDateBounds = useMemo(() => {
+    const now = new Date();
+    const toLocalIso = (d: Date) => {
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, '0');
+      const day = String(d.getDate()).padStart(2, '0');
+      return `${y}-${m}-${day}`;
+    };
+    const manana = new Date(now.getTime() + 86400000);
+    const semana = new Date(now.getTime() + 6 * 86400000);
+    return {
+      hoyIso: toLocalIso(now),
+      mananaIso: toLocalIso(manana),
+      semanaFinIso: toLocalIso(semana),
+    };
+  }, []);
+
   const citasDisponiblesParaAsignar = useMemo(() => {
     const listado = todasSolicitudes || solicitudes;
     const ubicadasEnMatriz = new Set(
@@ -179,13 +198,25 @@ export const ClinicalScheduleMatrix: React.FC<ClinicalScheduleMatrixProps> = ({
         .filter((s) => s.horaTexto && s.horaTexto !== 'Por asignar')
         .map((s) => s.id)
     );
-    const sinAsignar = listado.filter(
-      (s) =>
-        (s.estado as string) !== 'cancelada' &&
-        (s.estado as string) !== 'completada' &&
-        (!s.sedeId || s.sedeId === sedeSeleccionada) &&
-        (!ubicadasEnMatriz.has(s.id) || s.horaTexto === 'Por asignar')
-    );
+    const sinAsignar = listado.filter((s) => {
+      if ((s.estado as string) === 'cancelada' || (s.estado as string) === 'completada') return false;
+      if (s.sedeId && s.sedeId !== sedeSeleccionada) return false;
+      if (ubicadasEnMatriz.has(s.id) && s.horaTexto !== 'Por asignar') return false;
+
+      if (floatingDateFilter === 'hoy') {
+        return s.fechaIso === floatingDateBounds.hoyIso || s.fechaTexto === 'Hoy';
+      }
+      if (floatingDateFilter === 'manana') {
+        return s.fechaIso === floatingDateBounds.mananaIso || s.fechaTexto === 'Mañana';
+      }
+      if (floatingDateFilter === 'semana') {
+        return (
+          !s.fechaIso ||
+          (s.fechaIso >= floatingDateBounds.hoyIso && s.fechaIso <= floatingDateBounds.semanaFinIso)
+        );
+      }
+      return true;
+    });
     // Deduplicar respetando el orden cronológico de reserva
     const vistas = new Set<string>();
     return sinAsignar.filter((s) => {
@@ -195,7 +226,7 @@ export const ClinicalScheduleMatrix: React.FC<ClinicalScheduleMatrixProps> = ({
       vistas.add(clave);
       return true;
     });
-  }, [todasSolicitudes, solicitudes, sedeSeleccionada]);
+  }, [todasSolicitudes, solicitudes, sedeSeleccionada, floatingDateFilter, floatingDateBounds]);
 
   // Manejar cambio de duración con cascada
   const handleCambiarDuracion = useCallback(
@@ -508,26 +539,54 @@ export const ClinicalScheduleMatrix: React.FC<ClinicalScheduleMatrixProps> = ({
               </span>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={() => setShowFloatingDock((prev) => !prev)}
-            className="px-2 py-1 rounded-lg bg-white border border-border-subtle text-[10px] font-bold text-dental-deep-navy shrink-0 cursor-pointer"
-          >
-            {showFloatingDock ? 'Ocultar' : 'Mostrar'}
-          </button>
+          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+            <div className="flex items-center gap-1 p-0.5 rounded-xl bg-white border border-border-subtle">
+              {(
+                [
+                  { id: 'hoy', label: 'Hoy' },
+                  { id: 'manana', label: 'Mañana' },
+                  { id: 'semana', label: 'Semana' },
+                  { id: 'todas', label: 'Todas' },
+                ] as const
+              ).map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setFloatingDateFilter(f.id)}
+                  className={`px-2 py-0.5 rounded-lg text-[10px] font-bold transition-all cursor-pointer ${
+                    floatingDateFilter === f.id
+                      ? 'bg-dental-deep-navy text-white shadow-2xs'
+                      : 'text-secondary hover:text-dental-deep-navy'
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowFloatingDock((prev) => !prev)}
+              className="px-2 py-1 rounded-lg bg-white border border-border-subtle text-[10px] font-bold text-dental-deep-navy shrink-0 cursor-pointer"
+            >
+              {showFloatingDock ? 'Ocultar' : 'Mostrar'}
+            </button>
+          </div>
         </div>
 
         {showFloatingDock && (
           citasDisponiblesParaAsignar.length === 0 ? (
-            <div className="py-2 px-3 rounded-xl bg-white/80 border border-dashed border-border-subtle text-[11px] text-secondary text-center">
-              Todas las solicitudes han sido ubicadas en sillón. Arrastra o usa <strong className="text-dental-deep-navy">↑ ↓</strong> en las tarjetas para reordenarlas.
+            <div className="py-2.5 px-3 rounded-xl bg-white/80 border border-dashed border-border-subtle text-[11px] text-secondary text-center">
+              Sin citas pendientes en este filtro ({floatingDateFilter}). Cambia el rango (<strong className="text-dental-deep-navy">Hoy / Mañana / Semana / Todas</strong>) o usa <strong className="text-dental-deep-navy">↑ ↓</strong> en la grilla.
             </div>
           ) : (
-            <div className="flex items-stretch gap-2 overflow-x-auto pb-1 no-scrollbar">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
               {citasDisponiblesParaAsignar.map((c) => {
                 const isFloating = floatingCitaId === c.id;
                 const isUrg = c.tipo === 'urgencia';
+                const isConfirmada = c.estado === 'confirmada';
+                const isEnlaceEnviado = !isConfirmada && c.confirmacionPaciente === 'enlace_enviado';
                 const tratamiento = obtenerTratamientoTexto(c.motivo);
+                const sedeLabel = c.sedeId === 'tovar' ? 'Colonia Tovar' : 'La Victoria';
                 return (
                   <div
                     key={c.id}
@@ -543,15 +602,19 @@ export const ClinicalScheduleMatrix: React.FC<ClinicalScheduleMatrixProps> = ({
                       setDragOverKey(null);
                     }}
                     onClick={() => setFloatingCitaId((prev) => (prev === c.id ? null : c.id))}
-                    className={`shrink-0 w-48 sm:w-52 p-2.5 rounded-2xl border text-left transition-all duration-200 select-none cursor-grab active:cursor-grabbing flex flex-col justify-between gap-1 ${
+                    className={`w-full p-3 rounded-2xl border text-left transition-all duration-200 select-none cursor-grab active:cursor-grabbing flex flex-col justify-between gap-1.5 ${
                       isFloating
                         ? 'bg-electric-blue text-white border-electric-blue shadow-lg -translate-y-0.5 ring-2 ring-electric-blue/30'
                         : isUrg
                         ? 'bg-rose-50 border-rose-300 text-rose-950 shadow-sm hover:-translate-y-0.5 hover:shadow-md'
-                        : 'bg-white border-border-subtle text-dental-deep-navy shadow-sm hover:border-primary/50 hover:-translate-y-0.5 hover:shadow-md'
+                        : isConfirmada
+                        ? 'bg-emerald-50/90 border-emerald-300 text-emerald-950 shadow-sm hover:-translate-y-0.5 hover:shadow-md'
+                        : isEnlaceEnviado
+                        ? 'bg-sky-50/90 border-sky-300 text-sky-950 shadow-sm hover:-translate-y-0.5 hover:shadow-md'
+                        : 'bg-amber-50/85 border-amber-300 text-amber-950 shadow-sm hover:-translate-y-0.5 hover:shadow-md'
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-1">
+                    <div className="flex items-center justify-between gap-1.5">
                       <span className="flex items-center gap-1 min-w-0">
                         <span className="material-symbols-outlined text-[14px] opacity-75 shrink-0">
                           drag_indicator
@@ -561,46 +624,63 @@ export const ClinicalScheduleMatrix: React.FC<ClinicalScheduleMatrixProps> = ({
                         </span>
                       </span>
                       <span
-                        className={`px-1.5 py-0.2 rounded-md text-[9px] font-black shrink-0 ${
-                          isFloating
-                            ? 'bg-white/20 text-white'
-                            : 'bg-primary/10 text-primary'
+                        className={`px-1.5 py-0.5 rounded-md text-[9px] font-black shrink-0 ${
+                          isFloating ? 'bg-white/20 text-white' : 'bg-white/80 text-dental-deep-navy border border-black/10'
                         }`}
                       >
                         {c.duracionMinutos || 45}m
                       </span>
                     </div>
+
+                    <div className="flex flex-wrap items-center gap-1 text-[9.5px] font-bold">
+                      <span
+                        className={`px-1.5 py-0.5 rounded-md inline-flex items-center gap-0.5 ${
+                          isFloating
+                            ? 'bg-white/20 text-white'
+                            : c.sedeId === 'tovar'
+                            ? 'bg-amber-200/70 text-amber-950'
+                            : 'bg-teal-100 text-teal-900'
+                        }`}
+                      >
+                        <span className="material-symbols-outlined text-[11px]">location_on</span>
+                        <span>{sedeLabel}</span>
+                      </span>
+                      <span
+                        className={`px-1.5 py-0.5 rounded-md ${
+                          isFloating ? 'bg-white/15 text-white' : 'bg-white/75 text-slate-700'
+                        }`}
+                      >
+                        {c.fechaIso || c.fechaTexto} • {c.horaTexto}
+                      </span>
+                    </div>
+
                     <p
-                      className={`text-[10px] truncate font-medium ${
-                        isFloating ? 'text-white/90' : 'text-secondary'
+                      className={`text-[10.5px] line-clamp-1 font-medium ${
+                        isFloating ? 'text-white/90' : 'text-slate-700'
                       }`}
                     >
                       {tratamiento}
                     </p>
-                    <div className="flex items-center justify-between gap-1 text-[9px] font-bold pt-0.5">
-                      <span className={isFloating ? 'text-white/90' : 'text-primary'}>
+
+                    <div className="flex items-center justify-between gap-1 text-[9.5px] font-bold pt-0.5">
+                      <span className={isFloating ? 'text-white/90' : 'text-dental-deep-navy'}>
                         {isFloating ? '👇 Toca un hueco libre' : '✋ Toca o arrastra'}
                       </span>
-                      <div className="flex items-center gap-1 shrink-0">
-                        {c.estado === 'confirmada' && (
-                          <span
-                            className={`px-1.5 rounded ${
-                              isFloating ? 'bg-white/20 text-white' : 'bg-emerald-100 text-emerald-800'
-                            }`}
-                          >
-                            Confirmada
-                          </span>
-                        )}
-                        {isUrg && (
-                          <span
-                            className={`px-1.5 rounded ${
-                              isFloating ? 'bg-white/20 text-white' : 'bg-rose-200 text-rose-900'
-                            }`}
-                          >
-                            Urgencia
-                          </span>
-                        )}
-                      </div>
+                      <span
+                        className={`px-1.5 py-0.5 rounded-md ${
+                          isFloating
+                            ? 'bg-white/20 text-white'
+                            : isUrg
+                            ? 'bg-rose-200 text-rose-900'
+                            : isConfirmada
+                            ? 'bg-emerald-200 text-emerald-900'
+                            : isEnlaceEnviado
+                            ? 'bg-sky-200 text-sky-900'
+                            : 'bg-amber-200 text-amber-900'
+                        }`}
+                      >
+                        {isUrg ? 'Urgencia' : isConfirmada ? 'Citado' : isEnlaceEnviado ? 'WhatsApp Env.' : 'Por Confirmar'}
+                      </span>
                     </div>
                   </div>
                 );
@@ -639,8 +719,8 @@ export const ClinicalScheduleMatrix: React.FC<ClinicalScheduleMatrixProps> = ({
           5. TABLA HORARIA MATRICIAL CON INDICADOR DE HORARIO VERTICAL 90°
              (ULTRA-COMPACTA PARA MÁXIMA LEGIBILIDAD EN TELÉFONOS MÓVILES)
          ========================================================================= */}
-      <div className="w-full overflow-x-auto scrollbar-thin rounded-2xl border border-border-subtle bg-white shadow-2xs">
-        <table className="w-full border-collapse text-left">
+      <div className="w-full overflow-x-hidden rounded-2xl border border-border-subtle bg-white shadow-2xs">
+        <table className="w-full table-fixed border-collapse text-left">
           {/* Cabecera de la Tabla: HORA VERTICAL + Headers de Boxes */}
           <thead>
             <tr className="border-b border-border-subtle bg-surface-subtle-ice">
@@ -967,7 +1047,7 @@ export const ClinicalScheduleMatrix: React.FC<ClinicalScheduleMatrixProps> = ({
                                 </div>
 
                                 {/* Fila 4: 03 BOTONES RÁPIDOS 100% RESPONSIVOS SIN TRUNCAMIENTO */}
-                                <div className="flex items-center gap-1 pt-0.5">
+                                <div className="flex flex-wrap items-center gap-1 pt-0.5">
                                   {/* Botón 1: WhatsApp Directo */}
                                   <button
                                     type="button"
