@@ -1,49 +1,49 @@
 # HANDOFF — OdontoSaludLV 4.0
 
-- **Fecha de cierre:** 2026-12-10
-- **Equipo de origen:** `DESKTOP-9EVGGH2` (consolidado desde sesión activa)
+- **Fecha de cierre:** 2026-12-11
+- **Equipo de origen:** `RYZEN-9600X`
 - **Rama activa:** `main` (sincronizada con `origin/main` en `https://github.com/SIGMAPROVZLA/OdontoSaludLV4.0.git`)
 
 ---
 
-## 1. Qué Quedó Completado y Verificado en esta Sesión
+## 1. Objetivo Actual y Qué Quedó Completado/Verificado
 
-### A. Landing Pública (`odontosaludlavictoria.com`) & SEO / PageSpeed
-- **Mapa Google Business con Pin (`src/utils/publicPortalUrl.ts`, `src/components/landing/LandingView.tsx`):**
-  - Shortlinks de `#Data` (`8UWpxQeaDif2vGGu5` y `nD8Q8uNAg2dx946s5`) resueltos a su `cid=` exacto de Google Business (`6186258510291259307` y `15520429294063616540`), con carga diferida bajo demanda (*"Cargar Mapa Interactivo"*) para evitar ~4 MB en el render inicial.
-- **Horarios de Odontólogas y Contraste WCAG AA (`LandingView.tsx`, `src/hooks/useOdontologos.ts`):**
-  - Sincronizados con D1 (`no-store`), mostrando días completos (`LUN`–`SÁB`), rango horario real por turno/sede, contraste corregido (`text-slate-600`, `bg-emerald-700`) y eliminada URL 404 de Unsplash.
-- **SEO, Bot Fight Mode y Descubrimiento Agéntico:**
-  - Publicados `public/robots.txt`, `public/sitemap.xml`, `public/llms.txt`, `public/.well-known/ard.json` (`entries`), `public/_headers` (`Cache-Control` inmutable) y JSON-LD `Dentist` en `index.html`.
-  - Fuentes de Google cargadas de forma asíncrona (`media="print" onload`) y `LandingView` importado de forma directa en `src/App.tsx` (manteniendo `lazy()` en módulos clínicos privados).
-  - `Bot Fight Mode` activado en Cloudflare para `odontosaludlavictoria.com` (igual que `odontosaludlv.com`).
-- **Telemetría Ligera sin PII (`POST /api/public/metrics`, `GET /api/superadmin/metrics`, `SuperAdminView.tsx`):**
-  - Mide `LCP` y `CLS` nativos, clasifica tráfico (`human`, `verified_bot`, `automated_bot`) en KV (7 días) y los muestra en `#superadmin`.
+### A. Rendimiento, Deduplicación API y Estabilidad (`#Data`, `#Agenda`, `#Inicio`)
+- **Deduplicación en vuelo + caché corta en memoria (`src/services/api.ts`):**
+  - `ApiClient.getControlData` (TTL `10s`) y `ApiClient.getDashboardPulse` (TTL `5s`) ahora coalescen llamadas simultáneas en una sola petición HTTP e invalidan caché automáticamente en mutaciones (`crearCita`, `eliminarCita`, `guardar*`/`eliminar*`, `registrarCobroXpress`).
+  - Reducción verificada en producción (`app.odontosaludlv.com`): `/api/control-data` pasó de `11` llamadas a `1` y `/api/dashboard/pulse` de `3` a `1`.
+- **Corrección de bucle infinito en `#Data` (`src/components/data/ControlDataView.tsx`):**
+  - Etiquetado de `odontosalud_data_updated` con `source: 'control-data'` para evitar auto-re-disparos en `handleDataUpdated` que congelaban/cerraban la vista.
+- **Botón `Nueva Cita` y orden de `Agenda` (`DashboardView.tsx`, `DesktopTopBar.tsx`, `AgendaView.tsx`, `App.tsx`):**
+  - Botones `Nueva Cita` / `+ Cita Nueva` apuntan directamente a `https://citas.odontosaludlv.com/#reserva?sede=...&src=app`.
+  - `#reserva` en `app.odontosaludlv.com` redirige automáticamente a `citas.odontosaludlv.com`.
+  - `AgendaView.tsx` ordena citas por fecha descendente (próximas/recientes arriba) y hora ascendente dentro del mismo día.
 
 ### B. Portal de Citas `#reserva` (`citas.odontosaludlv.com`)
-- Sincronización sin caché obsoleta (`Cache-Control: no-store` en `/api/public/reserva-catalogo` y `/api/config/sedes`).
-- Tarjeta resumen completa de cita generada en Canvas cliente y exportable en **PNG** y **PDF** ([`src/utils/pdfFromJpeg.ts`](src/utils/pdfFromJpeg.ts)) con botones de **Compartir por WhatsApp (Imagen + PDF)**.
-- Auditoría D1 remota confirmada: `pacientes` (4) y `citas` (4) con `foreign_keys = 1`, `0` huérfanas, `0` slots duplicados.
+- **Redirección al cerrar (`BookingFlow.tsx`, `publicPortalUrl.ts`):** Al cerrar el comprobante QR envía a la landing (`https://odontosaludlv.com` o `#landing`).
+- **Overlay glassmorphic con muelita infantil animada (`ToothLoadingOverlay.tsx`, `index.css`):** Latencia fija mínima de `2000 ms` al confirmar cita y al pulsar `Guardar` en el comprobante.
+- **Marquesina pie de página:** Redes sociales dinámicas (`Instagram`, `Facebook`, `TikTok`, `WhatsApp`) según sede activa.
 
-### C. Subdominio Clínico `app.odontosaludlv.com` & Seguridad Login
-- Activado Cloudflare Pages `odontosalud-app` con dominio `app.odontosaludlv.com`, DNS CNAME, Service Binding `API` y Worker Route `app.odontosaludlv.com/api/*`.
-- `<meta name="robots" content="noindex, nofollow">` dinámico en `app.odontosaludlv.com` y vistas privadas; enlace `Portal Clínico (App)` (`rel="nofollow"`) en footer de landing.
-- **Hardening de Login (`LoginView.tsx`, `src/server/index.ts`):**
-  - Revocado Acceso Rápido y directorio público `/api/auth/profiles` (ahora requiere JWT `superadmin`/`directora_clinica` → `401` anónimo).
-  - Geocerca Venezuela (`cf-ipcountry === 'VE'` en producción), bloqueo KV tras 5 intentos fallidos (15 min), anti-enumeración y cabeceras HTTP seguras.
-  - Retiradas todas las pistas visuales de seguridad y longitud de PIN en `LoginView.tsx`.
-- **Pantalla de Carga (`src/App.tsx`):** `ViewFallback` actualizado con logo OdontoSalud y progreso `%`.
+### C. Punto de Venta (`Cobro en Recepción`) + `Cobranza Xpress` + OCR (`BillingView.tsx`, `src/server/index.ts`)
+- Renombrado a **`Cobros en Recepción`** / **`Registrar Cobro en Recepción`**.
+- **Switch Verde/Rojo (`Cobranza Xpress: ACTIVO / APAGADO`):** Despliega registro rápido (`Nombre y Apellido`, `Nro. de Cédula`, `Tratamiento`) con captura silenciosa de fecha/hora ISO, autocompletado de referencia/monto USD/método desde OCR (2 capas) y endpoint atómico **`POST /api/cobros/xpress`** (`env.DB.batch([...])` + sellado SHA-256 + anti-duplicados + badge `Xpress`).
 
-- **Landing (`LandingView.tsx`, `SedeContext.tsx`) & Precarga de Odontóloga (`BookingFlow.tsx`):**
-  - Sincronizados los cambios en vivo de D1 remoto (`staff_odontologos` con fotos/horarios y `configuraciones_sedes` con URLs de redes) hacia D1 local.
-  - Botones del hero actualizados a **`Agendar Cita Online`** (sin ciudad) y **`Chatea con nosotros`**.
-  - Footer actualizado con **Instagram**, **Facebook** y **TikTok**, y retirado el enlace de Google Maps del pie de página.
-  - Botones **`Agendar Cita`** de cada odontóloga ahora pasan `?doc=<id>` y `BookingFlow.tsx` precarga automáticamente a esa odontóloga en `#reserva`.
-- **Verificación Local Observada:** `tsc` (`0`), `vitest` (`28/28`), `vite build` (`105` módulos en `9.16s`).
-- **Despliegues Cloudflare:** `odontosalud-landing` (`ca1299c3`), `odontosalud-citas` (`12ff4224`), `odontosalud-app` (`odontosalud-app`), `odontosalud-api`.
+### D. Triaje / Matriz Horaria y Confirmación Semi-Automática (`ClinicalScheduleMatrix.tsx`, `AppointmentCoordinationView.tsx`, `ConfirmarCitaPublicView.tsx`)
+- **Grilla responsiva:** `table-fixed` y `overflow-x-hidden` sin recorte horizontal en móvil; botones con `flex-wrap`.
+- **Objetos Flotantes • Cola por Ubicar:** Grilla responsiva (`grid-cols-1 sm:grid-cols-2 lg:grid-cols-3`), filtros **`Hoy` | `Mañana` | `Semana` | `Todas`**, badge de **sede** y color por estado (**Verde** Citado, **Azul** WhatsApp Env., **Ámbar** Por Confirmar, **Rojo** Urgencia).
+- **Persistencia real al ubicar en horario:** `handleAsignarCitaAHora` sincroniza `fechaIso`/`fechaTexto` con el filtro activo, persiste `fechaCita` en D1 y evita recargas en carrera.
+- **Confirmación por enlace `#confirmar` + Notificación (`POST /api/public/confirmar-cita`, `TasaCambioContext.tsx`):** WhatsApp envía `https://app.odontosaludlv.com/#confirmar?id=...&p=...`; al confirmar, pasa la cita a `confirmada` en D1, registra auditoría y notifica en la campanita del perfil (`odontosalud_cita_confirmada`).
+
+### E. Higiene de Datos Semilla y Despliegues
+- Eliminados registros semilla ficticios de `AppointmentCoordinationView.tsx`, `api.ts` y de **D1 local y remoto (`odontosalud-db`)** (`pac-carlos`, `pac-patricia`, `pac-marcos`, `cita-1..3`, `pre-carlos-01`, `pre-patricia-01`).
+- **Verificación Local:** `npx tsc --noEmit` (`0`), `npx vitest run` (**28/28**), `npm run build` (`107` módulos en `2.00s`).
+- **Despliegues Cloudflare:** `odontosalud-api` (`e96b1e05`), `odontosalud-app` (`07731479`), `odontosalud-citas` (`059ac13d`).
 
 ---
 
 ## 2. Exacto Paso 1 Para el Próximo Turno
 1. Ejecutar `git status -sb` y `git pull --rebase origin main`.
-2. Iniciar sesión en `https://app.odontosaludlv.com/#login` (en D1 remoto `usr-1` sigue con `V-14.376.191` / `1911` y `usr-6` con `V-15.880.001` / `2026` hasta actualizarlos en SuperAdmin) y guardar las fotos/horarios definitivos en `#Data` para persistirlos en D1 remoto.
+2. Probar en vivo en `https://app.odontosaludlv.com`:
+   - **Triaje:** Ubicación de Objetos Flotantes (filtros `Hoy`/`Mañana`/`Semana`), envío de enlace `#confirmar` por WhatsApp y recepción de notificación en la campanita al confirmar.
+   - **Cobros en Recepción:** Activar switch verde `Cobranza Xpress` y validar un cobro rápido con OCR de comprobante.
+3. Si todo está conforme tras las pruebas en vivo, continuar con el siguiente hito funcional.
