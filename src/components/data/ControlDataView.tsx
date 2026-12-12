@@ -2145,12 +2145,14 @@ export const ControlDataView: React.FC = () => {
       case 'cobros':
         return {
           title: 'Cobros & Transacciones Registradas en D1',
-          headers: ['Recibo', 'Fecha', 'Paciente', 'Cédula', 'Tratamiento', 'Odontólogo', 'Método', 'Ref.', 'Monto USD', 'Monto Bs', 'Tasa BCV'],
+          headers: ['Recibo', 'Fecha', 'Sede', 'Ubicación', 'Paciente', 'Cédula', 'Tratamiento', 'Odontólogo', 'Método', 'Ref.', 'Monto USD', 'Monto Bs', 'Tasa BCV'],
           rows: cobrosD1.map((p) => ({
             id: p.id,
             cells: [
               p.id,
               (p.fechaPago || '').replace('T', ' ').slice(0, 16),
+              p.sedeId === 'tovar' ? 'Colonia Tovar' : 'La Victoria',
+              p.ubicacionMetodo === 'gps' ? 'GPS' : p.ubicacionMetodo === 'wifi_ip' ? 'WiFi/IP' : 'Manual',
               p.pacienteNombre || '',
               p.pacienteCedula || '',
               p.procedimiento || '',

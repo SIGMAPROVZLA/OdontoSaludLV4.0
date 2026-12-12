@@ -2128,6 +2128,18 @@ app.post('/api/presupuestos/cobro', async (c) => {
   });
 });
 
+// Triangulación ligera de Sede (La Victoria vs Colonia Tovar) por IP/Edge
+app.get('/api/public/sede-ubicacion', (c) => {
+  const cfCity = String((c.req.raw as any)?.cf?.city || '').toLowerCase();
+  const headerSede = String(c.req.header('X-Sede-Id') || '').toLowerCase();
+  const sedeId = cfCity.includes('tovar') || headerSede === 'tovar' ? 'tovar' : 'victoria';
+  return c.json({
+    sedeId,
+    metodo: 'wifi_ip',
+    ciudad: cfCity || (sedeId === 'tovar' ? 'Colonia Tovar' : 'La Victoria'),
+  });
+});
+
 // Endpoint Atómico de Cobranza Xpress en Recepción (Paciente + Presupuesto Liquidado + Pago + Auditoría OCR)
 app.post('/api/cobros/xpress', async (c) => {
   const denied = requireBillingAccess(c);
@@ -2158,6 +2170,7 @@ app.post('/api/cobros/xpress', async (c) => {
     selladoUtc: clientUtc,
     fechaRegistroSilenciosa,
     ocrMetadata,
+    ubicacionMetodo,
     sedeId: bodySedeId,
   } = body || {};
 
@@ -2221,6 +2234,8 @@ app.post('/api/cobros/xpress', async (c) => {
   }
 
   const sedeDestino = bodySedeId === 'tovar' ? 'tovar' : c.get('sedeId') === 'tovar' ? 'tovar' : 'victoria';
+  const ubicacionMetodoClean =
+    ubicacionMetodo === 'gps' || ubicacionMetodo === 'wifi_ip' ? ubicacionMetodo : 'manual';
   const cedulaCompacta = cedulaRaw.replace(/[^0-9A-Z]/g, '');
   const existingPac: any = await db
     .prepare(
@@ -2291,8 +2306,8 @@ app.post('/api/cobros/xpress', async (c) => {
       .prepare(
         `INSERT INTO pagos (
           id, presupuesto_id, monto_usd, monto_bs, tasa_bcv, metodo, referencia,
-          tipo_pago, foto_comprobante_data, sha256_hash, sellado_utc, estado
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'completo', ?, ?, ?, 'confirmado')`
+          tipo_pago, foto_comprobante_data, sha256_hash, sellado_utc, ubicacion_sede, ubicacion_metodo, estado
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'completo', ?, ?, ?, ?, ?, 'confirmado')`
       )
       .bind(
         pagoId,
@@ -2304,7 +2319,9 @@ app.post('/api/cobros/xpress', async (c) => {
         refClean,
         fotoComprobanteData || null,
         sha256Hash,
-        selladoUtc
+        selladoUtc,
+        sedeDestino,
+        ubicacionMetodoClean
       )
   );
 
@@ -2380,7 +2397,8 @@ app.get('/api/pagos', async (c) => {
       pr.procedimiento,
       pr.odontologo_id,
       COALESCE(pr.odontologo_nombre, o.nombres) as odontologo_nombre,
-      pr.sede_id,
+      COALESCE(pg.ubicacion_sede, pr.sede_id, 'victoria') as sede_id,
+      COALESCE(pg.ubicacion_metodo, 'manual') as ubicacion_metodo,
       TRIM(pac.nombres || ' ' || COALESCE(pac.apellidos, '')) as paciente_nombre,
       pac.cedula as paciente_cedula
     FROM pagos pg
@@ -2391,7 +2409,7 @@ app.get('/api/pagos', async (c) => {
   `;
   const params: any[] = [];
   if (sedeId && sedeId !== 'ambas' && sedeId !== 'all') {
-    query += ` AND pr.sede_id = ?`;
+    query += ` AND COALESCE(pg.ubicacion_sede, pr.sede_id, 'victoria') = ?`;
     params.push(sedeId);
   }
   query += ` ORDER BY pg.fecha_pago DESC LIMIT ?`;
@@ -2408,6 +2426,7 @@ app.get('/api/pagos', async (c) => {
     odontologoId: row.odontologo_id || undefined,
     odontologoNombre: row.odontologo_nombre || undefined,
     sedeId: row.sede_id || 'victoria',
+    ubicacionMetodo: row.ubicacion_metodo || 'manual',
     montoUsd: Number(row.monto_usd || 0),
     montoBs: Number(row.monto_bs || 0),
     tasaBcv: Number(row.tasa_bcv || 0),
@@ -3250,6 +3269,8 @@ async function _initControlDataTablesInternal(db: D1Database) {
 
   try { await db.prepare("ALTER TABLE pagos ADD COLUMN sha256_hash TEXT").run(); } catch (_) {}
   try { await db.prepare("ALTER TABLE pagos ADD COLUMN sellado_utc TEXT").run(); } catch (_) {}
+  try { await db.prepare("ALTER TABLE pagos ADD COLUMN ubicacion_sede TEXT").run(); } catch (_) {}
+  try { await db.prepare("ALTER TABLE pagos ADD COLUMN ubicacion_metodo TEXT DEFAULT 'manual'").run(); } catch (_) {}
 
   // Tabla D1 de Evoluciones Clínicas en Sillón (Inmutable Append-Only + SHA-256)
   await db

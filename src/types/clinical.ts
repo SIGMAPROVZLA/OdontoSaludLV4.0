@@ -189,6 +189,7 @@ export interface PagoItem {
   odontologoId?: string;
   odontologoNombre?: string;
   sedeId?: SedeId;
+  ubicacionMetodo?: 'gps' | 'wifi_ip' | 'manual' | string;
   montoUsd: number;
   montoBs?: number;
   tasaBcv: number;

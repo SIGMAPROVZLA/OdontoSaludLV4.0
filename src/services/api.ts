@@ -837,6 +837,7 @@ export class ApiClient {
       selladoUtc?: string;
       fechaRegistroSilenciosa: string;
       sedeId?: SedeId;
+      ubicacionMetodo?: 'gps' | 'wifi_ip' | 'manual';
       ocrMetadata?: PagoRegistroRequest['ocrMetadata'];
     },
     sedeId: SedeId

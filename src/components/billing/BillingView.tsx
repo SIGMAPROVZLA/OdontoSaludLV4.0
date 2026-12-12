@@ -16,6 +16,8 @@ import { scanBankReceipt, BankOcrResult } from '../../utils/bankOcrScanner';
 import { BoxProductivityDashboard } from '../dashboard/BoxProductivityDashboard';
 import { ToothLoadingOverlay } from '../booking/ToothLoadingOverlay';
 import { getFechaHoyVenezuelaIso } from '../../utils/dateNormalization';
+import { detectSedeSilenciosa, SedeDetectionResult } from '../../utils/sedeLocation';
+import { getActiveSessionUser } from '../../utils/userSession';
 
 const useAnimatedNumber = (target: number, duration = 650) => {
   const [display, setDisplay] = useState(0);
@@ -38,6 +40,10 @@ const useAnimatedNumber = (target: number, duration = 650) => {
 export const BillingView: React.FC = () => {
   const { sedeActiva, sedeId } = useSede();
   const { tasaBcv, tasaInfo, isRefreshing, actualizarTasaEnLinea } = useTasaCambio();
+  const activeSessionUser = getActiveSessionUser();
+  const isRecepcionOnly = activeSessionUser?.rol === 'recepcion';
+  const [vistaCajero, setVistaCajero] = useState<boolean>(isRecepcionOnly);
+  const [ubicacionDetectada, setUbicacionDetectada] = useState<SedeDetectionResult | null>(null);
 
   // Selector de Sede y Período para KPI Financiero (La Victoria, Colonia Tovar o Ambas Consolidado)
   const [filtroSedeFinanciera, setFiltroSedeFinanciera] = useState<'victoria' | 'tovar' | 'ambas'>(
@@ -459,6 +465,21 @@ export const BillingView: React.FC = () => {
   };
 
   useEffect(() => {
+    let active = true;
+    detectSedeSilenciosa(sedeId).then((res) => {
+      if (!active) return;
+      setUbicacionDetectada(res);
+      if (isRecepcionOnly) {
+        setFiltroSedeFinanciera(res.sedeId);
+        setPeriodoFinanciero('hoy');
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [sedeId, isRecepcionOnly]);
+
+  useEffect(() => {
     const onPagosUpdated = () => {
       cargarPresupuestosYResumen(filtroSedeFinanciera);
       cargarPagosRealizados(filtroSedeFinanciera);
@@ -723,7 +744,10 @@ export const BillingView: React.FC = () => {
       try {
         const fechaRegistroSilenciosa = new Date().toISOString();
         const cedulaFormateada = `${xpressCedulaTipo}-${cedulaDigits}`;
-        const sedeDestino = filtroSedeFinanciera === 'tovar' ? 'tovar' : (sedeId as any);
+        const sedeDestino =
+          ubicacionDetectada?.sedeId ||
+          (filtroSedeFinanciera === 'tovar' ? 'tovar' : (sedeId as any));
+        const ubicacionMetodo = ubicacionDetectada?.metodo || 'wifi_ip';
         const docSeleccionado = odontologos.find((d) => d.id === xpressOdontologoId);
         const doctorNombre = docSeleccionado?.nombres || 'Recepción OdontoSalud (Xpress)';
 
@@ -752,6 +776,7 @@ export const BillingView: React.FC = () => {
             selladoUtc: seal.selladoUtc,
             fechaRegistroSilenciosa,
             sedeId: sedeDestino,
+            ubicacionMetodo,
             ocrMetadata: ocrResultado
               ? {
                   ocrSugeridoRef: ocrResultado.referencia,
@@ -1165,58 +1190,96 @@ export const BillingView: React.FC = () => {
          ========================================================================= */}
       <div className="bg-dental-deep-navy rounded-2xl p-4 sm:p-5 text-surface-clean-white shadow-md relative overflow-hidden border border-primary">
         <div className="flex flex-col gap-2.5 text-xs">
-          {/* Línea 1: Sedes en una sola línea ajustada y responsiva */}
-          <div className="grid grid-cols-3 gap-1 bg-white/10 backdrop-blur-xs p-1 rounded-xl border border-white/20 shadow-inner">
-            {(['victoria', 'tovar', 'ambas'] as const).map((s) => (
-              <button
-                key={s}
-                type="button"
-                onClick={() => setFiltroSedeFinanciera(s)}
-                className={`px-1.5 sm:px-3 py-1.5 rounded-lg text-[10.5px] sm:text-xs font-extrabold transition-all active:scale-95 cursor-pointer truncate text-center ${
-                  filtroSedeFinanciera === s
-                    ? 'bg-primary text-white shadow-sm ring-1 ring-white/30'
-                    : 'text-surface-container hover:text-white hover:bg-white/10'
-                }`}
-              >
-                {s === 'victoria' ? '📍 La Victoria' : s === 'tovar' ? '📍 Colonia Tovar' : '🌐 Ambas Sedes'}
-              </button>
-            ))}
-          </div>
-
-          {/* Línea 2: Pestañas Hoy | Semana | Mes + Tasa BCV en la misma línea */}
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1 bg-white/10 backdrop-blur-xs p-1 rounded-xl border border-white/20 shadow-inner">
-              {([
-                { id: 'hoy', label: 'Hoy' },
-                { id: 'semana', label: 'Semana' },
-                { id: 'mes', label: 'Mes' },
-              ] as const).map((p) => (
+          {/* Línea 1: Sedes en una sola línea ajustada y responsiva (en Modo Cajero solo muestra la sede detectada) */}
+          {!vistaCajero && (
+            <div className="grid grid-cols-3 gap-1 bg-white/10 backdrop-blur-xs p-1 rounded-xl border border-white/20 shadow-inner">
+              {(['victoria', 'tovar', 'ambas'] as const).map((s) => (
                 <button
-                  key={p.id}
+                  key={s}
                   type="button"
-                  onClick={() => setPeriodoFinanciero(p.id)}
-                  className={`px-2.5 sm:px-3 py-1 rounded-lg text-[11px] sm:text-xs font-extrabold transition-all active:scale-95 cursor-pointer ${
-                    periodoFinanciero === p.id
+                  onClick={() => setFiltroSedeFinanciera(s)}
+                  className={`px-1.5 sm:px-3 py-1.5 rounded-lg text-[10.5px] sm:text-xs font-extrabold transition-all active:scale-95 cursor-pointer truncate text-center ${
+                    filtroSedeFinanciera === s
                       ? 'bg-primary text-white shadow-sm ring-1 ring-white/30'
                       : 'text-surface-container hover:text-white hover:bg-white/10'
                   }`}
                 >
-                  {p.label}
+                  {s === 'victoria' ? '📍 La Victoria' : s === 'tovar' ? '📍 Colonia Tovar' : '🌐 Ambas Sedes'}
                 </button>
               ))}
             </div>
+          )}
 
-            <button
-              type="button"
-              onClick={() => actualizarTasaEnLinea(true)}
-              className="inline-flex items-center gap-1 bg-primary hover:bg-white hover:text-dental-deep-navy text-white px-2.5 py-1.5 rounded-xl font-bold transition-all text-[11px] sm:text-xs active:scale-95 border border-border-subtle/30 cursor-pointer shrink-0"
-              title="Actualizar tasa oficial en vivo con el BCV"
-            >
-              <span className={`material-symbols-outlined text-[13px] ${isRefreshing ? 'animate-spin' : ''}`}>
-                sync
+          {/* Línea 2: Pestañas Hoy | Semana | Mes + Selector sutil Vista Cajero + Tasa BCV en la misma línea */}
+          <div className="flex items-center justify-between gap-1.5 flex-wrap">
+            {!vistaCajero ? (
+              <div className="flex items-center gap-1 bg-white/10 backdrop-blur-xs p-1 rounded-xl border border-white/20 shadow-inner">
+                {([
+                  { id: 'hoy', label: 'Hoy' },
+                  { id: 'semana', label: 'Semana' },
+                  { id: 'mes', label: 'Mes' },
+                ] as const).map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => setPeriodoFinanciero(p.id)}
+                    className={`px-2 sm:px-3 py-1 rounded-lg text-[10.5px] sm:text-xs font-extrabold transition-all active:scale-95 cursor-pointer ${
+                      periodoFinanciero === p.id
+                        ? 'bg-primary text-white shadow-sm ring-1 ring-white/30'
+                        : 'text-surface-container hover:text-white hover:bg-white/10'
+                    }`}
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <span className="px-2.5 py-1 rounded-xl bg-white/10 border border-white/20 text-[10.5px] font-bold text-white">
+                📍 {filtroSedeFinanciera === 'tovar' ? 'Colonia Tovar' : 'La Victoria'} • Hoy
               </span>
-              <span>BCV: {Number(tasaBcv).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Bs/$</span>
-            </button>
+            )}
+
+            <div className="flex items-center gap-1.5 ml-auto">
+              {!isRecepcionOnly && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = !vistaCajero;
+                    setVistaCajero(next);
+                    if (next) {
+                      setPeriodoFinanciero('hoy');
+                      if (ubicacionDetectada?.sedeId) {
+                        setFiltroSedeFinanciera(ubicacionDetectada.sedeId);
+                      } else if (filtroSedeFinanciera === 'ambas') {
+                        setFiltroSedeFinanciera('victoria');
+                      }
+                      setActiveTab('cobros');
+                    }
+                  }}
+                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-xl text-[10px] sm:text-[11px] font-semibold border transition-all active:scale-95 cursor-pointer ${
+                    vistaCajero
+                      ? 'bg-white/20 text-white border-white/40'
+                      : 'bg-white/5 text-white/75 border-white/15 hover:bg-white/15 hover:text-white'
+                  }`}
+                  title="Alternar entre Vista Cajero simplificada (1 día) y Vista Completa"
+                >
+                  <span className="material-symbols-outlined text-[13px]">point_of_sale</span>
+                  <span>Vista Cajero</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => actualizarTasaEnLinea(true)}
+                className="inline-flex items-center gap-1 bg-primary hover:bg-white hover:text-dental-deep-navy text-white px-2.5 py-1 rounded-xl font-bold transition-all text-[10.5px] sm:text-xs active:scale-95 border border-border-subtle/30 cursor-pointer shrink-0"
+                title="Actualizar tasa oficial en vivo con el BCV"
+              >
+                <span className={`material-symbols-outlined text-[13px] ${isRefreshing ? 'animate-spin' : ''}`}>
+                  sync
+                </span>
+                <span>BCV: {Number(tasaBcv).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Bs/$</span>
+              </button>
+            </div>
           </div>
         </div>
 
@@ -1506,7 +1569,8 @@ export const BillingView: React.FC = () => {
         </div>
       </div>
 
-      {/* Selector de Pestañas Segmentado */}
+      {/* Selector de Pestañas Segmentado (en Vista Cajero solo muestra Cobros del Día) */}
+      {!vistaCajero && (
       <div className="bg-surface-clean-white p-1.5 rounded-2xl border border-border-subtle shadow-xs grid grid-cols-1 sm:grid-cols-3 gap-1.5">
         <button
           type="button"
@@ -1547,6 +1611,7 @@ export const BillingView: React.FC = () => {
           <span>Monitor de Sillones & Box</span>
         </button>
       </div>
+      )}
 
       {/* =========================================================================
           PESTAÑA 1: COBROS EN BOX, PRESUPUESTOS Y PAGOS REALIZADOS (D1)
@@ -1559,41 +1624,42 @@ export const BillingView: React.FC = () => {
             onSubmit={handleCobro}
             className="bg-surface-clean-white rounded-2xl p-4 shadow-sm border border-border-subtle flex flex-col gap-3.5"
           >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <span className="material-symbols-outlined text-primary text-[22px]">point_of_sale</span>
-                <h3 className="font-display font-bold text-base text-dental-deep-navy">
-                  Registrar Cobro en Recepción
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="material-symbols-outlined text-primary text-[21px] shrink-0">point_of_sale</span>
+                <h3 className="font-display font-bold text-base text-dental-deep-navy truncate">
+                  Cobranza
                 </h3>
               </div>
 
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={xpressEnabled}
-                  onClick={() => {
-                    setXpressEnabled((prev) => !prev);
-                    setErrorCobro(null);
-                  }}
-                  className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-[11px] font-extrabold border transition-all active:scale-95 cursor-pointer shadow-xs ${
-                    xpressEnabled
-                      ? 'bg-emerald-600 text-white border-emerald-700'
-                      : 'bg-rose-600 text-white border-rose-700'
+              <button
+                type="button"
+                role="switch"
+                aria-checked={xpressEnabled}
+                onClick={() => {
+                  setXpressEnabled((prev) => !prev);
+                  setErrorCobro(null);
+                }}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10.5px] font-bold border transition-all active:scale-95 cursor-pointer shrink-0 ${
+                  xpressEnabled
+                    ? 'bg-emerald-600/15 text-emerald-800 border-emerald-500/40'
+                    : 'bg-surface-subtle-ice text-secondary border-border-subtle hover:border-primary/40 hover:text-dental-deep-navy'
+                }`}
+                title="Activar o apagar modo Cobranza Xpress"
+              >
+                <span
+                  className={`w-5 h-3 rounded-full relative transition-colors flex items-center px-0.5 ${
+                    xpressEnabled ? 'bg-emerald-600' : 'bg-slate-300'
                   }`}
-                  title="Activar o apagar modo Cobranza Xpress"
                 >
                   <span
-                    className={`w-2.5 h-2.5 rounded-full ${
-                      xpressEnabled ? 'bg-emerald-200 animate-pulse' : 'bg-rose-200'
+                    className={`w-2 h-2 rounded-full bg-white transition-transform ${
+                      xpressEnabled ? 'translate-x-2' : 'translate-x-0'
                     }`}
                   />
-                  <span>Cobranza Xpress: {xpressEnabled ? 'ACTIVO' : 'APAGADO'}</span>
-                </button>
-                <span className="hidden sm:inline-block text-xs text-dental-deep-navy font-bold bg-surface-container px-2.5 py-0.5 rounded-full">
-                  Conciliación Directa D1
                 </span>
-              </div>
+                <span>Xpress</span>
+              </button>
             </div>
 
             {xpressEnabled && (
@@ -1715,12 +1781,12 @@ export const BillingView: React.FC = () => {
                   </div>
                 </div>
 
-                {/* Píldoras de Segmento */}
-                <div className="flex items-center gap-1 bg-surface-clean-white p-1 rounded-xl border border-border-subtle self-start sm:self-auto shadow-2xs flex-wrap">
+                {/* Píldoras de Segmento en una sola línea bien organizada */}
+                <div className="grid grid-cols-3 gap-1 bg-surface-clean-white p-1 rounded-xl border border-border-subtle w-full sm:w-auto shadow-2xs">
                   <button
                     type="button"
                     onClick={() => setCarruselTab('box_hoy')}
-                    className={`px-2.5 py-1 rounded-lg text-[10px] font-black transition-all cursor-pointer ${
+                    className={`px-2 sm:px-2.5 py-1 rounded-lg text-[10px] font-black transition-all cursor-pointer truncate text-center ${
                       carruselTab === 'box_hoy'
                         ? 'bg-status-success text-white shadow-xs'
                         : 'text-secondary hover:text-dental-deep-navy'
@@ -1731,18 +1797,18 @@ export const BillingView: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => setCarruselTab('reservas_citas')}
-                    className={`px-2.5 py-1 rounded-lg text-[10px] font-black transition-all cursor-pointer ${
+                    className={`px-2 sm:px-2.5 py-1 rounded-lg text-[10px] font-black transition-all cursor-pointer truncate text-center ${
                       carruselTab === 'reservas_citas'
                         ? 'bg-primary text-white shadow-xs'
                         : 'text-secondary hover:text-dental-deep-navy'
                     }`}
                   >
-                    🔵 Reservas Cita ({reservasCitasPorConciliar.length})
+                    🔵 Reservas ({reservasCitasPorConciliar.length})
                   </button>
                   <button
                     type="button"
                     onClick={() => setCarruselTab('saldos_pendientes')}
-                    className={`px-2.5 py-1 rounded-lg text-[10px] font-black transition-all cursor-pointer ${
+                    className={`px-2 sm:px-2.5 py-1 rounded-lg text-[10px] font-black transition-all cursor-pointer truncate text-center ${
                       carruselTab === 'saldos_pendientes'
                         ? 'bg-amber-500 text-white shadow-xs'
                         : 'text-secondary hover:text-dental-deep-navy'
@@ -2285,7 +2351,17 @@ export const BillingView: React.FC = () => {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border-subtle font-medium">
-                    {pagosRealizados.map((pago) => {
+                    {(vistaCajero
+                      ? pagosRealizados.filter((p) => {
+                          const raw = p.selladoUtc || p.fechaPago || '';
+                          const d = new Date(raw.includes('T') || raw.endsWith('Z') ? raw : `${raw.replace(' ', 'T')}Z`);
+                          const ymd = isNaN(d.getTime())
+                            ? String(raw).slice(0, 10)
+                            : new Date(d.getTime() - 4 * 60 * 60 * 1000).toISOString().slice(0, 10);
+                          return ymd === getFechaHoyVenezuelaIso();
+                        })
+                      : pagosRealizados
+                    ).map((pago) => {
                       const fechaStr = pago.fechaPago ? pago.fechaPago.replace('T', ' ').slice(0, 16) : 'Hoy';
                       const metodoLabel =
                         pago.metodo === 'pago_movil'
@@ -2309,6 +2385,14 @@ export const BillingView: React.FC = () => {
                               {pago.id}
                             </span>
                             <span className="text-[10px] text-secondary block mt-0.5">{fechaStr}</span>
+                            <span className="text-[9.5px] font-bold text-primary inline-flex items-center gap-1 mt-0.5">
+                              <span>📍 {pago.sedeId === 'tovar' ? 'Colonia Tovar' : 'La Victoria'}</span>
+                              {pago.ubicacionMetodo && pago.ubicacionMetodo !== 'manual' && (
+                                <span className="px-1 rounded bg-primary/10 text-primary uppercase text-[8.5px]">
+                                  {pago.ubicacionMetodo === 'gps' ? 'GPS' : 'WiFi'}
+                                </span>
+                              )}
+                            </span>
                           </td>
                           <td className="py-3 px-3 align-top">
                             <strong className="text-dental-deep-navy block text-xs leading-snug">
@@ -2399,7 +2483,8 @@ export const BillingView: React.FC = () => {
             )}
           </div>
 
-          {/* Tarjeta de Estadísticas en Función del Tiempo (Balance Financiero) */}
+          {/* Tarjeta de Estadísticas en Función del Tiempo (oculta en Vista Cajero de 1 día) */}
+          {!vistaCajero && (
           <div className="bg-surface-clean-white rounded-2xl p-4 sm:p-5 shadow-sm border border-border-subtle flex flex-col gap-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div className="flex items-center gap-2">
@@ -2510,6 +2595,7 @@ export const BillingView: React.FC = () => {
               })()}
             </div>
           </div>
+          )}
 
           {/* Lista de Presupuestos Activos */}
           <div className="bg-surface-clean-white rounded-2xl p-4 shadow-sm border border-border-subtle flex flex-col gap-3">
