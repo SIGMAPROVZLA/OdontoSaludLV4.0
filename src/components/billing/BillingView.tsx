@@ -14,6 +14,7 @@ import { generateForensicSeal } from '../../utils/forensicHash';
 import { triggerClinicalConfetti } from '../../utils/confetti';
 import { scanBankReceipt, BankOcrResult } from '../../utils/bankOcrScanner';
 import { BoxProductivityDashboard } from '../dashboard/BoxProductivityDashboard';
+import { ToothLoadingOverlay } from '../booking/ToothLoadingOverlay';
 import { getFechaHoyVenezuelaIso } from '../../utils/dateNormalization';
 
 export const BillingView: React.FC = () => {
@@ -87,6 +88,7 @@ export const BillingView: React.FC = () => {
     paciente: string;
     cedula?: string;
     procedimiento?: string;
+    odontologoNombre?: string;
     montoUsd: number;
     montoBs: string;
     metodo: string;
@@ -690,7 +692,8 @@ export const BillingView: React.FC = () => {
           reciboId: res.reciboId,
           paciente: nombreTrim,
           cedula: cedulaFormateada,
-          procedimiento: `${tratTrim} (Xpress)${docSeleccionado?.nombres ? ` • ${docSeleccionado.nombres}` : ''}`,
+          procedimiento: `${tratTrim} (Xpress)`,
+          odontologoNombre: docSeleccionado?.nombres || res.odontologoNombre || 'No especificado',
           montoUsd,
           montoBs: montoBsCalculado,
           metodo,
@@ -795,6 +798,7 @@ export const BillingView: React.FC = () => {
         paciente: presupuestoSeleccionado?.pacienteNombre || 'Paciente',
         cedula: presupuestoSeleccionado?.pacienteCedula,
         procedimiento: presupuestoSeleccionado?.procedimiento,
+        odontologoNombre: presupuestoSeleccionado?.doctorTratante || 'Odontólogo Staff',
         montoUsd,
         montoBs: montoBsCalculado,
         metodo,
@@ -2103,20 +2107,24 @@ export const BillingView: React.FC = () => {
                             </span>
                             <span className="text-[10px] text-secondary block mt-0.5">{fechaStr}</span>
                           </td>
-                          <td className="py-3 px-3">
-                            <strong className="text-dental-deep-navy block">{pago.pacienteNombre}</strong>
-                            <span className="text-[10px] text-secondary font-mono">{pago.pacienteCedula || 'Sin cédula'}</span>
+                          <td className="py-3 px-3 align-top">
+                            <strong className="text-dental-deep-navy block text-xs leading-snug">
+                              {pago.pacienteNombre || 'Paciente'}
+                            </strong>
+                            <span className="text-[11px] text-slate-700 font-mono font-semibold block mt-0.5">
+                              {pago.pacienteCedula || 'Sin cédula'}
+                            </span>
                           </td>
-                          <td className="py-3 px-3">
-                            <span className="line-clamp-1 max-w-[140px] text-[11px] text-secondary">
+                          <td className="py-3 px-3 align-top min-w-[180px]">
+                            <span className="text-xs font-semibold text-dental-deep-navy block whitespace-normal break-words leading-snug">
                               {pago.procedimiento || 'Tratamiento'}
                             </span>
                             {pago.odontologoNombre && (
-                              <span className="text-[10px] text-emerald-700 font-semibold block line-clamp-1 max-w-[160px]">
-                                {pago.odontologoNombre}
+                              <span className="text-[11px] text-emerald-800 font-bold block mt-0.5 whitespace-normal break-words">
+                                👨‍⚕️ {pago.odontologoNombre}
                               </span>
                             )}
-                            <span className="text-[9px] font-mono text-primary font-bold inline-flex items-center gap-1">
+                            <span className="text-[10px] font-mono text-primary font-bold inline-flex items-center gap-1 mt-0.5">
                               <span>{pago.presupuestoCodigo}</span>
                               {pago.presupuestoCodigo?.startsWith('XPR-') && (
                                 <span className="px-1.5 py-0.2 rounded-full bg-emerald-100 text-emerald-800 font-sans font-extrabold">
@@ -2902,82 +2910,96 @@ export const BillingView: React.FC = () => {
         </div>
       )}
 
-      {/* Modal de Recibo Digital Generado (Voucher Oficial) */}
+      {/* Modal de Recibo Digital Generado (Voucher Informativo) */}
       {reciboModalData && (
-        <div className="fixed inset-0 z-50 bg-dental-deep-navy/70 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in duration-200">
-          <div className="bg-surface-clean-white w-full max-w-md rounded-3xl p-6 flex flex-col items-center text-center gap-3.5 shadow-2xl animate-in zoom-in-95 border border-border-subtle relative">
-            <div className="w-14 h-14 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center shadow-xs">
-              <span className="material-symbols-outlined text-[32px]">verified</span>
-            </div>
+        <div className="fixed inset-0 z-50 bg-dental-deep-navy/70 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in duration-200 overflow-y-auto">
+          <div className="bg-surface-clean-white w-full max-w-md rounded-3xl p-6 flex flex-col items-center text-center gap-3.5 shadow-2xl animate-in zoom-in-95 border border-border-subtle relative my-auto">
+            <img
+              src="/brand/logo-odontosalud-vertical.png"
+              alt="OdontoSalud La Victoria"
+              className="h-14 w-auto object-contain mx-auto"
+            />
 
             <div>
               <span className="text-[10px] uppercase font-mono tracking-widest text-primary font-bold block">
-                COMPROBANTE OFICIAL DE INGRESO
+                COMPROBANTE DE INGRESO
               </span>
               <h4 className="font-display font-black text-lg text-dental-deep-navy mt-0.5">
                 ¡Pago Conciliado en Box!
               </h4>
-              <p className="text-xs text-secondary mt-0.5">
+              <p className="text-xs text-slate-600 font-medium mt-0.5">
                 OdontoSalud • Sede {sedeActiva.nombre}
               </p>
             </div>
 
             {/* Recibo Voucher Container */}
-            <div className="w-full bg-surface-subtle-ice p-4 rounded-2xl text-xs space-y-2 text-left border border-border-subtle font-mono">
-              <div className="flex justify-between items-center pb-2 border-b border-border-subtle text-[11px]">
-                <span className="text-secondary">N° Comprobante:</span>
-                <span className="font-bold text-dental-deep-navy text-xs">{reciboModalData.reciboId}</span>
+            <div className="w-full bg-surface-subtle-ice p-4 rounded-2xl text-xs space-y-2.5 text-left border border-border-subtle">
+              <div className="flex justify-between items-center gap-2 pb-2 border-b border-border-subtle">
+                <span className="text-slate-600 font-medium shrink-0">N° Comprobante:</span>
+                <span className="font-mono font-bold text-dental-deep-navy text-xs text-right break-all">{reciboModalData.reciboId}</span>
               </div>
 
-              <div className="flex justify-between text-[11px]">
-                <span className="text-secondary">Fecha & Hora:</span>
-                <span className="font-semibold text-dental-deep-navy">{reciboModalData.fecha}</span>
+              <div className="flex justify-between items-start gap-2">
+                <span className="text-slate-600 font-medium shrink-0">Fecha & Hora:</span>
+                <span className="font-semibold text-dental-deep-navy text-right">{reciboModalData.fecha}</span>
               </div>
 
-              <div className="flex justify-between text-[11px]">
-                <span className="text-secondary">Paciente:</span>
-                <span className="font-bold text-dental-deep-navy">
-                  {reciboModalData.paciente} {reciboModalData.cedula ? `(${reciboModalData.cedula})` : ''}
+              <div className="flex justify-between items-start gap-2">
+                <span className="text-slate-600 font-medium shrink-0">Paciente:</span>
+                <span className="font-bold text-dental-deep-navy text-right break-words">
+                  {reciboModalData.paciente}
                 </span>
               </div>
 
-              {reciboModalData.procedimiento && (
-                <div className="flex justify-between text-[11px]">
-                  <span className="text-secondary">Tratamiento:</span>
-                  <span className="font-semibold text-dental-deep-navy text-right truncate max-w-[200px]">
-                    {reciboModalData.procedimiento}
-                  </span>
-                </div>
-              )}
+              <div className="flex justify-between items-start gap-2">
+                <span className="text-slate-600 font-medium shrink-0">Nro. de Cédula:</span>
+                <span className="font-mono font-bold text-dental-deep-navy text-right">
+                  {reciboModalData.cedula || 'No registrada'}
+                </span>
+              </div>
 
-              <div className="flex justify-between text-[11px]">
-                <span className="text-secondary">Tipo de Cobro:</span>
-                <span className="font-bold text-primary uppercase">
+              <div className="flex justify-between items-start gap-2">
+                <span className="text-slate-600 font-medium shrink-0">Tratamiento:</span>
+                <span className="font-bold text-dental-deep-navy text-right break-words leading-snug">
+                  {reciboModalData.procedimiento || 'Tratamiento Odontológico'}
+                </span>
+              </div>
+
+              <div className="flex justify-between items-start gap-2">
+                <span className="text-slate-600 font-medium shrink-0">Odontólogo:</span>
+                <span className="font-bold text-emerald-800 text-right break-words">
+                  {reciboModalData.odontologoNombre || 'Odontólogo Staff'}
+                </span>
+              </div>
+
+              <div className="flex justify-between items-center gap-2">
+                <span className="text-slate-600 font-medium shrink-0">Tipo de Cobro:</span>
+                <span className="font-bold text-primary uppercase text-right">
                   {reciboModalData.tipoPago === 'abono' ? 'Abono Parcial' : 'Pago Completo'}
                 </span>
               </div>
 
-              <div className="flex justify-between text-[11px]">
-                <span className="text-secondary">Método:</span>
-                <span className="font-bold text-dental-deep-navy uppercase">
+              <div className="flex justify-between items-center gap-2">
+                <span className="text-slate-600 font-medium shrink-0">Método:</span>
+                <span className="font-bold text-dental-deep-navy uppercase text-right">
                   {reciboModalData.metodo.replace('_', ' ')}
                 </span>
               </div>
 
               {reciboModalData.referencia && (
-                <div className="flex justify-between text-[11px]">
-                  <span className="text-secondary">Referencia Bancaria:</span>
-                  <span className="font-bold text-primary">{reciboModalData.referencia}</span>
+                <div className="flex justify-between items-center gap-2">
+                  <span className="text-slate-600 font-medium shrink-0">Referencia Bancaria:</span>
+                  <span className="font-mono font-bold text-primary text-right break-all">{reciboModalData.referencia}</span>
                 </div>
               )}
 
               <div className="pt-2 border-t border-border-subtle flex justify-between items-baseline">
-                <span className="text-secondary text-xs">Monto Pagado:</span>
+                <span className="text-slate-700 font-bold text-xs">Monto Pagado:</span>
                 <div className="text-right">
                   <span className="font-extrabold text-base text-status-success block">
                     ${reciboModalData.montoUsd.toFixed(2)} USD
                   </span>
-                  <span className="text-[10px] text-secondary">
+                  <span className="text-[11px] text-slate-600 font-medium">
                     ≈ {reciboModalData.montoBs} Bs. (Tasa: {tasaBcv.toFixed(2)})
                   </span>
                 </div>
@@ -2985,12 +3007,17 @@ export const BillingView: React.FC = () => {
 
               {reciboModalData.nuevoSaldoUsd !== undefined && (
                 <div className="pt-1.5 border-t border-dashed border-border-subtle flex justify-between text-[11px]">
-                  <span className="text-secondary">Saldo Restante Presupuesto:</span>
+                  <span className="text-slate-600 font-medium">Saldo Restante Presupuesto:</span>
                   <span className={`font-bold ${reciboModalData.nuevoSaldoUsd === 0 ? 'text-status-success' : 'text-primary'}`}>
                     ${reciboModalData.nuevoSaldoUsd.toFixed(2)} USD {reciboModalData.nuevoSaldoUsd === 0 ? '(SOLVENTE)' : ''}
                   </span>
                 </div>
               )}
+            </div>
+
+            {/* Nota Informativa Sin Valor Fiscal */}
+            <div className="w-full px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-[11px] font-semibold text-amber-900 leading-snug">
+              Documento sin valor fiscal — Comprobante de uso exclusivamente informativo y de control clínico interno.
             </div>
 
             <div className="w-full flex gap-2 pt-1">
@@ -3015,6 +3042,11 @@ export const BillingView: React.FC = () => {
           </div>
         </div>
       )}
+      <ToothLoadingOverlay
+        open={isProcessing}
+        title={xpressEnabled ? 'Registrando Cobro Xpress...' : 'Registrando Cobro en Box...'}
+        subtitle="Sellando comprobante SHA-256 y conciliando en Cloudflare D1"
+      />
     </div>
   );
 };

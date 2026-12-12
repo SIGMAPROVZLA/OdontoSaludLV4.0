@@ -2379,13 +2379,14 @@ app.get('/api/pagos', async (c) => {
       pr.codigo as presupuesto_codigo,
       pr.procedimiento,
       pr.odontologo_id,
-      pr.odontologo_nombre,
+      COALESCE(pr.odontologo_nombre, o.nombres) as odontologo_nombre,
       pr.sede_id,
       TRIM(pac.nombres || ' ' || COALESCE(pac.apellidos, '')) as paciente_nombre,
       pac.cedula as paciente_cedula
     FROM pagos pg
     LEFT JOIN presupuestos pr ON pg.presupuesto_id = pr.id
     LEFT JOIN pacientes pac ON pr.paciente_id = pac.id
+    LEFT JOIN staff_odontologos o ON pr.odontologo_id = o.id
     WHERE 1=1
   `;
   const params: any[] = [];

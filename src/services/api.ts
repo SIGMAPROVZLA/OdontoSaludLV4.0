@@ -804,6 +804,8 @@ export class ApiClient {
     success: boolean;
     reciboId: string;
     presupuestoCodigo?: string;
+    odontologoId?: string;
+    odontologoNombre?: string;
     montoUsd?: number;
     montoBs?: number;
     tasaBcv?: number;
