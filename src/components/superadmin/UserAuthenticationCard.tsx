@@ -3,6 +3,7 @@ import { RolUsuarioSistema, UsuarioSistemaItem } from '../../types/clinical';
 import { TabId } from '../layout/BottomNavigation';
 import { ApiClient } from '../../services/api';
 import { SquarePhotoAdjusterModal } from '../common/SquarePhotoAdjusterModal';
+import { ToothLoadingOverlay } from '../booking/ToothLoadingOverlay';
 import {
   EVENT_SESION_ACTUALIZADA,
   getActiveSessionUser,
@@ -142,6 +143,11 @@ export const UserAuthenticationCard: React.FC<UserAuthenticationCardProps> = ({
   const [formPin, setFormPin] = useState('');
   const [formAvatar, setFormAvatar] = useState('');
   const [photoAdjustSource, setPhotoAdjustSource] = useState<string | null>(null);
+  const [savingOverlay, setSavingOverlay] = useState<{ open: boolean; title: string; subtitle: string }>({
+    open: false,
+    title: '',
+    subtitle: '',
+  });
   const [formActivo, setFormActivo] = useState(true);
   const [formPermisos, setFormPermisos] = useState<string[]>([
     'dashboard',
@@ -205,48 +211,64 @@ export const UserAuthenticationCard: React.FC<UserAuthenticationCardProps> = ({
 
   const handleGuardarUsuario = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (savingOverlay.open) return;
     if (!formNombres.trim() || !formCedula.trim()) return;
     if (!editUserId && formPin.trim().length < 4) {
       setLoginFeedback({ type: 'error', message: 'El PIN debe tener al menos 4 caracteres.' });
       return;
     }
 
-    const res = await ApiClient.guardarUsuarioSistema({
-      id: editUserId || undefined,
-      nombres: formNombres.trim(),
-      cedula: formCedula.trim(),
-      email: formEmail.trim() || 'usuario@odontosalud.ve',
-      telefono: formTelefono.trim(),
-      rol: formRol,
-      sedeAsignada: formSede,
-      pinAcceso: formPin.trim() || undefined,
-      avatar: formAvatar.trim() || undefined,
-      activo: formActivo,
-      permisosModulos: formPermisos.length > 0 ? formPermisos : ['dashboard'],
+    setSavingOverlay({
+      open: true,
+      title: editUserId ? 'Actualizando usuario en D1...' : 'Registrando usuario en D1...',
+      subtitle: 'Sincronizando credenciales y permisos RBAC en Cloudflare',
     });
 
-    if (!res.success || !res.user) {
+    try {
+      const res = await ApiClient.guardarUsuarioSistema({
+        id: editUserId || undefined,
+        nombres: formNombres.trim(),
+        cedula: formCedula.trim(),
+        email: formEmail.trim() || 'usuario@odontosalud.ve',
+        telefono: formTelefono.trim(),
+        rol: formRol,
+        sedeAsignada: formSede,
+        pinAcceso: formPin.trim() || undefined,
+        avatar: formAvatar.trim() || undefined,
+        activo: formActivo,
+        permisosModulos: formPermisos.length > 0 ? formPermisos : ['dashboard'],
+      });
+
+      if (!res.success || !res.user) {
+        setLoginFeedback({
+          type: 'error',
+          message: res.error || 'No se pudo guardar el usuario en D1.',
+        });
+        return;
+      }
+
+      await cargarUsuarios();
+      if (usuarioActivo && res.user.id === usuarioActivo.id) {
+        const tok = getAuthToken();
+        if (tok) setAuthSession(tok, res.user);
+      }
+      setLoginFeedback({
+        type: 'success',
+        message: editUserId
+          ? `Credenciales y permisos de ${res.user.nombres} actualizados en D1.`
+          : `Usuario ${res.user.nombres} incorporado al padrón RBAC en D1.`,
+      });
+      limpiarFormulario();
+      setShowUserForm(false);
+      if (onAuditEvent) onAuditEvent();
+    } catch (err: any) {
       setLoginFeedback({
         type: 'error',
-        message: res.error || 'No se pudo guardar el usuario en D1.',
+        message: err?.message || 'Error de conexión al guardar en D1.',
       });
-      return;
+    } finally {
+      setSavingOverlay((prev) => ({ ...prev, open: false }));
     }
-
-    await cargarUsuarios();
-    if (usuarioActivo && res.user.id === usuarioActivo.id) {
-      const tok = getAuthToken();
-      if (tok) setAuthSession(tok, res.user);
-    }
-    setLoginFeedback({
-      type: 'success',
-      message: editUserId
-        ? `Credenciales y permisos de ${res.user.nombres} actualizados en D1.`
-        : `Usuario ${res.user.nombres} incorporado al padrón RBAC en D1.`,
-    });
-    limpiarFormulario();
-    setShowUserForm(false);
-    if (onAuditEvent) onAuditEvent();
   };
 
   const handleAutenticarCredenciales = async (e: React.FormEvent) => {
@@ -277,30 +299,49 @@ export const UserAuthenticationCard: React.FC<UserAuthenticationCardProps> = ({
   };
 
   const handleToggleEstadoUsuario = async (u: UsuarioSistemaItem) => {
-    const res = await ApiClient.toggleEstadoUsuarioSistema(u.id, !u.activo);
-    if (!res.success) {
-      setLoginFeedback({
-        type: 'error',
-        message: res.error || 'No se pudo cambiar el estado del usuario.',
-      });
-      return;
+    if (savingOverlay.open) return;
+    setSavingOverlay({
+      open: true,
+      title: u.activo ? 'Suspendiendo usuario...' : 'Reactivando usuario...',
+      subtitle: 'Actualizando estado de acceso en Cloudflare D1',
+    });
+    try {
+      const res = await ApiClient.toggleEstadoUsuarioSistema(u.id, !u.activo);
+      if (!res.success) {
+        setLoginFeedback({
+          type: 'error',
+          message: res.error || 'No se pudo cambiar el estado del usuario.',
+        });
+        return;
+      }
+      await cargarUsuarios();
+      if (onAuditEvent) onAuditEvent();
+    } finally {
+      setSavingOverlay((prev) => ({ ...prev, open: false }));
     }
-    await cargarUsuarios();
-    if (onAuditEvent) onAuditEvent();
   };
 
   const handleEliminarUsuario = async (u: UsuarioSistemaItem) => {
-    if (usuarios.length <= 1) return;
-    const res = await ApiClient.eliminarUsuarioSistema(u.id);
-    if (!res.success) {
-      setLoginFeedback({
-        type: 'error',
-        message: res.error || 'No se pudo eliminar el usuario.',
-      });
-      return;
+    if (usuarios.length <= 1 || savingOverlay.open) return;
+    setSavingOverlay({
+      open: true,
+      title: 'Eliminando usuario de D1...',
+      subtitle: 'Actualizando padrón de seguridad RBAC',
+    });
+    try {
+      const res = await ApiClient.eliminarUsuarioSistema(u.id);
+      if (!res.success) {
+        setLoginFeedback({
+          type: 'error',
+          message: res.error || 'No se pudo eliminar el usuario.',
+        });
+        return;
+      }
+      await cargarUsuarios();
+      if (onAuditEvent) onAuditEvent();
+    } finally {
+      setSavingOverlay((prev) => ({ ...prev, open: false }));
     }
-    await cargarUsuarios();
-    if (onAuditEvent) onAuditEvent();
   };
 
   const usuariosFiltrados = usuarios.filter((u) => {
@@ -552,10 +593,19 @@ export const UserAuthenticationCard: React.FC<UserAuthenticationCardProps> = ({
 
         <button
           type="submit"
-          className="px-5 py-2.5 rounded-xl bg-status-success hover:bg-dental-deep-navy text-white text-xs font-extrabold shadow-md transition-all active:scale-95 flex items-center gap-1.5 cursor-pointer"
+          disabled={savingOverlay.open}
+          className="px-5 py-2.5 rounded-xl bg-status-success hover:bg-dental-deep-navy disabled:opacity-60 disabled:cursor-not-allowed text-white text-xs font-extrabold shadow-md transition-all active:scale-95 flex items-center gap-1.5 cursor-pointer"
         >
-          <span className="material-symbols-outlined text-[17px]">verified_user</span>
-          <span>{editUserId ? 'Guardar Cambios del Usuario' : 'Registrar Usuario Autorizado'}</span>
+          <span className={`material-symbols-outlined text-[17px] ${savingOverlay.open ? 'animate-spin' : ''}`}>
+            {savingOverlay.open ? 'progress_activity' : 'verified_user'}
+          </span>
+          <span>
+            {savingOverlay.open
+              ? 'Guardando en D1...'
+              : editUserId
+                ? 'Guardar Cambios del Usuario'
+                : 'Registrar Usuario Autorizado'}
+          </span>
         </button>
       </div>
     </form>
@@ -1006,6 +1056,12 @@ export const UserAuthenticationCard: React.FC<UserAuthenticationCardProps> = ({
           setFormAvatar(croppedDataUrl);
           setPhotoAdjustSource(null);
         }}
+      />
+
+      <ToothLoadingOverlay
+        open={savingOverlay.open}
+        title={savingOverlay.title}
+        subtitle={savingOverlay.subtitle}
       />
     </section>
   );

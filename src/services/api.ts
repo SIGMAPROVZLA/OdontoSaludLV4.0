@@ -705,9 +705,12 @@ export class ApiClient {
     }
   }
 
-  static async getPagos(sedeId?: string): Promise<PagoItem[]> {
+  static async getPagos(sedeId?: string, limit = 300): Promise<PagoItem[]> {
     try {
-      const url = sedeId ? `${API_BASE_URL}/pagos?sedeId=${sedeId}` : `${API_BASE_URL}/pagos`;
+      const params = new URLSearchParams();
+      if (sedeId) params.set('sedeId', sedeId);
+      params.set('limit', String(limit));
+      const url = `${API_BASE_URL}/pagos?${params.toString()}`;
       const res = await fetch(url, { headers: this.getHeaders(sedeId as any) });
       if (!res.ok) throw new Error('Error al cargar historial de pagos');
       return await res.json();
@@ -783,6 +786,8 @@ export class ApiClient {
       pacienteNombre: string;
       pacienteCedula: string;
       tratamiento: string;
+      odontologoId: string;
+      odontologoNombre?: string;
       montoUsd: number;
       metodo: string;
       referencia?: string;

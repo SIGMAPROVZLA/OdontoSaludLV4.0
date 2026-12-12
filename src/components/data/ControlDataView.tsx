@@ -4,6 +4,7 @@ import { useSede } from '../../context/SedeContext';
 import { ApiClient } from '../../services/api';
 import { normalizarFechaInput } from '../../utils/dateNormalization';
 import { SquarePhotoAdjusterModal } from '../common/SquarePhotoAdjusterModal';
+import { ToothLoadingOverlay } from '../booking/ToothLoadingOverlay';
 import { emitSessionUpdated, getActiveSessionUser } from '../../utils/userSession';
 import {
   DIAS_SEMANA_CLINICOS,
@@ -836,9 +837,28 @@ export const ControlDataView: React.FC = () => {
     setTimeout(() => setToast(null), 3200);
   };
 
+  const [d1SavingOverlay, setD1SavingOverlay] = useState<{ open: boolean; title: string; subtitle: string }>({
+    open: false,
+    title: '',
+    subtitle: '',
+  });
+
+  const withD1Loading = async <T,>(title: string, subtitle: string, fn: () => Promise<T>): Promise<T> => {
+    setD1SavingOverlay({ open: true, title, subtitle });
+    try {
+      return await fn();
+    } finally {
+      setD1SavingOverlay((prev) => ({ ...prev, open: false }));
+    }
+  };
+
   // Persiste en D1 y avisa si falla (evita creer que se guardó cuando solo quedó en caché local)
   const guardarOdontologoEnD1 = async (item: OdontologoItem, okMsg: string) => {
-    const res = await ApiClient.guardarOdontologo(item);
+    const res = await withD1Loading(
+      'Guardando odontólogo en D1...',
+      'Sincronizando plantilla y disponibilidad clínica',
+      () => ApiClient.guardarOdontologo(item)
+    );
     if (res?.success === false) {
       showToast(`⚠️ No se guardó en el servidor: ${res.error || 'error de conexión'}. Inicia sesión y reintenta.`);
       return false;
@@ -1226,7 +1246,9 @@ export const ControlDataView: React.FC = () => {
       limpiarFormOdontologo();
       setShowOdoForm(false);
     }
-    await ApiClient.eliminarOdontologo(id);
+    await withD1Loading('Eliminando odontólogo de D1...', 'Actualizando plantilla clínica', () =>
+      ApiClient.eliminarOdontologo(id)
+    );
     showToast(`🗑️ Odontólogo(a) ${nombre} eliminado(a) de plantilla.`);
   };
 
@@ -1331,13 +1353,20 @@ export const ControlDataView: React.FC = () => {
 
     if (editHigId) {
       setHigienistas((prev) => prev.map((item) => (item.id === editHigId ? nuevo : item)));
-      showToast(`✅ Datos de ${nuevo.nombres} confirmados y actualizados.`);
     } else {
       setHigienistas((prev) => [nuevo, ...prev]);
-      showToast(`✨ Higienista ${nuevo.nombres} confirmado(a) en equipo clínico.`);
     }
 
-    await ApiClient.guardarHigienista(nuevo);
+    await withD1Loading(
+      'Guardando higienista en D1...',
+      'Sincronizando equipo clínico en la nube',
+      () => ApiClient.guardarHigienista(nuevo)
+    );
+    showToast(
+      editHigId
+        ? `✅ Datos de ${nuevo.nombres} confirmados y actualizados.`
+        : `✨ Higienista ${nuevo.nombres} confirmado(a) en equipo clínico.`
+    );
     limpiarFormHigienista();
     setShowHigForm(false);
   };
@@ -1348,7 +1377,9 @@ export const ControlDataView: React.FC = () => {
       limpiarFormHigienista();
       setShowHigForm(false);
     }
-    await ApiClient.eliminarHigienista(id);
+    await withD1Loading('Eliminando higienista de D1...', 'Actualizando equipo clínico', () =>
+      ApiClient.eliminarHigienista(id)
+    );
     showToast(`🗑️ Registro de ${nombre} eliminado.`);
   };
 
@@ -1357,7 +1388,9 @@ export const ControlDataView: React.FC = () => {
       h.estado === 'activo' ? 'esterilizacion' : h.estado === 'esterilizacion' ? 'descanso' : 'activo';
     const actualizado = { ...h, estado: nextEstado };
     setHigienistas((prev) => prev.map((item) => (item.id === h.id ? actualizado : item)));
-    await ApiClient.guardarHigienista(actualizado);
+    await withD1Loading('Actualizando estado en D1...', `Cambiando estado de ${h.nombres}`, () =>
+      ApiClient.guardarHigienista(actualizado)
+    );
     showToast(`🔄 Estado de ${h.nombres}: ${nextEstado.toUpperCase()}`);
   };
 
@@ -1446,13 +1479,18 @@ export const ControlDataView: React.FC = () => {
 
     if (editPacId) {
       setPacientes((prev) => prev.map((item) => (item.id === editPacId ? nuevo : item)));
-      showToast(`✅ Paciente ${nuevo.nombres} actualizado en el Padrón.`);
     } else {
       setPacientes((prev) => [nuevo, ...prev]);
-      showToast(`👤 Paciente ${nuevo.nombres} incorporado al Padrón.`);
     }
 
-    await ApiClient.guardarPaciente(nuevo);
+    await withD1Loading('Guardando paciente en D1...', 'Actualizando padrón clínico en Cloudflare', () =>
+      ApiClient.guardarPaciente(nuevo)
+    );
+    showToast(
+      editPacId
+        ? `✅ Paciente ${nuevo.nombres} actualizado en el Padrón.`
+        : `👤 Paciente ${nuevo.nombres} incorporado al Padrón.`
+    );
     limpiarFormPaciente();
     setShowPacForm(false);
   };
@@ -1463,7 +1501,9 @@ export const ControlDataView: React.FC = () => {
       limpiarFormPaciente();
       setShowPacForm(false);
     }
-    await ApiClient.eliminarPaciente(id);
+    await withD1Loading('Eliminando paciente de D1...', 'Actualizando padrón clínico', () =>
+      ApiClient.eliminarPaciente(id)
+    );
     showToast(`🗑️ Paciente ${nombre} eliminado del Padrón.`);
   };
 
@@ -1649,13 +1689,18 @@ export const ControlDataView: React.FC = () => {
 
     if (editTratId) {
       setTratamientos((prev) => prev.map((t) => (t.id === editTratId ? item : t)));
-      showToast(`✅ Tratamiento "${item.nombre}" confirmado ($${item.costoUsd} USD).`);
     } else {
       setTratamientos((prev) => [item, ...prev]);
-      showToast(`📋 Nuevo tratamiento "${item.nombre}" confirmado en catálogo.`);
     }
 
-    await ApiClient.guardarTratamiento(item);
+    await withD1Loading('Guardando tratamiento en D1...', 'Actualizando arancel clínico', () =>
+      ApiClient.guardarTratamiento(item)
+    );
+    showToast(
+      editTratId
+        ? `✅ Tratamiento "${item.nombre}" confirmado ($${item.costoUsd} USD).`
+        : `📋 Nuevo tratamiento "${item.nombre}" confirmado en catálogo.`
+    );
     limpiarFormTratamiento();
     setShowTratForm(false);
   };
@@ -1666,14 +1711,18 @@ export const ControlDataView: React.FC = () => {
       limpiarFormTratamiento();
       setShowTratForm(false);
     }
-    await ApiClient.eliminarTratamiento(id);
+    await withD1Loading('Eliminando tratamiento de D1...', 'Actualizando arancel clínico', () =>
+      ApiClient.eliminarTratamiento(id)
+    );
     showToast(`🗑️ Tratamiento "${nombre}" eliminado del arancel.`);
   };
 
   const handleToggleTratamientoActivo = async (t: TratamientoItem) => {
     const actualizado = { ...t, activo: !t.activo };
     setTratamientos((prev) => prev.map((item) => (item.id === t.id ? actualizado : item)));
-    await ApiClient.guardarTratamiento(actualizado);
+    await withD1Loading('Actualizando tratamiento en D1...', `Cambiando estado de "${t.nombre}"`, () =>
+      ApiClient.guardarTratamiento(actualizado)
+    );
     showToast(
       `🔄 Estado de "${t.nombre}": ${actualizado.activo ? 'Activo en Caja' : 'Pausado'}`
     );
@@ -1772,13 +1821,18 @@ export const ControlDataView: React.FC = () => {
 
     if (editMedId) {
       setCondicionesMedicas((prev) => prev.map((c) => (c.id === editMedId ? nuevo : c)));
-      showToast(`✅ Condición médica "${nuevo.nombre}" confirmada y actualizada.`);
     } else {
       setCondicionesMedicas((prev) => [nuevo, ...prev]);
-      showToast(`🩺 Condición médica "${nuevo.nombre}" registrada para caracterización.`);
     }
 
-    await ApiClient.guardarCondicionMedica(nuevo);
+    await withD1Loading('Guardando condición médica en D1...', 'Actualizando catálogo clínico', () =>
+      ApiClient.guardarCondicionMedica(nuevo)
+    );
+    showToast(
+      editMedId
+        ? `✅ Condición médica "${nuevo.nombre}" confirmada y actualizada.`
+        : `🩺 Condición médica "${nuevo.nombre}" registrada para caracterización.`
+    );
     limpiarFormCondicionMedica();
     setShowMedForm(false);
   };
@@ -1789,14 +1843,18 @@ export const ControlDataView: React.FC = () => {
       limpiarFormCondicionMedica();
       setShowMedForm(false);
     }
-    await ApiClient.eliminarCondicionMedica(id);
+    await withD1Loading('Eliminando condición médica de D1...', 'Actualizando catálogo clínico', () =>
+      ApiClient.eliminarCondicionMedica(id)
+    );
     showToast(`🗑️ Condición médica "${nombre}" eliminada del catálogo.`);
   };
 
   const handleToggleCondicionActiva = async (item: CondicionMedicaItem) => {
     const actualizado = { ...item, activo: !item.activo };
     setCondicionesMedicas((prev) => prev.map((c) => (c.id === item.id ? actualizado : c)));
-    await ApiClient.guardarCondicionMedica(actualizado);
+    await withD1Loading('Actualizando condición en D1...', `Cambiando estado de "${item.nombre}"`, () =>
+      ApiClient.guardarCondicionMedica(actualizado)
+    );
     showToast(
       `🔄 Estado de "${item.nombre}": ${actualizado.activo ? 'Habilitada en Ficha' : 'Deshabilitada'}`
     );
@@ -7410,6 +7468,11 @@ export const ControlDataView: React.FC = () => {
           }
           setPhotoAdjustTarget(null);
         }}
+      />
+      <ToothLoadingOverlay
+        open={d1SavingOverlay.open}
+        title={d1SavingOverlay.title}
+        subtitle={d1SavingOverlay.subtitle}
       />
     </div>
   );

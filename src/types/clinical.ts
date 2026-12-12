@@ -185,6 +185,8 @@ export interface PagoItem {
   pacienteNombre?: string;
   pacienteCedula?: string;
   procedimiento?: string;
+  odontologoId?: string;
+  odontologoNombre?: string;
   sedeId?: SedeId;
   montoUsd: number;
   montoBs?: number;

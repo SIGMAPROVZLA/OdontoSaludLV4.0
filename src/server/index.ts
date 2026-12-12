@@ -2147,6 +2147,8 @@ app.post('/api/cobros/xpress', async (c) => {
     pacienteNombre,
     pacienteCedula,
     tratamiento,
+    odontologoId,
+    odontologoNombre,
     montoUsd,
     metodo,
     referencia,
@@ -2172,6 +2174,18 @@ app.post('/api/cobros/xpress', async (c) => {
   if (tratamientoClean.length < 2) {
     return c.json({ success: false, error: 'El tratamiento realizado es obligatorio' }, 400);
   }
+  const odontologoIdClean = typeof odontologoId === 'string' ? odontologoId.trim() : '';
+  if (!odontologoIdClean) {
+    return c.json({ success: false, error: 'Selecciona el odontólogo responsable del tratamiento' }, 400);
+  }
+  const docRow: any = await db
+    .prepare(`SELECT id, nombres FROM staff_odontologos WHERE id = ? LIMIT 1`)
+    .bind(odontologoIdClean)
+    .first();
+  const odontologoNombreClean =
+    (docRow?.nombres && String(docRow.nombres).trim()) ||
+    (typeof odontologoNombre === 'string' ? odontologoNombre.trim() : '') ||
+    odontologoIdClean;
 
   const montoNum = Number(montoUsd);
   if (!montoNum || isNaN(montoNum) || montoNum <= 0) {
@@ -2258,10 +2272,21 @@ app.post('/api/cobros/xpress', async (c) => {
       .prepare(
         `INSERT INTO presupuestos (
           id, codigo, paciente_id, sede_id, monto_total_usd, monto_abonado_usd,
-          tasa_bcv_referencia, procedimiento, estado
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pagado')`
+          tasa_bcv_referencia, procedimiento, odontologo_id, odontologo_nombre, estado
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pagado')`
       )
-      .bind(presupuestoId, presupuestoCodigo, pacienteId, sedeDestino, montoNum, montoNum, tasa, tratamientoClean),
+      .bind(
+        presupuestoId,
+        presupuestoCodigo,
+        pacienteId,
+        sedeDestino,
+        montoNum,
+        montoNum,
+        tasa,
+        tratamientoClean,
+        odontologoIdClean,
+        odontologoNombreClean
+      ),
     db
       .prepare(
         `INSERT INTO pagos (
@@ -2304,7 +2329,7 @@ app.post('/api/cobros/xpress', async (c) => {
     actor,
     sedeId: sedeDestino,
     entidadId: pagoId,
-    detalle: `Xpress ${pagoId} (${presupuestoCodigo}): ${nombreClean} (${cedulaRaw}) • ${tratamientoClean} • $${montoNum.toFixed(2)} USD [${metodo}]${ocrTag}`,
+    detalle: `Xpress ${pagoId} (${presupuestoCodigo}): ${nombreClean} (${cedulaRaw}) • ${tratamientoClean} • Dr(a). ${odontologoNombreClean} • $${montoNum.toFixed(2)} USD [${metodo}]${ocrTag}`,
     sha256Hash,
   });
 
@@ -2314,6 +2339,8 @@ app.post('/api/cobros/xpress', async (c) => {
     presupuestoId,
     presupuestoCodigo,
     pacienteId,
+    odontologoId: odontologoIdClean,
+    odontologoNombre: odontologoNombreClean,
     montoUsd: montoNum,
     montoBs,
     tasaBcv: tasa,
@@ -2351,6 +2378,8 @@ app.get('/api/pagos', async (c) => {
       pg.fecha_pago,
       pr.codigo as presupuesto_codigo,
       pr.procedimiento,
+      pr.odontologo_id,
+      pr.odontologo_nombre,
       pr.sede_id,
       TRIM(pac.nombres || ' ' || COALESCE(pac.apellidos, '')) as paciente_nombre,
       pac.cedula as paciente_cedula
@@ -2375,6 +2404,8 @@ app.get('/api/pagos', async (c) => {
     pacienteNombre: row.paciente_nombre || 'Paciente',
     pacienteCedula: row.paciente_cedula || '',
     procedimiento: row.procedimiento || 'Tratamiento Odontológico',
+    odontologoId: row.odontologo_id || undefined,
+    odontologoNombre: row.odontologo_nombre || undefined,
     sedeId: row.sede_id || 'victoria',
     montoUsd: Number(row.monto_usd || 0),
     montoBs: Number(row.monto_bs || 0),
@@ -3021,6 +3052,8 @@ async function _initControlDataTablesInternal(db: D1Database) {
 
   // Migraciones defensivas de presupuestos y pagos
   try { await db.prepare("ALTER TABLE presupuestos ADD COLUMN procedimiento TEXT DEFAULT 'Tratamiento Odontológico General'").run(); } catch (_) {}
+  try { await db.prepare("ALTER TABLE presupuestos ADD COLUMN odontologo_id TEXT").run(); } catch (_) {}
+  try { await db.prepare("ALTER TABLE presupuestos ADD COLUMN odontologo_nombre TEXT").run(); } catch (_) {}
   try { await db.prepare("ALTER TABLE pagos ADD COLUMN tasa_bcv REAL").run(); } catch (_) {}
   try { await db.prepare("ALTER TABLE pagos ADD COLUMN tipo_pago TEXT DEFAULT 'completo'").run(); } catch (_) {}
   try { await db.prepare("ALTER TABLE pagos ADD COLUMN foto_comprobante_data TEXT").run(); } catch (_) {}
