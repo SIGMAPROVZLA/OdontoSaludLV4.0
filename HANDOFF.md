@@ -8,8 +8,9 @@
 
 ## 1. Objetivo Actual y Qué Quedó Completado/Verificado
 
-### A. Cobros en Recepción, KPIs Neón, Gráfico Semicircular & Binance (`BillingView.tsx`, `clinical.ts`)
-- **Cobranza Xpress:** Agregado selector obligatorio **Odontólogo** desde `#Data`; retirados subtítulo y badge silencioso; agregado método **Binance Pay**.
+### A. Cobros en Recepción, Vista Cajero, KPIs Neón, Gráfico Semicircular & Binance (`BillingView.tsx`, `sedeLocation.ts`, `clinical.ts`)
+- **Cobranza + Xpress:** Tarjeta renombrada a **`Cobranza`** con switch compacto **`Xpress`** en esquina superior derecha, selector obligatorio **Odontólogo** desde `#Data`, método **Binance Pay** y píldoras **Box Hoy / Reservas / Saldos** en 1 sola línea.
+- **Detección Silenciosa GPS / WiFi-IP & Vista Cajero:** [`sedeLocation.ts`](src/utils/sedeLocation.ts) + `GET /api/public/sede-ubicacion` detectan **La Victoria** / **Colonia Tovar** sin badge intrusivo y lo persisten en D1 (`ubicacion_sede`, `ubicacion_metodo`). Rol `recepcion` opera en **Vista Cajero** (1 día + sede detectada); `superadmin`/`directora_clinica` tienen selector sutil **`Vista Cajero`** en la línea de `BCV`.
 - **Tarjeta Hero KPI (`#cobros`):**
   - Línea 1: Sedes (`La Victoria` | `Colonia Tovar` | `Ambas Sedes`) en una sola fila responsiva.
   - Línea 2: Pestañas `Hoy` | `Semana` | `Mes` + botón `BCV: ... Bs/$` en la misma fila.
