@@ -57,7 +57,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({ onNavigateTab })
         <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="flex items-center gap-3.5">
             <div className="w-13 h-13 rounded-2xl bg-primary/40 border border-primary text-white flex items-center justify-center shadow-md shrink-0">
-              <span className="material-symbols-outlined text-[28px] text-emerald-400">admin_panel_settings</span>
+              <span className="material-symbols-outlined text-[28px] text-vibrant-cyan">admin_panel_settings</span>
             </div>
             <div>
               <div className="flex items-center gap-2 flex-wrap">
@@ -204,7 +204,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({ onNavigateTab })
                 : 'text-secondary hover:text-dental-deep-navy hover:bg-surface-subtle-ice'
             }`}
           >
-            <span className="material-symbols-outlined text-[17px] text-emerald-400">shield_person</span>
+            <span className={`material-symbols-outlined text-[17px] ${subTab === 'usuarios_auth' ? 'text-vibrant-cyan' : 'text-primary'}`}>shield_person</span>
             <span>Autenticación de Usuarios & RBAC</span>
           </button>
 
@@ -217,7 +217,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({ onNavigateTab })
                 : 'text-secondary hover:text-dental-deep-navy hover:bg-surface-subtle-ice'
             }`}
           >
-            <span className="material-symbols-outlined text-[17px] text-emerald-400">palette</span>
+            <span className={`material-symbols-outlined text-[17px] ${subTab === 'paletas' ? 'text-vibrant-cyan' : 'text-primary'}`}>palette</span>
             <span>Motor Dinámico de Paletas Corporativas</span>
           </button>
 
@@ -230,7 +230,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({ onNavigateTab })
                 : 'text-secondary hover:text-dental-deep-navy hover:bg-surface-subtle-ice'
             }`}
           >
-            <span className="material-symbols-outlined text-[17px] text-emerald-400">query_stats</span>
+            <span className={`material-symbols-outlined text-[17px] ${subTab === 'motion_apis' ? 'text-vibrant-cyan' : 'text-primary'}`}>query_stats</span>
             <span>Motion Graphics de APIs & Diagrama</span>
           </button>
 

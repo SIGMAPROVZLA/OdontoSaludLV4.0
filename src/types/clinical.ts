@@ -151,6 +151,7 @@ export type MetodoPago =
   | 'efectivo_bs'
   | 'punto_venta'
   | 'transferencia'
+  | 'binance'
   | 'divisas_efectivo'
   | 'zelle';
 
@@ -417,7 +418,13 @@ export type CorporatePaletteId =
   | 'palette-14-luxury-plum'
   | 'palette-13-deep-teal'
   | 'palette-12-trust-navy'
-  | 'palette-15-enterprise-navy';
+  | 'palette-15-enterprise-navy'
+  | 'palette-60-dental-practice'
+  | 'palette-58-medical-clinic'
+  | 'palette-182-patient-portal'
+  | 'palette-22-wellness-lavender'
+  | 'palette-38-luxury-navy-gold'
+  | 'palette-06-executive-slate';
 
 export interface CorporatePaletteConfig {
   id: CorporatePaletteId;

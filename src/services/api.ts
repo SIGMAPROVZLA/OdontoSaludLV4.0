@@ -720,6 +720,46 @@ export class ApiClient {
     }
   }
 
+  static async editarPago(
+    id: string,
+    datos: { montoUsd: number; tasaBcv: number; metodo: string; referencia?: string }
+  ): Promise<{ success: boolean; error?: string }> {
+    try {
+      const res = await fetch(`${API_BASE_URL}/pagos/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        headers: this.getHeaders(),
+        body: JSON.stringify(datos),
+      });
+      const data: any = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.success) {
+        return { success: false, error: data?.error || 'Permiso requerido (SuperAdmin) o error al editar cobro.' };
+      }
+      this.invalidateControlDataCache();
+      this.invalidatePulseCache();
+      return { success: true };
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'Error de conexión con el servidor' };
+    }
+  }
+
+  static async eliminarPago(id: string): Promise<{ success: boolean; error?: string }> {
+    try {
+      const res = await fetch(`${API_BASE_URL}/pagos/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        headers: this.getHeaders(),
+      });
+      const data: any = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.success) {
+        return { success: false, error: data?.error || 'Permiso requerido (SuperAdmin) o error al eliminar cobro.' };
+      }
+      this.invalidateControlDataCache();
+      this.invalidatePulseCache();
+      return { success: true };
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'Error de conexión con el servidor' };
+    }
+  }
+
   static async getCierresDiarios(sedeId?: string): Promise<CierreDiarioItem[]> {
     try {
       const url = sedeId ? `${API_BASE_URL}/cierres-diarios?sedeId=${sedeId}` : `${API_BASE_URL}/cierres-diarios`;

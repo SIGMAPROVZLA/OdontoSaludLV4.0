@@ -673,6 +673,14 @@ export const ControlDataView: React.FC = () => {
   const [cobrosD1, setCobrosD1] = useState<PagoItem[]>([]);
   const [isLoadingCobrosD1, setIsLoadingCobrosD1] = useState(false);
   const [detailedTableOpen, setDetailedTableOpen] = useState(false);
+  const [cobroEditando, setCobroEditando] = useState<{
+    id: string;
+    pacienteNombre: string;
+    montoUsd: string;
+    tasaBcv: string;
+    metodo: string;
+    referencia: string;
+  } | null>(null);
 
   const cargarCobrosD1 = async () => {
     setIsLoadingCobrosD1(true);
@@ -2137,7 +2145,7 @@ export const ControlDataView: React.FC = () => {
       case 'cobros':
         return {
           title: 'Cobros & Transacciones Registradas en D1',
-          headers: ['Recibo', 'Fecha', 'Paciente', 'Cédula', 'Tratamiento', 'Odontólogo', 'Método', 'Ref.', 'Monto USD', 'Monto Bs'],
+          headers: ['Recibo', 'Fecha', 'Paciente', 'Cédula', 'Tratamiento', 'Odontólogo', 'Método', 'Ref.', 'Monto USD', 'Monto Bs', 'Tasa BCV'],
           rows: cobrosD1.map((p) => ({
             id: p.id,
             cells: [
@@ -2151,6 +2159,7 @@ export const ControlDataView: React.FC = () => {
               p.referencia || '—',
               `$${Number(p.montoUsd || 0).toFixed(2)}`,
               `${Number(p.montoBs || 0).toFixed(2)}`,
+              `${Number(p.tasaBcv || tasaBcv).toFixed(2)} Bs/$`,
             ],
             raw: p,
           })),
@@ -2286,6 +2295,16 @@ export const ControlDataView: React.FC = () => {
       handleEditarTratamiento(raw);
     } else if (activeTab === 'condiciones') {
       handleEditarCondicionMedica(raw);
+    } else if (activeTab === 'cobros') {
+      setCobroEditando({
+        id: raw.id,
+        pacienteNombre: raw.pacienteNombre || 'Paciente',
+        montoUsd: String(Number(raw.montoUsd || 0)),
+        tasaBcv: String(Number(raw.tasaBcv || tasaBcv)),
+        metodo: raw.metodo || 'pago_movil',
+        referencia: raw.referencia || '',
+      });
+      return;
     } else {
       showToast('ℹ️ Este registro histórico es de solo auditoría D1 (inmutable).');
       return;
@@ -2311,7 +2330,21 @@ export const ControlDataView: React.FC = () => {
       showToast(`🗑️ Orden de laboratorio "${raw.tipoTrabajo}" eliminada.`);
       return;
     }
-    showToast('🔒 Por integridad contable, los registros D1 de cobros/cierres/sedes no se eliminan desde aquí.');
+    if (activeTab === 'cobros') {
+      if (!window.confirm(`¿Eliminar el cobro ${raw.id} ($${Number(raw.montoUsd || 0).toFixed(2)} USD)? Requiere permisos SuperAdmin.`)) return;
+      const res = await withD1Loading('Eliminando cobro en D1...', 'Sincronizando con vista Cobros', () =>
+        ApiClient.eliminarPago(raw.id)
+      );
+      if (!res.success) {
+        showToast(`⚠️ ${res.error}`);
+        return;
+      }
+      await cargarCobrosD1();
+      window.dispatchEvent(new CustomEvent('odontosalud_pagos_updated'));
+      showToast(`🗑️ Cobro ${raw.id} eliminado en D1 y sincronizado.`);
+      return;
+    }
+    showToast('🔒 Por integridad contable, los registros D1 de cierres/sedes no se eliminan desde aquí.');
   };
 
   return (
@@ -7926,6 +7959,112 @@ export const ControlDataView: React.FC = () => {
           setPhotoAdjustTarget(null);
         }}
       />
+      {cobroEditando && (
+        <div className="fixed inset-0 z-50 bg-dental-deep-navy/70 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in duration-200">
+          <div className="bg-surface-clean-white w-full max-w-md rounded-3xl p-5 shadow-2xl border border-border-subtle flex flex-col gap-3">
+            <div className="flex items-center justify-between border-b border-border-subtle pb-2.5">
+              <div>
+                <span className="text-[10px] font-black uppercase tracking-wider text-primary">Edición SuperAdmin D1</span>
+                <h3 className="font-display font-black text-base text-dental-deep-navy">
+                  Editar Cobro {cobroEditando.id}
+                </h3>
+                <p className="text-xs text-secondary">{cobroEditando.pacienteNombre}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCobroEditando(null)}
+                className="p-1.5 rounded-xl hover:bg-surface-subtle-ice text-secondary cursor-pointer"
+              >
+                <span className="material-symbols-outlined text-[18px]">close</span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5 text-xs">
+              <div className="flex flex-col gap-1">
+                <label className="font-bold text-dental-deep-navy">Monto USD</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0.01"
+                  value={cobroEditando.montoUsd}
+                  onChange={(e) => setCobroEditando({ ...cobroEditando, montoUsd: e.target.value })}
+                  className="h-10 px-3 rounded-xl border border-border-subtle bg-surface-subtle-ice font-bold"
+                />
+              </div>
+              <div className="flex flex-col gap-1">
+                <label className="font-bold text-dental-deep-navy">Tasa BCV (Bs/$)</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="1"
+                  value={cobroEditando.tasaBcv}
+                  onChange={(e) => setCobroEditando({ ...cobroEditando, tasaBcv: e.target.value })}
+                  className="h-10 px-3 rounded-xl border border-border-subtle bg-surface-subtle-ice font-bold"
+                />
+              </div>
+              <div className="flex flex-col gap-1">
+                <label className="font-bold text-dental-deep-navy">Método</label>
+                <select
+                  value={cobroEditando.metodo}
+                  onChange={(e) => setCobroEditando({ ...cobroEditando, metodo: e.target.value })}
+                  className="h-10 px-3 rounded-xl border border-border-subtle bg-surface-subtle-ice font-bold"
+                >
+                  <option value="pago_movil">Pago Móvil</option>
+                  <option value="efectivo_usd">Efectivo USD</option>
+                  <option value="efectivo_bs">Efectivo Bolívares</option>
+                  <option value="punto_venta">Punto de Venta</option>
+                  <option value="transferencia">Transferencia</option>
+                  <option value="binance">Binance Pay</option>
+                </select>
+              </div>
+              <div className="flex flex-col gap-1">
+                <label className="font-bold text-dental-deep-navy">Referencia</label>
+                <input
+                  type="text"
+                  value={cobroEditando.referencia}
+                  onChange={(e) => setCobroEditando({ ...cobroEditando, referencia: e.target.value })}
+                  className="h-10 px-3 rounded-xl border border-border-subtle bg-surface-subtle-ice font-mono font-bold"
+                />
+              </div>
+            </div>
+
+            <div className="flex gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setCobroEditando(null)}
+                className="flex-1 py-2.5 rounded-xl border border-border-subtle text-xs font-bold text-dental-deep-navy cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const res = await withD1Loading('Actualizando cobro en D1...', 'Sincronizando con vista Cobros', () =>
+                    ApiClient.editarPago(cobroEditando.id, {
+                      montoUsd: Number(cobroEditando.montoUsd),
+                      tasaBcv: Number(cobroEditando.tasaBcv),
+                      metodo: cobroEditando.metodo,
+                      referencia: cobroEditando.referencia,
+                    })
+                  );
+                  if (!res.success) {
+                    showToast(`⚠️ ${res.error}`);
+                    return;
+                  }
+                  setCobroEditando(null);
+                  await cargarCobrosD1();
+                  window.dispatchEvent(new CustomEvent('odontosalud_pagos_updated'));
+                  showToast(`✅ Cobro ${cobroEditando.id} actualizado en D1 y reflejado en Cobros.`);
+                }}
+                className="flex-1 py-2.5 rounded-xl bg-primary text-white text-xs font-extrabold cursor-pointer"
+              >
+                Guardar Cambios
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       <ToothLoadingOverlay
         open={d1SavingOverlay.open}
         title={d1SavingOverlay.title}

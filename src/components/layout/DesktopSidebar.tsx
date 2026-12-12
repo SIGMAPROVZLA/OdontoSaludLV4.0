@@ -142,21 +142,21 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({ activeTab, onTab
               expandedInTablet ? 'justify-between px-3.5' : 'justify-center xl:justify-between px-2 xl:px-3.5'
             } py-2.5 rounded-xl text-xs font-semibold transition-all active:scale-95 cursor-pointer ${
               activeTab === 'superadmin'
-                ? 'bg-emerald-700 text-white shadow-[0_4px_16px_rgba(16,185,129,0.4)] border border-emerald-400/40'
+                ? 'bg-primary text-white shadow-[0_4px_16px_rgba(var(--color-primary-rgb),0.4)] border border-vibrant-cyan/40'
               : 'text-secondary-fixed hover:bg-dental-ambient-bg hover:text-white'
           }`}
         >
           <div className="flex items-center gap-3 min-w-0">
             <span
               className={`material-symbols-outlined text-[20px] shrink-0 ${
-                activeTab === 'superadmin' ? 'text-emerald-300' : 'text-emerald-400'
+                activeTab === 'superadmin' ? 'text-white' : 'text-vibrant-cyan'
               }`}
             >
               shield_lock
             </span>
             <span className={`truncate ${labelVisibility}`}>SuperAdmin & Edge</span>
           </div>
-          <span className={`px-1.5 py-0.5 rounded-full text-[9px] font-extrabold uppercase bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 ${labelVisibility}`}>
+          <span className={`px-1.5 py-0.5 rounded-full text-[9px] font-extrabold uppercase bg-primary/25 text-vibrant-cyan border border-vibrant-cyan/30 ${labelVisibility}`}>
             Live
           </span>
         </button>

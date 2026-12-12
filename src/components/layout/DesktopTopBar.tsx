@@ -80,7 +80,7 @@ export const DesktopTopBar: React.FC<DesktopTopBarProps> = ({ onNavigateTab }) =
 
   return (
     <header
-      className={`sticky top-0 h-16 bg-surface-clean-white border-b border-border-subtle px-4 xl:px-6 flex items-center justify-between gap-3 shrink-0 shadow-[0_2px_12px_rgba(23,18,29,0.05)] z-30 transition-all duration-300 ease-in-out ${
+      className={`sticky top-0 h-16 bg-surface-clean-white/85 backdrop-blur-xl border-b border-border-subtle/80 px-4 xl:px-6 flex items-center justify-between gap-3 shrink-0 shadow-[0_4px_24px_rgba(var(--palette-obsidian-rgb),0.06)] z-30 transition-all duration-300 ease-in-out ${
         isVisible ? 'translate-y-0 opacity-100 pointer-events-auto' : '-translate-y-full opacity-0 pointer-events-none'
       }`}
     >
@@ -114,10 +114,10 @@ export const DesktopTopBar: React.FC<DesktopTopBarProps> = ({ onNavigateTab }) =
         <button
           type="button"
           onClick={() => onNavigateTab('superadmin')}
-          className="inline-flex items-center gap-1.5 px-2.5 xl:px-3 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 text-emerald-900 text-xs font-bold transition-all active:scale-95 shadow-xs whitespace-nowrap shrink-0 cursor-pointer"
+          className="inline-flex items-center gap-1.5 px-2.5 xl:px-3 py-2 rounded-xl bg-primary/10 hover:bg-primary/20 border border-primary/30 text-dental-deep-navy text-xs font-bold transition-all active:scale-95 shadow-xs whitespace-nowrap shrink-0 cursor-pointer"
           title="Abrir Vista Independiente de SuperAdmin, Telemetría Edge & Motion Graphics"
         >
-          <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shrink-0" />
+          <span className="w-2 h-2 rounded-full bg-primary animate-pulse shrink-0" />
           <span className="material-symbols-outlined text-[16px] text-emerald-700">shield_lock</span>
           <span className="hidden xl:inline">SuperAdmin Edge</span>
           <span className="xl:hidden">Edge</span>

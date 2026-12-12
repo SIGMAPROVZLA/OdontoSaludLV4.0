@@ -2424,6 +2424,128 @@ app.get('/api/pagos', async (c) => {
   return c.json(mapped);
 });
 
+// Edición de Pago en D1 (Exclusivo SuperAdmin desde #Data)
+app.patch('/api/pagos/:id', async (c) => {
+  const denied = requireRoles(c, ['superadmin']);
+  if (denied) return denied;
+  const db = c.env.DB;
+  await ensureControlDataTables(db);
+  const { id } = c.req.param();
+
+  const existing: any = await db.prepare(`SELECT * FROM pagos WHERE id = ?`).bind(id).first();
+  if (!existing) {
+    return c.json({ success: false, error: 'Pago no encontrado en D1' }, 404);
+  }
+
+  let body: any = {};
+  try {
+    body = await c.req.json();
+  } catch {
+    return c.json({ success: false, error: 'JSON inválido' }, 400);
+  }
+
+  const montoUsd = body.montoUsd !== undefined ? Number(body.montoUsd) : Number(existing.monto_usd);
+  const tasaBcv = body.tasaBcv !== undefined ? Number(body.tasaBcv) : Number(existing.tasa_bcv || 0);
+  const metodo = typeof body.metodo === 'string' && body.metodo.trim() ? body.metodo.trim() : existing.metodo;
+  const referencia = body.referencia !== undefined ? String(body.referencia || '').trim() : existing.referencia;
+
+  if (!montoUsd || isNaN(montoUsd) || montoUsd <= 0) {
+    return c.json({ success: false, error: 'El monto en USD debe ser mayor a 0' }, 400);
+  }
+  const tasaFinal = tasaBcv > 0 ? tasaBcv : Number(existing.tasa_bcv || 1);
+  const montoBs = Number((montoUsd * tasaFinal).toFixed(2));
+
+  await db
+    .prepare(
+      `UPDATE pagos SET monto_usd = ?, monto_bs = ?, tasa_bcv = ?, metodo = ?, referencia = ? WHERE id = ?`
+    )
+    .bind(montoUsd, montoBs, tasaFinal, metodo, referencia, id)
+    .run();
+
+  if (existing.presupuesto_id) {
+    const sumRow: any = await db
+      .prepare(`SELECT COALESCE(SUM(monto_usd), 0) as total FROM pagos WHERE presupuesto_id = ?`)
+      .bind(existing.presupuesto_id)
+      .first();
+    const prRow: any = await db
+      .prepare(`SELECT monto_total_usd, codigo FROM presupuestos WHERE id = ?`)
+      .bind(existing.presupuesto_id)
+      .first();
+    if (prRow) {
+      const nuevoAbonado = Number(sumRow?.total || 0);
+      const totalPre = String(prRow.codigo || '').startsWith('XPR-') ? montoUsd : Number(prRow.monto_total_usd || 0);
+      const nuevoEstado = nuevoAbonado >= totalPre ? 'pagado' : nuevoAbonado > 0 ? 'aprobado_parcial' : 'en_espera';
+      await db
+        .prepare(`UPDATE presupuestos SET monto_total_usd = ?, monto_abonado_usd = ?, estado = ? WHERE id = ?`)
+        .bind(totalPre, nuevoAbonado, nuevoEstado, existing.presupuesto_id)
+        .run();
+    }
+  }
+
+  await registrarAuditoria(db, {
+    modulo: 'cobros',
+    accion: 'PAGO_EDITADO_SUPERADMIN',
+    actor: c.get('authUser')?.nombres || 'SuperAdmin',
+    sedeId: c.get('sedeId'),
+    entidadId: id,
+    detalle: `SuperAdmin editó pago ${id}: $${montoUsd.toFixed(2)} USD • Tasa ${tasaFinal.toFixed(2)} Bs/$ • ${metodo} (Ref: ${referencia || 'N/A'})`,
+  });
+
+  return c.json({ success: true, id, montoUsd, montoBs, tasaBcv: tasaFinal, metodo, referencia });
+});
+
+// Eliminación de Pago en D1 (Exclusivo SuperAdmin desde #Data)
+app.delete('/api/pagos/:id', async (c) => {
+  const denied = requireRoles(c, ['superadmin']);
+  if (denied) return denied;
+  const db = c.env.DB;
+  await ensureControlDataTables(db);
+  const { id } = c.req.param();
+
+  const existing: any = await db.prepare(`SELECT * FROM pagos WHERE id = ?`).bind(id).first();
+  if (!existing) {
+    return c.json({ success: false, error: 'Pago no encontrado en D1' }, 404);
+  }
+
+  await db.prepare(`DELETE FROM pagos WHERE id = ?`).bind(id).run();
+
+  if (existing.presupuesto_id) {
+    const sumRow: any = await db
+      .prepare(`SELECT COALESCE(SUM(monto_usd), 0) as total, COUNT(*) as cnt FROM pagos WHERE presupuesto_id = ?`)
+      .bind(existing.presupuesto_id)
+      .first();
+    const prRow: any = await db
+      .prepare(`SELECT monto_total_usd, codigo FROM presupuestos WHERE id = ?`)
+      .bind(existing.presupuesto_id)
+      .first();
+    if (prRow) {
+      const cnt = Number(sumRow?.cnt || 0);
+      if (cnt === 0 && String(prRow.codigo || '').startsWith('XPR-')) {
+        await db.prepare(`DELETE FROM presupuestos WHERE id = ?`).bind(existing.presupuesto_id).run();
+      } else {
+        const nuevoAbonado = Number(sumRow?.total || 0);
+        const totalPre = Number(prRow.monto_total_usd || 0);
+        const nuevoEstado = nuevoAbonado >= totalPre ? 'pagado' : nuevoAbonado > 0 ? 'aprobado_parcial' : 'en_espera';
+        await db
+          .prepare(`UPDATE presupuestos SET monto_abonado_usd = ?, estado = ? WHERE id = ?`)
+          .bind(nuevoAbonado, nuevoEstado, existing.presupuesto_id)
+          .run();
+      }
+    }
+  }
+
+  await registrarAuditoria(db, {
+    modulo: 'cobros',
+    accion: 'PAGO_ELIMINADO_SUPERADMIN',
+    actor: c.get('authUser')?.nombres || 'SuperAdmin',
+    sedeId: c.get('sedeId'),
+    entidadId: id,
+    detalle: `SuperAdmin eliminó pago ${id} ($${Number(existing.monto_usd || 0).toFixed(2)} USD)`,
+  });
+
+  return c.json({ success: true, id });
+});
+
 // Endpoints de Cierres Diarios de Caja en Cloudflare D1
 app.get('/api/cierres-diarios', async (c) => {
   const db = c.env.DB;

@@ -17,6 +17,24 @@ import { BoxProductivityDashboard } from '../dashboard/BoxProductivityDashboard'
 import { ToothLoadingOverlay } from '../booking/ToothLoadingOverlay';
 import { getFechaHoyVenezuelaIso } from '../../utils/dateNormalization';
 
+const useAnimatedNumber = (target: number, duration = 650) => {
+  const [display, setDisplay] = useState(0);
+  useEffect(() => {
+    let raf = 0;
+    const startVal = 0;
+    const startTime = performance.now();
+    const step = (now: number) => {
+      const progress = Math.min(1, (now - startTime) / duration);
+      const eased = 1 - Math.pow(1 - progress, 3);
+      setDisplay(startVal + (target - startVal) * eased);
+      if (progress < 1) raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [target, duration]);
+  return display;
+};
+
 export const BillingView: React.FC = () => {
   const { sedeActiva, sedeId } = useSede();
   const { tasaBcv, tasaInfo, isRefreshing, actualizarTasaEnLinea } = useTasaCambio();
@@ -174,7 +192,10 @@ export const BillingView: React.FC = () => {
         .filter((p) => p.metodo === 'efectivo_usd' || (p.metodo as string) === 'divisas_efectivo')
         .reduce((acc, p) => acc + Number(p.montoUsd || 0), 0);
       const digitalUsd = Math.max(0, totalUsd - efectivoUsd);
-      return { totalUsd, totalBs, victoriaUsd, tovarUsd, efectivoUsd, digitalUsd, count: lista.length };
+      const digitalBs = lista
+        .filter((p) => p.metodo !== 'efectivo_usd' && (p.metodo as string) !== 'divisas_efectivo')
+        .reduce((acc, p) => acc + Number(p.montoBs || Number(p.montoUsd || 0) * (p.tasaBcv || tasaBcv)), 0);
+      return { totalUsd, totalBs, victoriaUsd, tovarUsd, efectivoUsd, digitalUsd, digitalBs, count: lista.length };
     };
 
     const pagosHoy = pagosRealizados.filter((p) => toCaracasYmd(p.selladoUtc || p.fechaPago) === hoyYmd);
@@ -231,24 +252,62 @@ export const BillingView: React.FC = () => {
       { id: 'efectivo_bs', label: 'Efectivo Bs', color: '#fbbf24' },
       { id: 'punto_venta', label: 'Punto Venta', color: '#818cf8' },
       { id: 'transferencia', label: 'Transferencia', color: '#f472b6' },
+      { id: 'binance', label: 'Binance', color: '#f59e0b' },
     ];
 
-    const totalMetodosBase = activoLista.reduce((acc, p) => acc + Number(p.montoUsd || 0), 0);
-    const slices = metodosConfig
-      .map((m) => {
-        const sum = activoLista
-          .filter((p) => {
-            if (m.id === 'efectivo_usd') return p.metodo === 'efectivo_usd' || (p.metodo as string) === 'divisas_efectivo';
-            return p.metodo === m.id;
+    const previoLista =
+      periodoFinanciero === 'hoy' ? pagosAyer : periodoFinanciero === 'semana' ? pagosSemanaAnt : pagosMesAnt;
+
+    const formatCorta = (ymd: string) =>
+      new Date(`${ymd}T12:00:00Z`).toLocaleDateString('es-VE', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+        timeZone: 'UTC',
+      });
+    const hoyConDia = new Date(`${hoyYmd}T12:00:00Z`).toLocaleDateString('es-VE', {
+      weekday: 'short',
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      timeZone: 'UTC',
+    });
+    const mesNombre = new Date(`${hoyYmd}T12:00:00Z`).toLocaleDateString('es-VE', {
+      month: 'long',
+      year: 'numeric',
+      timeZone: 'UTC',
+    });
+    const periodoEtiqueta =
+      periodoFinanciero === 'hoy'
+        ? hoyConDia
+        : periodoFinanciero === 'semana'
+          ? `Del ${formatCorta(inicioSemanaYmd)} al ${formatCorta(hoyYmd)}`
+          : `${mesNombre.charAt(0).toUpperCase() + mesNombre.slice(1)} (01 al ${hoyYmd.slice(8, 10)})`;
+
+    const buildSlices = (lista: PagoItem[]) => {
+      const base = lista.reduce((acc, p) => acc + Number(p.montoUsd || 0), 0);
+      return {
+        base,
+        items: metodosConfig
+          .map((m) => {
+            const sum = lista
+              .filter((p) => {
+                if (m.id === 'efectivo_usd') return p.metodo === 'efectivo_usd' || (p.metodo as string) === 'divisas_efectivo';
+                return p.metodo === m.id;
+              })
+              .reduce((acc, p) => acc + Number(p.montoUsd || 0), 0);
+            return {
+              ...m,
+              usd: sum,
+              pct: base > 0 ? (sum / base) * 100 : 0,
+            };
           })
-          .reduce((acc, p) => acc + Number(p.montoUsd || 0), 0);
-        return {
-          ...m,
-          usd: sum,
-          pct: totalMetodosBase > 0 ? (sum / totalMetodosBase) * 100 : 0,
-        };
-      })
-      .filter((s) => s.usd > 0);
+          .filter((s) => s.usd > 0),
+      };
+    };
+
+    const { base: totalMetodosBase, items: slices } = buildSlices(activoLista);
+    const { base: totalPrevioMetodosBase, items: previoSlices } = buildSlices(previoLista);
 
     // Serie de últimos 7 días para el Balance Financiero en función del tiempo
     const serie7Dias = Array.from({ length: 7 }, (_, idx) => {
@@ -279,7 +338,14 @@ export const BillingView: React.FC = () => {
         periodoFinanciero === 'hoy' && resumenCobros.digitalUsd > activoRaw.digitalUsd
           ? resumenCobros.digitalUsd
           : activoRaw.digitalUsd,
+      digitalBs:
+        periodoFinanciero === 'hoy' && resumenCobros.digitalUsd > activoRaw.digitalUsd
+          ? resumenCobros.digitalUsd * tasaBcv
+          : activoRaw.digitalBs,
       countActivo: activoRaw.count,
+      countPrevio: previoRaw.count,
+      totalPrevioUsd: previoRaw.totalUsd,
+      periodoEtiqueta,
       deltaActivo: calcDelta(totalActivoUsd, previoRaw.totalUsd),
       hoyStats,
       ayerStats,
@@ -291,19 +357,29 @@ export const BillingView: React.FC = () => {
       mesAntStats,
       deltaMes: calcDelta(mesStats.totalUsd, mesAntStats.totalUsd),
       slices,
+      previoSlices,
       totalMetodosBase,
+      totalPrevioMetodosBase,
       serie7Dias,
     };
   }, [pagosRealizados, periodoFinanciero, resumenCobros, tasaBcv]);
 
-  // Métodos de Pago disponibles (Zelle sustituido por Efectivo Bolívares)
+  // Métodos de Pago disponibles (incluye Binance Pay)
   const METODOS_PAGO: { id: MetodoPago; label: string; icon: string; esEfectivo?: boolean }[] = [
     { id: 'pago_movil', label: 'Pago Móvil', icon: 'smartphone' },
     { id: 'efectivo_usd', label: 'Efectivo USD', icon: 'payments', esEfectivo: true },
     { id: 'efectivo_bs', label: 'Efectivo Bolívares', icon: 'local_atm', esEfectivo: true },
     { id: 'punto_venta', label: 'Punto de Venta', icon: 'credit_card' },
     { id: 'transferencia', label: 'Transferencia', icon: 'account_balance' },
+    { id: 'binance', label: 'Binance Pay', icon: 'currency_bitcoin' },
   ];
+
+  const animEfectivoUsd = useAnimatedNumber(analiticaFinanciera.efectivoUsd);
+  const animDigitalUsd = useAnimatedNumber(analiticaFinanciera.digitalUsd);
+  const animDigitalBs = useAnimatedNumber(analiticaFinanciera.digitalBs);
+  const animPendientesUsd = useAnimatedNumber(resumenCobros.presupuestosPendientesUsd);
+  const animTotalActivoUsd = useAnimatedNumber(analiticaFinanciera.totalActivoUsd);
+  const animCountActivo = useAnimatedNumber(analiticaFinanciera.countActivo, 500);
 
   // Cargar Presupuestos y Métricas de Cobros desde D1
   const cargarPresupuestosYResumen = async (sedeFiltro = filtroSedeFinanciera) => {
@@ -381,6 +457,15 @@ export const BillingView: React.FC = () => {
       setIsLoadingPagos(false);
     }
   };
+
+  useEffect(() => {
+    const onPagosUpdated = () => {
+      cargarPresupuestosYResumen(filtroSedeFinanciera);
+      cargarPagosRealizados(filtroSedeFinanciera);
+    };
+    window.addEventListener('odontosalud_pagos_updated', onPagosUpdated);
+    return () => window.removeEventListener('odontosalud_pagos_updated', onPagosUpdated);
+  }, [filtroSedeFinanciera]);
 
   // Cargar datos de honorarios y odontólogos
   const cargarDatosHonorarios = async () => {
@@ -1076,29 +1161,30 @@ export const BillingView: React.FC = () => {
       )}
 
       {/* =========================================================================
-          TARJETA HERO KPI: SEDES, PERÍODO (HOY/SEMANA/MES), TORTA ANIMADA Y EVALUACIÓN
+          TARJETA HERO KPI: SEDES, PERÍODO + TASA, CIERRES Y SEMICÍRCULO COMPARATIVO
          ========================================================================= */}
       <div className="bg-dental-deep-navy rounded-2xl p-4 sm:p-5 text-surface-clean-white shadow-md relative overflow-hidden border border-primary">
-        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-2.5 text-xs">
-          {/* Selectores de Sede y Período (Hoy | Semana | Mes) */}
-          <div className="flex items-center gap-2 flex-wrap">
-            <div className="flex items-center flex-wrap gap-1 bg-white/10 backdrop-blur-xs p-1 rounded-xl border border-white/20 shadow-inner">
-              {(['victoria', 'tovar', 'ambas'] as const).map((s) => (
-                <button
-                  key={s}
-                  type="button"
-                  onClick={() => setFiltroSedeFinanciera(s)}
-                  className={`px-2.5 py-1 rounded-lg text-xs font-extrabold transition-all active:scale-95 cursor-pointer ${
-                    filtroSedeFinanciera === s
-                      ? 'bg-primary text-white shadow-sm ring-1 ring-white/30'
-                      : 'text-surface-container hover:text-white hover:bg-white/10'
-                  }`}
-                >
-                  {s === 'victoria' ? '📍 La Victoria' : s === 'tovar' ? '📍 Colonia Tovar' : '🌐 Ambas Sedes'}
-                </button>
-              ))}
-            </div>
+        <div className="flex flex-col gap-2.5 text-xs">
+          {/* Línea 1: Sedes en una sola línea ajustada y responsiva */}
+          <div className="grid grid-cols-3 gap-1 bg-white/10 backdrop-blur-xs p-1 rounded-xl border border-white/20 shadow-inner">
+            {(['victoria', 'tovar', 'ambas'] as const).map((s) => (
+              <button
+                key={s}
+                type="button"
+                onClick={() => setFiltroSedeFinanciera(s)}
+                className={`px-1.5 sm:px-3 py-1.5 rounded-lg text-[10.5px] sm:text-xs font-extrabold transition-all active:scale-95 cursor-pointer truncate text-center ${
+                  filtroSedeFinanciera === s
+                    ? 'bg-primary text-white shadow-sm ring-1 ring-white/30'
+                    : 'text-surface-container hover:text-white hover:bg-white/10'
+                }`}
+              >
+                {s === 'victoria' ? '📍 La Victoria' : s === 'tovar' ? '📍 Colonia Tovar' : '🌐 Ambas Sedes'}
+              </button>
+            ))}
+          </div>
 
+          {/* Línea 2: Pestañas Hoy | Semana | Mes + Tasa BCV en la misma línea */}
+          <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1 bg-white/10 backdrop-blur-xs p-1 rounded-xl border border-white/20 shadow-inner">
               {([
                 { id: 'hoy', label: 'Hoy' },
@@ -1109,9 +1195,9 @@ export const BillingView: React.FC = () => {
                   key={p.id}
                   type="button"
                   onClick={() => setPeriodoFinanciero(p.id)}
-                  className={`px-2.5 py-1 rounded-lg text-xs font-extrabold transition-all active:scale-95 cursor-pointer ${
+                  className={`px-2.5 sm:px-3 py-1 rounded-lg text-[11px] sm:text-xs font-extrabold transition-all active:scale-95 cursor-pointer ${
                     periodoFinanciero === p.id
-                      ? 'bg-emerald-500 text-white shadow-sm ring-1 ring-white/30'
+                      ? 'bg-primary text-white shadow-sm ring-1 ring-white/30'
                       : 'text-surface-container hover:text-white hover:bg-white/10'
                   }`}
                 >
@@ -1119,41 +1205,24 @@ export const BillingView: React.FC = () => {
                 </button>
               ))}
             </div>
-          </div>
 
-          <div className="flex items-center gap-2 self-start xl:self-auto flex-wrap">
-            {/* Botón de Cierre de Caja Diario */}
-            <button
-              type="button"
-              onClick={() => {
-                setCierreError(null);
-                setModalCierreDiario(true);
-              }}
-              className="inline-flex items-center gap-1.5 bg-emerald-500 hover:bg-emerald-600 text-white px-3 py-1 rounded-xl font-bold transition-all text-xs active:scale-95 shadow-xs border border-emerald-400/40 cursor-pointer"
-              title="Registrar Cierre Diario de Caja en D1"
-            >
-              <span className="material-symbols-outlined text-[15px]">lock_clock</span>
-              <span>Cierre de Caja</span>
-            </button>
-
-            {/* Consulta y Actualización en Línea de Tasa BCV */}
             <button
               type="button"
               onClick={() => actualizarTasaEnLinea(true)}
-              className="inline-flex items-center gap-1 bg-primary hover:bg-white hover:text-dental-deep-navy text-white px-2.5 py-1 rounded-xl font-bold transition-all text-xs active:scale-95 border border-border-subtle/30 cursor-pointer"
+              className="inline-flex items-center gap-1 bg-primary hover:bg-white hover:text-dental-deep-navy text-white px-2.5 py-1.5 rounded-xl font-bold transition-all text-[11px] sm:text-xs active:scale-95 border border-border-subtle/30 cursor-pointer shrink-0"
               title="Actualizar tasa oficial en vivo con el BCV"
             >
               <span className={`material-symbols-outlined text-[13px] ${isRefreshing ? 'animate-spin' : ''}`}>
                 sync
               </span>
-              <span>Tasa BCV: {Number(tasaBcv).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Bs/$</span>
+              <span>BCV: {Number(tasaBcv).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Bs/$</span>
             </button>
           </div>
         </div>
 
-        {/* Cuerpo KPI Reorganizado Responsivo: Izquierda (Totales + Evaluación) | Derecha (Gráfico de Torta Animado) */}
+        {/* Cuerpo KPI Reorganizado Responsivo: Izquierda (Totales + Fecha/Período + Ponderación) | Derecha (Semicírculo Superpuesto) */}
         <div className="mt-4 grid grid-cols-1 lg:grid-cols-12 gap-4 items-center">
-          {/* Columna Izquierda: Monto Principal + Evaluación Histórica + Desglose */}
+          {/* Columna Izquierda: Monto Principal + Fecha/Período + Ponderación de Sedes */}
           <div className="lg:col-span-7 flex flex-col gap-3">
             <div>
               <div className="flex flex-wrap items-center gap-2">
@@ -1197,74 +1266,170 @@ export const BillingView: React.FC = () => {
                 </span>
               </div>
 
-              <div className="flex flex-wrap items-baseline gap-2.5 mt-1">
-                <span className="font-display font-black text-3xl sm:text-4xl text-white tracking-tight">
-                  ${analiticaFinanciera.totalActivoUsd.toFixed(2)} USD
-                </span>
-                <span className="text-xs sm:text-sm text-surface-container font-semibold">
-                  ≈ {analiticaFinanciera.totalActivoBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Bs.
-                </span>
+              {/* Fecha o Período exacto en la línea siguiente */}
+              <div className="text-[11px] text-vibrant-cyan font-bold mt-0.5 flex items-center gap-1">
+                <span className="material-symbols-outlined text-[13px]">calendar_today</span>
+                <span>{analiticaFinanciera.periodoEtiqueta}</span>
+              </div>
+
+              <div className="mt-1.5 flex flex-col gap-0.5">
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="font-display font-black text-3xl sm:text-4xl text-white tracking-tight drop-shadow-[0_0_10px_rgba(255,255,255,0.22)]">
+                    ${animTotalActivoUsd.toFixed(2)} USD
+                  </span>
+                  <span className="font-display font-black text-3xl sm:text-4xl text-vibrant-cyan tracking-tight drop-shadow-[0_0_10px_rgba(34,211,238,0.45)] tabular-nums">
+                    {Math.round(animCountActivo)}
+                  </span>
+                </div>
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="text-xs sm:text-sm text-surface-container font-semibold">
+                    ≈ {analiticaFinanciera.totalActivoBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Bs.
+                  </span>
+                  <span className="text-xs sm:text-sm text-surface-container font-semibold">
+                    Pacientes
+                  </span>
+                </div>
               </div>
             </div>
 
-            {filtroSedeFinanciera === 'ambas' && (
-              <div className="p-2.5 rounded-xl bg-white/10 backdrop-blur-md border border-white/20 grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs animate-in fade-in">
-                <div className="flex items-center gap-2">
-                  <span className="w-2.5 h-2.5 rounded-full bg-vibrant-cyan shrink-0 animate-pulse" />
-                  <div>
-                    <span className="text-surface-container block text-[10px] uppercase font-bold">La Victoria</span>
-                    <span className="font-extrabold text-white text-sm">${analiticaFinanciera.victoriaUsd.toFixed(2)} USD</span>
+            {filtroSedeFinanciera === 'ambas' && (() => {
+              const sumSedes = analiticaFinanciera.victoriaUsd + analiticaFinanciera.tovarUsd;
+              const pctVictoria = sumSedes > 0 ? Math.round((analiticaFinanciera.victoriaUsd / sumSedes) * 100) : 50;
+              const pctTovar = sumSedes > 0 ? 100 - pctVictoria : 50;
+              return (
+                <div className="p-3 rounded-xl bg-white/10 backdrop-blur-md border border-white/20 flex flex-col gap-2.5 text-xs animate-in fade-in">
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="w-2.5 h-2.5 rounded-full bg-vibrant-cyan shrink-0" />
+                      <div className="min-w-0">
+                        <span className="text-surface-container block text-[10px] uppercase font-bold truncate">
+                          La Victoria ({pctVictoria}%)
+                        </span>
+                        <span className="font-extrabold text-white text-sm">
+                          ${analiticaFinanciera.victoriaUsd.toFixed(2)}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="w-2.5 h-2.5 rounded-full bg-amber-400 shrink-0" />
+                      <div className="min-w-0">
+                        <span className="text-surface-container block text-[10px] uppercase font-bold truncate">
+                          Colonia Tovar ({pctTovar}%)
+                        </span>
+                        <span className="font-extrabold text-white text-sm">
+                          ${analiticaFinanciera.tovarUsd.toFixed(2)}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                  {/* Mini gráfico ponderado de ambas sedes */}
+                  <div className="w-full h-2.5 rounded-full bg-white/15 overflow-hidden flex">
+                    <div
+                      style={{ width: `${sumSedes > 0 ? pctVictoria : 50}%` }}
+                      className="h-full bg-vibrant-cyan transition-all duration-700"
+                      title={`La Victoria: ${pctVictoria}%`}
+                    />
+                    <div
+                      style={{ width: `${sumSedes > 0 ? pctTovar : 50}%` }}
+                      className="h-full bg-amber-400 transition-all duration-700"
+                      title={`Colonia Tovar: ${pctTovar}%`}
+                    />
                   </div>
                 </div>
-                <div className="flex items-center gap-2">
-                  <span className="w-2.5 h-2.5 rounded-full bg-amber-400 shrink-0 animate-pulse" />
-                  <div>
-                    <span className="text-surface-container block text-[10px] uppercase font-bold">Colonia Tovar</span>
-                    <span className="font-extrabold text-white text-sm">${analiticaFinanciera.tovarUsd.toFixed(2)} USD</span>
-                  </div>
-                </div>
-              </div>
-            )}
+              );
+            })()}
 
-            {/* Tarjetas KPI Compactas y Legibles */}
+            {/* Tarjetas KPI en la misma línea: Efectivo, Digital/Bs y Por Cobrar con Números Neón Animados */}
             <div className="grid grid-cols-3 gap-2 pt-2 border-t border-white/15 text-xs">
-              <div className="bg-white/5 rounded-xl p-2 border border-white/10">
-                <span className="text-surface-container block text-[10px]">Efectivo Divisas</span>
-                <span className="font-extrabold text-sm text-emerald-300">${analiticaFinanciera.efectivoUsd.toFixed(2)}</span>
+              <div className="bg-white/5 hover:bg-white/10 transition-colors rounded-xl p-2.5 border border-emerald-400/20">
+                <span className="text-surface-container block text-[10px] font-bold">Efectivo Divisas</span>
+                <span className="font-display font-black text-base sm:text-lg text-emerald-300 drop-shadow-[0_0_8px_rgba(52,211,153,0.65)] tabular-nums block mt-0.5">
+                  ${animEfectivoUsd.toFixed(2)}
+                </span>
               </div>
-              <div className="bg-white/5 rounded-xl p-2 border border-white/10">
-                <span className="text-surface-container block text-[10px]">Digital / Bs</span>
-                <span className="font-extrabold text-sm text-cyan-300">${analiticaFinanciera.digitalUsd.toFixed(2)}</span>
+              <div className="bg-white/5 hover:bg-white/10 transition-colors rounded-xl p-2.5 border border-cyan-400/20">
+                <span className="text-surface-container block text-[10px] font-bold">Digital / Bs</span>
+                <span className="font-display font-black text-base sm:text-lg text-cyan-300 drop-shadow-[0_0_8px_rgba(34,211,238,0.65)] tabular-nums block mt-0.5">
+                  ${animDigitalUsd.toFixed(2)}
+                </span>
+                <span className="text-[10.5px] text-cyan-200 font-bold drop-shadow-[0_0_6px_rgba(34,211,238,0.4)] tabular-nums block">
+                  ≈ {animDigitalBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Bs.
+                </span>
               </div>
-              <div className="bg-white/5 rounded-xl p-2 border border-white/10">
-                <span className="text-surface-container block text-[10px]">Por Cobrar</span>
-                <span className="font-extrabold text-sm text-amber-300">${resumenCobros.presupuestosPendientesUsd.toFixed(2)}</span>
+              <div className="bg-white/5 hover:bg-white/10 transition-colors rounded-xl p-2.5 border border-amber-400/20">
+                <span className="text-surface-container block text-[10px] font-bold">Por Cobrar</span>
+                <span className="font-display font-black text-base sm:text-lg text-amber-300 drop-shadow-[0_0_8px_rgba(251,191,36,0.65)] tabular-nums block mt-0.5">
+                  ${animPendientesUsd.toFixed(2)}
+                </span>
               </div>
             </div>
           </div>
 
-          {/* Columna Derecha: KPI Visual Animado (Gráfico de Torta por Método de Pago) */}
-          <div className="lg:col-span-5 bg-white/10 backdrop-blur-md rounded-2xl p-3.5 border border-white/15 flex flex-col sm:flex-row items-center gap-3.5">
-            <div className="relative w-28 h-28 shrink-0 flex items-center justify-center">
-              <svg viewBox="0 0 100 100" className="w-28 h-28 -rotate-90">
-                <circle cx="50" cy="50" r="38" fill="none" stroke="rgba(255,255,255,0.12)" strokeWidth="14" />
+          {/* Columna Derecha: Semicírculo (Medio Círculo) con Período Anterior Superpuesto */}
+          <div className="lg:col-span-5 bg-white/10 backdrop-blur-md rounded-2xl p-3.5 border border-white/15 flex flex-col items-center gap-2.5">
+            <div className="w-full flex items-center justify-between text-[10px] uppercase tracking-wider font-extrabold text-surface-container">
+              <span>Métodos ({periodoFinanciero})</span>
+              <span className="text-white/80 font-mono">
+                Ant: ${analiticaFinanciera.totalPrevioUsd.toFixed(0)} ({analiticaFinanciera.countPrevio})
+              </span>
+            </div>
+
+            <div className="relative w-44 h-24 flex items-end justify-center">
+              <svg viewBox="0 0 140 78" className="w-44 h-24 overflow-visible">
+                {/* Pista exterior (Período Actual) */}
+                <path
+                  d="M 16 68 A 54 54 0 0 1 124 68"
+                  fill="none"
+                  stroke="rgba(255,255,255,0.12)"
+                  strokeWidth="12"
+                  strokeLinecap="round"
+                />
                 {(() => {
-                  const circumference = 2 * Math.PI * 38;
+                  const semiLen = Math.PI * 54;
                   let offsetAcc = 0;
                   return analiticaFinanciera.slices.map((s) => {
-                    const segLen = (s.pct / 100) * circumference;
+                    const segLen = (s.pct / 100) * semiLen;
                     const dashOffset = -offsetAcc;
                     offsetAcc += segLen;
                     return (
-                      <circle
-                        key={s.id}
-                        cx="50"
-                        cy="50"
-                        r="38"
+                      <path
+                        key={`cur-${s.id}`}
+                        d="M 16 68 A 54 54 0 0 1 124 68"
                         fill="none"
                         stroke={s.color}
-                        strokeWidth="14"
-                        strokeDasharray={`${segLen} ${circumference}`}
+                        strokeWidth="12"
+                        strokeDasharray={`${segLen} ${semiLen * 2}`}
+                        strokeDashoffset={dashOffset}
+                        className="transition-all duration-700 ease-out"
+                      />
+                    );
+                  });
+                })()}
+
+                {/* Pista interior superpuesta (Período Anterior: Ayer / Sem. Ant. / Mes Ant.) */}
+                <path
+                  d="M 33 68 A 37 37 0 0 1 107 68"
+                  fill="none"
+                  stroke="rgba(255,255,255,0.10)"
+                  strokeWidth="7"
+                  strokeLinecap="round"
+                />
+                {(() => {
+                  const innerSemiLen = Math.PI * 37;
+                  let offsetAcc = 0;
+                  return analiticaFinanciera.previoSlices.map((s) => {
+                    const segLen = (s.pct / 100) * innerSemiLen;
+                    const dashOffset = -offsetAcc;
+                    offsetAcc += segLen;
+                    return (
+                      <path
+                        key={`prev-${s.id}`}
+                        d="M 33 68 A 37 37 0 0 1 107 68"
+                        fill="none"
+                        stroke={s.color}
+                        strokeOpacity={0.48}
+                        strokeWidth="7"
+                        strokeDasharray={`${segLen} ${innerSemiLen * 2}`}
                         strokeDashoffset={dashOffset}
                         className="transition-all duration-700 ease-out"
                       />
@@ -1272,19 +1437,20 @@ export const BillingView: React.FC = () => {
                   });
                 })()}
               </svg>
-              <div className="absolute inset-0 flex flex-col items-center justify-center text-center pointer-events-none">
-                <span className="text-[9px] uppercase font-bold text-surface-container">Pagos</span>
-                <span className="font-display font-black text-base text-white">{analiticaFinanciera.countActivo}</span>
+              <div className="absolute bottom-0.5 flex flex-col items-center text-center pointer-events-none">
+                <span className="font-display font-black text-base text-white leading-none">
+                  {analiticaFinanciera.countActivo}
+                </span>
+                <span className="text-[9px] uppercase font-bold text-surface-container">
+                  {analiticaFinanciera.countActivo === 1 ? 'Pago' : 'Pagos'}
+                </span>
               </div>
             </div>
 
-            <div className="flex-1 w-full flex flex-col gap-1.5 text-[11px]">
-              <span className="text-[10px] uppercase tracking-wider font-extrabold text-surface-container">
-                Distribución por Método ({periodoFinanciero})
-              </span>
+            <div className="w-full flex flex-col gap-1 text-[11px] border-t border-white/10 pt-2">
               {analiticaFinanciera.slices.length === 0 ? (
-                <span className="text-xs text-surface-container/80 italic py-2">
-                  Sin cobros registrados en este período.
+                <span className="text-xs text-surface-container/80 italic text-center py-1">
+                  Sin cobros en este período.
                 </span>
               ) : (
                 analiticaFinanciera.slices.map((s) => (
@@ -1300,8 +1466,43 @@ export const BillingView: React.FC = () => {
                   </div>
                 ))
               )}
+              <div className="flex items-center justify-between text-[9.5px] text-surface-container/80 pt-1">
+                <span>Arco ext: Actual</span>
+                <span>Arco int: {periodoFinanciero === 'hoy' ? 'Ayer' : periodoFinanciero === 'semana' ? 'Sem. Ant.' : 'Mes Ant.'}</span>
+              </div>
             </div>
           </div>
+        </div>
+
+        {/* Botones de Cierre abajo de la tarjeta de gráficos con animación hover */}
+        <div className="mt-4 pt-3 border-t border-white/15 grid grid-cols-2 sm:flex sm:items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => {
+              setCierreError(null);
+              setTurnoParaCierre('dia_completo');
+              setModalCierreDiario(true);
+            }}
+            className="group inline-flex items-center justify-center gap-1.5 bg-emerald-500 hover:bg-emerald-400 text-white px-4 py-2.5 rounded-xl font-extrabold transition-all duration-200 text-xs hover:-translate-y-0.5 hover:scale-[1.02] hover:shadow-[0_0_20px_rgba(16,185,129,0.5)] active:scale-95 shadow-sm border border-emerald-300/40 cursor-pointer"
+            title="Registrar Cierre Completo de Caja en D1"
+          >
+            <span className="material-symbols-outlined text-[16px] transition-transform duration-200 group-hover:rotate-12">lock_clock</span>
+            <span>Cierre de Caja</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setCierreError(null);
+              setTurnoParaCierre(new Date().getHours() < 13 ? 'manana' : 'tarde');
+              setModalCierreDiario(true);
+            }}
+            className="group inline-flex items-center justify-center gap-1.5 bg-amber-500/90 hover:bg-amber-400 text-slate-950 px-4 py-2.5 rounded-xl font-extrabold transition-all duration-200 text-xs hover:-translate-y-0.5 hover:scale-[1.02] hover:shadow-[0_0_20px_rgba(251,191,36,0.5)] active:scale-95 shadow-sm border border-amber-300/50 cursor-pointer"
+            title="Registrar Cierre Parcial por Turno (Mañana o Tarde)"
+          >
+            <span className="material-symbols-outlined text-[16px] transition-transform duration-200 group-hover:rotate-12">hourglass_top</span>
+            <span>Cierre Parcial</span>
+          </button>
         </div>
       </div>
 
@@ -2034,7 +2235,7 @@ export const BillingView: React.FC = () => {
           <div className="bg-surface-clean-white rounded-2xl p-4 shadow-sm border border-border-subtle flex flex-col gap-3">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-border-subtle pb-3">
               <div className="flex items-center gap-2.5">
-                <div className="w-10 h-10 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center shadow-xs">
+                <div className="w-10 h-10 rounded-2xl bg-primary/10 text-primary flex items-center justify-center shadow-xs">
                   <span className="material-symbols-outlined text-[22px]">receipt_long</span>
                 </div>
                 <div>
@@ -2097,6 +2298,8 @@ export const BillingView: React.FC = () => {
                           ? 'Punto de Venta'
                           : pago.metodo === 'transferencia'
                           ? 'Transferencia'
+                          : pago.metodo === 'binance'
+                          ? 'Binance Pay'
                           : pago.metodo;
 
                       return (
@@ -2158,6 +2361,9 @@ export const BillingView: React.FC = () => {
                             </span>
                             <span className="text-[10px] text-secondary block">
                               ≈ {(pago.montoBs || pago.montoUsd * (pago.tasaBcv || tasaBcv)).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Bs.
+                            </span>
+                            <span className="text-[10px] font-mono font-bold text-primary block">
+                              Tasa: {Number(pago.tasaBcv || tasaBcv).toFixed(2)} Bs/$
                             </span>
                           </td>
                           <td className="py-3 px-3 text-center">

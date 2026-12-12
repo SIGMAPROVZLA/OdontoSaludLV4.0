@@ -68,7 +68,7 @@ export const ClinicalHeader: React.FC<ClinicalHeaderProps> = ({ onNavigateTab })
 
   return (
     <header
-      className={`fixed top-0 w-full z-50 pt-[env(safe-area-inset-top,0px)] bg-surface-clean-white shadow-[0_2px_16px_rgba(23,18,29,0.08)] border-b border-border-subtle transition-all duration-300 ease-in-out ${
+      className={`fixed top-0 w-full z-50 pt-[env(safe-area-inset-top,0px)] bg-surface-clean-white/85 backdrop-blur-xl shadow-[0_4px_24px_rgba(var(--palette-obsidian-rgb),0.08)] border-b border-border-subtle/80 transition-all duration-300 ease-in-out ${
         isVisible ? 'translate-y-0 opacity-100 pointer-events-auto' : '-translate-y-full opacity-0 pointer-events-none'
       }`}
     >

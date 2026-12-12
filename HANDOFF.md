@@ -8,34 +8,35 @@
 
 ## 1. Objetivo Actual y Qué Quedó Completado/Verificado
 
-### A. Cobranza Xpress con Odontólogo Asociado (`BillingView.tsx`, `src/server/index.ts`, `src/services/api.ts`, `src/types/clinical.ts`)
-- Agregado el selector desplegable obligatorio **Odontólogo** en la tarjeta **Cobranza Xpress en Recepción** (`#cobros`), alimentado desde `#Data` (`ApiClient.getControlData()`).
-- Backend D1 (`POST /api/cobros/xpress` y `GET /api/pagos`): migraciones defensivas `odontologo_id` y `odontologo_nombre` en `presupuestos`, validación obligatoria, sellado SHA-256, auditoría y visualización en **Historial de Pagos Realizados**.
+### A. Cobros en Recepción, KPIs Neón, Gráfico Semicircular & Binance (`BillingView.tsx`, `clinical.ts`)
+- **Cobranza Xpress:** Agregado selector obligatorio **Odontólogo** desde `#Data`; retirados subtítulo y badge silencioso; agregado método **Binance Pay**.
+- **Tarjeta Hero KPI (`#cobros`):**
+  - Línea 1: Sedes (`La Victoria` | `Colonia Tovar` | `Ambas Sedes`) en una sola fila responsiva.
+  - Línea 2: Pestañas `Hoy` | `Semana` | `Mes` + botón `BCV: ... Bs/$` en la misma fila.
+  - Línea 3: Saldo USD + cantidad de pacientes a la derecha (`text-3xl sm:text-4xl`), seguido de Saldo Bs + etiqueta `Pacientes`, fecha/período exacto y barra ponderada para `Ambas Sedes`.
+  - **Gráfico Semicircular (180°):** Arco exterior para el período actual y arco interior superpuesto para el período anterior (`Ayer` / `Sem. Ant.` / `Mes Ant.`).
+  - **3 KPIs en línea:** `Efectivo Divisas`, `Digital / Bs` (con equivalente en Bs.) y `Por Cobrar` con números neón animados (`useAnimatedNumber`).
+  - **Botones de Cierre:** `Cierre de Caja` y `Cierre Parcial` debajo de los gráficos con animación hover.
+- **Comprobante de Ingreso y Pagos Realizados:** Logo institucional (`/brand/logo-odontosalud-vertical.png`), filas legibles sin recorte (Paciente, Cédula, Tratamiento, Odontólogo, Tasa BCV), nota *"Documento sin valor fiscal"* y `ToothLoadingOverlay` al registrar.
 
-### B. Animación Amigable de Carga D1 en `#Admin` y `#Data` (`UserAuthenticationCard.tsx`, `ControlDataView.tsx`)
-- Integrado `ToothLoadingOverlay` (muelita animada glassmorphic) y bloqueo de botón en todas las operaciones de escritura/estado/eliminación hacia D1 en `#superadmin` (usuarios RBAC) y `#Data` (odontólogos, higienistas, pacientes, tratamientos y condiciones médicas), corrigiendo toasts prematuros antes de completar el `await`.
+### B. `#Data` + Permisos SuperAdmin en Cobros (`ControlDataView.tsx`, `src/server/index.ts`, `src/services/api.ts`)
+- Agregado **Módulo 10 • Cobros D1** (incluye Tasa BCV) + **Tarjeta Desplegable de Tabla Detallada** en los 11 módulos con **Actualizar**, **Exportar CSV**, **Exportar PDF**, **Editar** y **Borrar**.
+- Endpoints `PATCH /api/pagos/:id` y `DELETE /api/pagos/:id` protegidos con `requireRoles(c, ['superadmin'])`, recalculando `presupuestos` en D1 y emitiendo `odontosalud_pagos_updated` hacia `#Cobros`.
+- Agregado `ToothLoadingOverlay` en escrituras D1 de `#Admin` (`UserAuthenticationCard.tsx`) y `#Data`.
 
-### C. Rediseño KPI Financiero, Gráfico de Torta Animado y Balance Temporal (`BillingView.tsx`, `src/services/api.ts`)
-- En **Cobranza Xpress en Recepción**: retirados el subtítulo y el badge `Fecha/Hora Silenciosa Activa`.
-- En la tarjeta Hero KPI: retirado el título `Control Financiero:`, mantenidas las pestañas de **Sedes** (`La Victoria` | `Colonia Tovar` | `Ambas Sedes`) y agregadas pestañas de período (**`Hoy`** | **`Semana`** | **`Mes`**).
-- Agregado **gráfico de torta SVG animado** con distribución de métodos de pago según filtros activos, **indicador de evaluación** (`Δ %` vs ayer / semana anterior / mes anterior) y tarjeta inferior de **Balance Financiero en Función del Tiempo** (comparativas Hoy/Semana/Mes + barras de tendencia últimos 7 días).
-- `ApiClient.getPagos` ampliado a `limit=300` por defecto para alimentar los comparativos temporales.
+### C. Cabecera Glassmorphic, Paletas y Latencia (`ClinicalHeader.tsx`, `DesktopTopBar.tsx`, `DesktopSidebar.tsx`, `SuperAdminView.tsx`, `ThemePaletteContext.tsx`, `App.tsx`)
+- Cabecera móvil y desktop actualizada al estilo glassmorphic (`bg-surface-clean-white/85 backdrop-blur-xl`), unificando íconos y botones de navegación/SuperAdmin a las variables CSS de la paleta activa.
+- Agregadas **6 nuevas paletas** de `ui-ux-pro-max` (`#60`, `#58`, `#182`, `#22`, `#38`, `#06`) a [`ThemePaletteContext.tsx`](src/context/ThemePaletteContext.tsx) (10 paletas en total en `#Admin`).
+- Prefetch en tiempo inactivo de chunks clínicos y `startTransition` en `src/App.tsx` para eliminar latencia entre vistas.
 
-### D. Comprobante de Ingreso, Pagos Realizados, Latencia y Tabla Detallada en `#Data`
-- **Comprobante de Ingreso (`BillingView.tsx`, `src/server/index.ts`):** Logo institucional (`/brand/logo-odontosalud-vertical.png`), filas sin recorte para Paciente, Cédula, Tratamiento y Odontólogo, nota *"Documento sin valor fiscal — Comprobante de uso exclusivamente informativo y de control clínico interno"*, y `ToothLoadingOverlay` al registrar cobros.
-- **Navegación sin latencia (`src/App.tsx`):** Prefetch en tiempo inactivo de los chunks clínicos y `ApiClient.getControlData()` al autenticar, más `startTransition` en cambios de pestaña.
-- **`#Data` (`ControlDataView.tsx`):** Nuevo módulo **`Cobros D1`** (Módulo 10) en Módulos de Segmentación + **Tarjeta Desplegable de Tabla Detallada** para los 11 módulos con botones **Actualizar**, **Exportar CSV** (datos puros), **Exportar PDF** (informe con logo y encabezados) y acciones por fila (**Editar**, **Borrar**).
-
-### E. Verificación Local y Despliegues Cloudflare
+### D. Verificación Local y Despliegues Cloudflare
 - `npx tsc --noEmit`: `0` errores.
 - `npx vitest run`: **28/28** pruebas aprobadas.
-- `npm run build`: `107` módulos compilados (`8.63s`).
-- Desplegados en producción: `odontosalud-api` (`034ec8b8-5f7f-46c1-bef4-153da3765e1a`) y `odontosalud-app` (`app.odontosaludlv.com`).
+- `npm run build`: `107` módulos compilados (`10.29s`).
+- Emulador local D1 sincronizado 1:1 con `odontosalud-db` remoto.
 
 ---
 
 ## 2. Exacto Paso 1 Para el Próximo Turno
 1. Ejecutar `git status -sb` y `git pull --rebase origin main`.
-2. Verificar en vivo en `https://app.odontosaludlv.com`:
-   - `#cobros`: Cobranza Xpress con selector de Odontólogo, tarjeta KPI (`Hoy`/`Semana`/`Mes` + gráfico de torta animado + evaluación) y tarjeta de Balance Financiero en función del tiempo.
-   - `#superadmin` y `#Data`: animación de carga (`ToothLoadingOverlay`) al guardar cambios en D1.
+2. Verificar en vivo en `https://app.odontosaludlv.com` la cabecera glassmorphic, las 10 paletas en `#superadmin`, `#cobros` y `#Data`.
