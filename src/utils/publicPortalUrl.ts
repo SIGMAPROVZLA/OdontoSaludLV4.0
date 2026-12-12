@@ -45,7 +45,7 @@ export function getPublicPortalBaseUrl(useCurrentOrigin = false): string {
   }
 
   const origin = (window.location.origin || '').replace(/\/+$/, '');
-  if (useCurrentOrigin && origin) {
+  if ((useCurrentOrigin || isLocalOrLanHost(window.location.hostname)) && origin) {
     return origin;
   }
 

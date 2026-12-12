@@ -677,35 +677,25 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
     }
 
     const isMaskedLookup = Boolean((pacienteEncontrado as any)?.masked);
-    if (isMaskedLookup) {
-      // En consultas anónimas la API devuelve iniciales/teléfono enmascarados: el paciente confirma sus datos limpios en el paso final
-      setNombres('');
-      setTelefono('');
-      setEmail('');
-      setSexo('Femenino');
-      setFechaNacimiento('');
-      setFotoSelfie('');
-    } else {
-      setNombres(pacienteEncontrado.nombres || '');
-      setTelefono(pacienteEncontrado.telefono || '');
-      setEmail(pacienteEncontrado.email || '');
-      setSexo((pacienteEncontrado.sexo as any) || 'Femenino');
-      setFechaNacimiento(normalizarFechaInput(pacienteEncontrado.fechaNacimiento));
+    setNombres(pacienteEncontrado.nombres || (isMaskedLookup ? 'Paciente Registrado' : ''));
+    setTelefono(pacienteEncontrado.telefono || '');
+    setEmail(pacienteEncontrado.email || '');
+    setSexo((pacienteEncontrado.sexo as any) || 'Femenino');
+    setFechaNacimiento(normalizarFechaInput(pacienteEncontrado.fechaNacimiento));
 
-      if (pacienteEncontrado.motivo) {
-        setMotivo(pacienteEncontrado.motivo);
-      }
-      if ((pacienteEncontrado as any).condicionMedicaId) {
-        setSelectedCondicionId((pacienteEncontrado as any).condicionMedicaId);
-      }
-
-      const savedAvatar =
-        pacienteEncontrado.avatarUrl ||
-        localStorage.getItem(`paciente_avatar_${rawCedula}`) ||
-        localStorage.getItem(`paciente_avatar_${authCedulaTipo}-${authCedulaInput.trim()}`) ||
-        '';
-      setFotoSelfie(savedAvatar || '');
+    if (!isMaskedLookup && pacienteEncontrado.motivo) {
+      setMotivo(pacienteEncontrado.motivo);
     }
+    if ((pacienteEncontrado as any).condicionMedicaId) {
+      setSelectedCondicionId((pacienteEncontrado as any).condicionMedicaId);
+    }
+
+    const savedAvatar =
+      pacienteEncontrado.avatarUrl ||
+      localStorage.getItem(`paciente_avatar_${rawCedula}`) ||
+      localStorage.getItem(`paciente_avatar_${authCedulaTipo}-${authCedulaInput.trim()}`) ||
+      '';
+    setFotoSelfie(savedAvatar || '');
 
     setShowAuthModal(false);
     setOpenStep('sede');
@@ -1148,16 +1138,27 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
       const atiendeEnOtraSede = !disponibleEnSede && !esPasado && diasDoctorEnOtraSede.includes(diaSemana);
 
       const diaNum = d.getDate();
-      const cuposOcupados = [5, 3, 7, 2, 6, 4][(diaNum + i) % 6];
-      const cuposLibres = disponibleEnSede ? Math.max(1, 8 - cuposOcupados) : 0;
-      const porcentajeOcupacion = disponibleEnSede ? Math.round((cuposOcupados / 8) * 100) : 100;
+      const isoDate = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(diaNum).padStart(2, '0')}`;
+      const totalSlotsDia =
+        (mananaHabilitado ? morningSlots.length : 0) + (tardeHabilitado ? afternoonSlots.length : 0) || 8;
+      const cuposOcupados = disponibleEnSede
+        ? dataCitas.filter(
+            (c) =>
+              c.estado !== 'cancelada' &&
+              c.estado !== 'completada' &&
+              (!c.sedeId || c.sedeId === sedeEfectiva) &&
+              (c.fechaCita || '').trim() === isoDate
+          ).length
+        : 0;
+      const cuposLibres = disponibleEnSede ? Math.max(0, totalSlotsDia - cuposOcupados) : 0;
+      const porcentajeOcupacion = disponibleEnSede
+        ? Math.min(100, Math.round((cuposOcupados / totalSlotsDia) * 100))
+        : 100;
 
       let estado: 'disponible' | 'moderado' | 'critico' | 'cerrado' = 'disponible';
       if (!disponibleEnSede || esPasado) estado = 'cerrado';
-      else if (cuposLibres === 1) estado = 'critico';
-      else if (cuposLibres <= 3) estado = 'moderado';
-
-      const isoDate = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(diaNum).padStart(2, '0')}`;
+      else if (porcentajeOcupacion >= 70 || cuposOcupados >= 6) estado = 'critico';
+      else if (porcentajeOcupacion >= 35 || cuposOcupados >= 3) estado = 'moderado';
 
       semana.push({
         dateObj: d,
@@ -1220,14 +1221,26 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
       const fullString = `${diaSemanaStr} ${d} ${mesCorto}`;
       const isoDate = `${year}-${String(month + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
 
-      const cuposOcupados = [5, 3, 7, 2, 6, 4][(d + dayOfWeek) % 6];
-      const cuposLibres = disponibleEnSede ? Math.max(1, 8 - cuposOcupados) : 0;
-      const porcentajeOcupacion = disponibleEnSede ? Math.round((cuposOcupados / 8) * 100) : 100;
+      const totalSlotsDia =
+        (mananaHabilitado ? morningSlots.length : 0) + (tardeHabilitado ? afternoonSlots.length : 0) || 8;
+      const cuposOcupados = disponibleEnSede
+        ? dataCitas.filter(
+            (c) =>
+              c.estado !== 'cancelada' &&
+              c.estado !== 'completada' &&
+              (!c.sedeId || c.sedeId === sedeEfectiva) &&
+              (c.fechaCita || '').trim() === isoDate
+          ).length
+        : 0;
+      const cuposLibres = disponibleEnSede ? Math.max(0, totalSlotsDia - cuposOcupados) : 0;
+      const porcentajeOcupacion = disponibleEnSede
+        ? Math.min(100, Math.round((cuposOcupados / totalSlotsDia) * 100))
+        : 100;
 
       let estado: 'disponible' | 'moderado' | 'critico' | 'cerrado' = 'disponible';
       if (esDomingo || !disponibleEnSede || esPasado) estado = 'cerrado';
-      else if (cuposLibres === 1) estado = 'critico';
-      else if (cuposLibres <= 3) estado = 'moderado';
+      else if (porcentajeOcupacion >= 70 || cuposOcupados >= 6) estado = 'critico';
+      else if (porcentajeOcupacion >= 35 || cuposOcupados >= 3) estado = 'moderado';
 
       celdas.push({
         esVacio: false,
@@ -1278,11 +1291,51 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
     setCurrentMonthDate((prev) => new Date(prev.getMonth() === 11 ? prev.getFullYear() + 1 : prev.getFullYear(), (prev.getMonth() + 1) % 12, 1));
   };
 
-  // Verificación anti-colisión real de horario, doctora y unidades (boxes) en la sede
+  const parseHoraToMinutes = (hora: string): number => {
+    const m = (hora || '').trim().match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i);
+    if (!m) return -1;
+    let h = parseInt(m[1], 10);
+    const min = parseInt(m[2], 10);
+    const ampm = m[3].toUpperCase();
+    if (ampm === 'PM' && h !== 12) h += 12;
+    if (ampm === 'AM' && h === 12) h = 0;
+    return h * 60 + min;
+  };
+
+  const getNowVenezuelaMinutes = (): number => {
+    try {
+      const parts = new Intl.DateTimeFormat('en-US', {
+        timeZone: 'America/Caracas',
+        hour12: false,
+        hour: '2-digit',
+        minute: '2-digit',
+      }).formatToParts(new Date());
+      const h = parseInt(parts.find((p) => p.type === 'hour')?.value || '0', 10) % 24;
+      const m = parseInt(parts.find((p) => p.type === 'minute')?.value || '0', 10);
+      return h * 60 + m;
+    } catch {
+      const d = new Date();
+      return d.getHours() * 60 + d.getMinutes();
+    }
+  };
+
+  // Verificación anti-colisión real de horario, hora actual, doctora y unidades (boxes) en la sede
   const isSlotOccupied = (hora: string, fechaElegida: string): { occupied: boolean; reason?: string } => {
     const horaNorm = (hora || '').trim().toUpperCase();
     const fechaNorm = (fechaElegida || '').trim();
     if (!fechaNorm) return { occupied: false };
+
+    const hoyIso = getFechaHoyVenezuelaIso();
+    if (fechaNorm < hoyIso) {
+      return { occupied: true, reason: 'Fecha pasada' };
+    }
+    if (fechaNorm === hoyIso) {
+      const slotMins = parseHoraToMinutes(horaNorm);
+      const nowMins = getNowVenezuelaMinutes();
+      if (slotMins >= 0 && slotMins <= nowMins + 15) {
+        return { occupied: true, reason: 'Hora pasada' };
+      }
+    }
 
     const matchingDay = getSemana6Dias().find(
       (d) => d.fullString === fechaNorm || d.isoDate === fechaNorm
@@ -1312,25 +1365,85 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
     return { occupied: false };
   };
 
-  // Escala de afluencia proporcional a las citas y solicitudes reales registradas
-  // Orientación positiva para guiar al paciente a horarios más ágiles sin alarmismos ni bloqueos
-  // Nivel 1 (0 citas): Atención Ágil (Mayor holgura) -> Esmeralda
-  // Nivel 2 (1 cita): Demanda Habitual (Espacio regular) -> Azul médico (Sky)
-  // Nivel 3 (2+ citas): Franja Popular (Mayor preferencia) -> Ámbar cálido
+  // Semáforo de afluencia en función de las citas y horas registradas en ese día
+  const getSemaforoDia = (fechaElegida: string) => {
+    const fechaNorm = (fechaElegida || '').trim();
+    const citasEnDia = dataCitas.filter(
+      (c) =>
+        c.estado !== 'cancelada' &&
+        c.estado !== 'completada' &&
+        (!c.sedeId || c.sedeId === sedeEfectiva) &&
+        (!fechaNorm || (c.fechaCita || '').trim() === fechaNorm)
+    ).length;
+
+    const totalSlots =
+      (mananaHabilitado ? morningSlots.length : 0) + (tardeHabilitado ? afternoonSlots.length : 0);
+    const ratio = totalSlots > 0 ? citasEnDia / totalSlots : 0;
+
+    if (ratio >= 0.7 || citasEnDia >= 6) {
+      return {
+        nivel: 'rojo' as const,
+        etiqueta: 'Muy Solicitado',
+        detalle: `${citasEnDia} ${citasEnDia === 1 ? 'cita registrada' : 'citas registradas'}`,
+        badgeClass: 'bg-rose-50 text-rose-900 border-rose-300',
+        dotClass: 'bg-rose-500',
+      };
+    }
+    if (ratio >= 0.35 || citasEnDia >= 3) {
+      return {
+        nivel: 'ambar' as const,
+        etiqueta: 'Demanda Media',
+        detalle: `${citasEnDia} ${citasEnDia === 1 ? 'cita registrada' : 'citas registradas'}`,
+        badgeClass: 'bg-amber-50 text-amber-900 border-amber-300',
+        dotClass: 'bg-amber-500',
+      };
+    }
+    return {
+      nivel: 'verde' as const,
+      etiqueta: 'Baja Demanda',
+      detalle: `${citasEnDia} ${citasEnDia === 1 ? 'cita registrada' : 'citas registradas'}`,
+      badgeClass: 'bg-emerald-50 text-emerald-900 border-emerald-300',
+      dotClass: 'bg-emerald-500',
+    };
+  };
+
+  // Semáforo por bloque horario (Verde = Atención Ágil, Ámbar = Demanda Media, Rojo = Muy Solicitado)
   const getDemandaTurno = (hora: string, fechaElegida: string) => {
     const horaNorm = (hora || '').trim().toUpperCase();
+    const fechaNorm = (fechaElegida || '').trim();
+    const semaforoDia = getSemaforoDia(fechaNorm);
 
-    // Contar citas reales activas en esa hora y sede
     const citasEnHora = dataCitas.filter((c) => {
-      if (c.estado === 'cancelada') return false;
+      if (c.estado === 'cancelada' || c.estado === 'completada') return false;
       if (c.sedeId && c.sedeId !== sedeEfectiva) return false;
+      if (fechaNorm && (c.fechaCita || '').trim() !== fechaNorm) return false;
       const hInicio = (c.horaInicio || '').trim().toUpperCase();
       return hInicio === horaNorm || hInicio.startsWith(horaNorm.slice(0, 5));
     });
 
     const solicitudes = citasEnHora.length;
 
-    if (solicitudes === 0) {
+    if (solicitudes >= 2 || (semaforoDia.nivel === 'rojo' && solicitudes >= 1)) {
+      return {
+        nivel: 'alta',
+        etiqueta: 'Muy Solicitado',
+        subtitulo: 'Alta demanda',
+        grosorClase: 'border-t-[3px]',
+        bordeColor: 'border-t-rose-500',
+        badgeBg: 'bg-rose-50 text-rose-900 border-rose-300',
+        dotColor: 'bg-rose-500',
+      };
+    } else if (solicitudes === 1 || semaforoDia.nivel === 'ambar') {
+      return {
+        nivel: 'media',
+        etiqueta: 'Demanda Media',
+        subtitulo: 'Espacio regular',
+        grosorClase: 'border-t-[3px]',
+        bordeColor: 'border-t-amber-500',
+        badgeBg: 'bg-amber-50 text-amber-900 border-amber-300',
+        dotColor: 'bg-amber-500',
+      };
+    } else {
       return {
         nivel: 'baja',
         etiqueta: 'Atención Ágil',
@@ -1339,26 +1452,6 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
         bordeColor: 'border-t-emerald-500',
         badgeBg: 'bg-emerald-50 text-emerald-900 border-emerald-300',
         dotColor: 'bg-emerald-500',
-      };
-    } else if (solicitudes === 1) {
-      return {
-        nivel: 'media',
-        etiqueta: 'Demanda Habitual',
-        subtitulo: 'Espacio regular',
-        grosorClase: 'border-t-[3px]',
-        bordeColor: 'border-t-sky-500',
-        badgeBg: 'bg-sky-50 text-sky-900 border-sky-300',
-        dotColor: 'bg-sky-500',
-      };
-    } else {
-      return {
-        nivel: 'alta',
-        etiqueta: 'Franja Popular',
-        subtitulo: 'Alta preferencia',
-        grosorClase: 'border-t-[3px]',
-        bordeColor: 'border-t-amber-500',
-        badgeBg: 'bg-amber-50 text-amber-900 border-amber-300',
-        dotColor: 'bg-amber-500',
       };
     }
   };
@@ -1764,7 +1857,23 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
       }
     }
 
-    if (selectedDate) {
+    const tieneHuecosDisponibles = (fechaIso: string) => {
+      const mDisp = mananaHabilitado && morningSlots.some((s) => !isSlotOccupied(s.hora, fechaIso).occupied);
+      const tDisp = tardeHabilitado && afternoonSlots.some((s) => !isSlotOccupied(s.hora, fechaIso).occupied);
+      return mDisp || tDisp;
+    };
+
+    const primerDiaConHueco = semana6Dias.find(
+      (d) => !d.noDisponibleEnSede && !d.esPasado && tieneHuecosDisponibles(d.isoDate)
+    );
+
+    if (!selectedDate) {
+      if (primerDiaConHueco) {
+        setSelectedDate(primerDiaConHueco.isoDate);
+      } else if (weekOffset === 0) {
+        setWeekOffset(1);
+      }
+    } else {
       const isoActual = normalizarFechaCitaIso(selectedDate);
       const parsedFecha = new Date(`${isoActual}T12:00:00`);
       const diaActualStr = (
@@ -1772,9 +1881,14 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
           ? ['DOM', 'LUN', 'MAR', 'MIÉ', 'JUE', 'VIE', 'SÁB'][parsedFecha.getDay()]
           : selectedDate.trim().split(' ')[0]
       ) as DiaSemanaClinico;
-      if (!diasPermitidosEnSede.includes(diaActualStr)) {
-        const primerDiaDisponible = semana6Dias.find((d) => !d.noDisponibleEnSede);
-        setSelectedDate(primerDiaDisponible ? primerDiaDisponible.isoDate : '');
+      if (!diasPermitidosEnSede.includes(diaActualStr) || !tieneHuecosDisponibles(isoActual)) {
+        if (primerDiaConHueco) {
+          setSelectedDate(primerDiaConHueco.isoDate);
+        } else if (weekOffset === 0) {
+          setWeekOffset(1);
+        } else {
+          setSelectedDate('');
+        }
       }
     }
 
@@ -1791,6 +1905,7 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
     diasPermitidosEnSede.join(','),
     mananaHabilitado,
     tardeHabilitado,
+    weekOffset,
   ]);
 
   return (
@@ -1870,7 +1985,8 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
                 <select
                   value={authCedulaTipo}
                   onChange={(e) => setAuthCedulaTipo(e.target.value as any)}
-                  className="h-12 px-3 rounded-2xl bg-surface-subtle-ice border border-border-subtle text-xs font-black text-dental-deep-navy focus:bg-white focus:outline-none focus:ring-2 focus:ring-primary shadow-inner"
+                  aria-label="Tipo de documento"
+                  className="w-16 h-12 px-2 text-center [text-align-last:center] rounded-2xl bg-surface-subtle-ice border border-border-subtle text-sm font-black text-dental-deep-navy focus:bg-white focus:outline-none focus:ring-2 focus:ring-primary shadow-inner shrink-0"
                 >
                   <option value="V">V-</option>
                   <option value="E">E-</option>
@@ -1928,93 +2044,39 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
                   </div>
 
                   <div className="bg-white p-3.5 rounded-xl border border-border-subtle/80 text-left shadow-xs">
-                    <h3 className="font-display font-extrabold text-sm sm:text-base text-dental-deep-navy">
-                      ¡Bienvenido(a), {pacienteEncontrado.nombres}!
-                    </h3>
+                    <div className="flex items-center gap-3">
+                      {pacienteEncontrado.avatarUrl ? (
+                        <img
+                          src={pacienteEncontrado.avatarUrl}
+                          alt={pacienteEncontrado.nombres}
+                          className="w-11 h-11 rounded-xl object-cover ring-2 ring-emerald-200 shrink-0"
+                        />
+                      ) : (
+                        <div className="w-11 h-11 rounded-xl bg-emerald-100 text-emerald-800 font-display font-black text-sm flex items-center justify-center shrink-0">
+                          {(pacienteEncontrado.nombres || 'PA').slice(0, 2).toUpperCase()}
+                        </div>
+                      )}
+                      <h3 className="font-display font-extrabold text-sm sm:text-base text-dental-deep-navy leading-snug">
+                        ¡Bienvenido(a), {pacienteEncontrado.nombres}!
+                      </h3>
+                    </div>
 
-                    {(pacienteEncontrado as any).masked ? (
-                      <div className="mt-2.5 pt-2 border-t border-border-subtle/70 space-y-2 text-xs">
-                        <div className="flex items-start gap-2">
-                          <span className="material-symbols-outlined text-[16px] text-primary shrink-0 mt-0.5">shield_lock</span>
-                          <div className="min-w-0 flex-1">
-                            <span className="text-[10px] font-bold uppercase tracking-wider text-secondary block">
-                              Identidad Protegida (Portal Público)
-                            </span>
-                            <span className="font-semibold text-dental-deep-navy block">
-                              Cédula verificada ({pacienteEncontrado.cedula}) • Teléfono {pacienteEncontrado.telefono}
-                            </span>
-                            <span className="text-[11px] text-secondary block mt-0.5">
-                              Por privacidad, confirmarás tu nombre y WhatsApp completos al finalizar la reserva.
-                            </span>
-                          </div>
+                    <div className="mt-2.5 pt-2 border-t border-border-subtle/70 space-y-2 text-xs">
+                      <div className="flex items-start gap-2">
+                        <span className="material-symbols-outlined text-[16px] text-primary shrink-0 mt-0.5">shield_lock</span>
+                        <div className="min-w-0 flex-1">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-secondary block">
+                            Identidad Protegida (Portal Público)
+                          </span>
+                          <span className="font-semibold text-dental-deep-navy block">
+                            Cédula verificada ({pacienteEncontrado.cedula}) • Teléfono {pacienteEncontrado.telefono}
+                          </span>
+                          <span className="text-[11px] text-secondary block mt-0.5">
+                            Por privacidad, confirmarás tu nombre y WhatsApp completos al finalizar la reserva.
+                          </span>
                         </div>
                       </div>
-                    ) : (
-                      <div className="mt-2.5 pt-2 border-t border-border-subtle/70 space-y-2 text-xs">
-                        <div className="flex items-start gap-2.5 pb-1.5 border-b border-border-subtle/40">
-                          <span className="material-symbols-outlined text-[16px] text-primary shrink-0 mt-0.5">event</span>
-                          <div className="min-w-0 flex-1">
-                            <span className="text-[10px] font-bold uppercase tracking-wider text-secondary block">Última Cita Registrada</span>
-                            <span className="font-bold text-dental-deep-navy block">
-                              {pacienteEncontrado.fechaCita || 'Reciente'} {pacienteEncontrado.horaInicio ? `• ${pacienteEncontrado.horaInicio}` : ''}
-                            </span>
-                          </div>
-                        </div>
-
-                        <div className="flex items-start gap-2.5 pb-1.5 border-b border-border-subtle/40">
-                          <span className="material-symbols-outlined text-[16px] text-primary shrink-0 mt-0.5">stethoscope</span>
-                          <div className="min-w-0 flex-1">
-                            <span className="text-[10px] font-bold uppercase tracking-wider text-secondary block">Doctor Tratante</span>
-                            <span className="font-bold text-dental-deep-navy block">
-                              {pacienteEncontrado.doctorNombre || 'Dra. María Alejandra Domínguez'}
-                            </span>
-                          </div>
-                        </div>
-
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-0.5">
-                          <div className="flex items-start gap-2">
-                            <span className="material-symbols-outlined text-[16px] text-primary shrink-0 mt-0.5">clinical_notes</span>
-                            <div className="min-w-0 flex-1">
-                              <span className="text-[10px] font-bold uppercase tracking-wider text-secondary block">Motivo Previo</span>
-                              <span className="font-bold text-dental-deep-navy block truncate">
-                                {pacienteEncontrado.motivo || 'Evaluación Integral'}
-                              </span>
-                            </div>
-                          </div>
-                          <div className="flex items-start gap-2">
-                            <span className="material-symbols-outlined text-[16px] text-primary shrink-0 mt-0.5">call</span>
-                            <div className="min-w-0 flex-1">
-                              <span className="text-[10px] font-bold uppercase tracking-wider text-secondary block">Teléfono Registrado</span>
-                              <span className="font-bold text-dental-deep-navy block">
-                                {pacienteEncontrado.telefono}
-                              </span>
-                            </div>
-                          </div>
-                        </div>
-
-                        {/* Datos demográficos y clínicos consultados */}
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 border-t border-border-subtle/50 text-xs">
-                          <div className="flex items-start gap-2">
-                            <span className="material-symbols-outlined text-[16px] text-primary shrink-0 mt-0.5">wc</span>
-                            <div className="min-w-0 flex-1">
-                              <span className="text-[10px] font-bold uppercase tracking-wider text-secondary block">Sexo / Nacimiento</span>
-                              <span className="font-bold text-dental-deep-navy block">
-                                {pacienteEncontrado.sexo || 'No especificado'} {pacienteEncontrado.fechaNacimiento ? `• ${pacienteEncontrado.fechaNacimiento}` : ''}
-                              </span>
-                            </div>
-                          </div>
-                          <div className="flex items-start gap-2">
-                            <span className="material-symbols-outlined text-[16px] text-primary shrink-0 mt-0.5">mail</span>
-                            <div className="min-w-0 flex-1">
-                              <span className="text-[10px] font-bold uppercase tracking-wider text-secondary block">Correo Registrado</span>
-                              <span className="font-bold text-dental-deep-navy truncate block">
-                                {pacienteEncontrado.email || 'No registrado'}
-                              </span>
-                            </div>
-                          </div>
-                        </div>
-                      </div>
-                    )}
+                    </div>
                   </div>
 
                   <button
@@ -3435,27 +3497,39 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
               SECCIÓN 2: TURNOS MATUTINOS Y VESPERTINOS CON ESCALA DE COLOR
              =================================================================== */}
 
-          {/* Leyenda Orientativa en Escala de Afluencia Armónica y Positiva */}
-          <div className="flex items-center justify-between flex-wrap gap-2 text-[10px] sm:text-[11px] text-secondary bg-surface-subtle-ice px-3.5 py-2.5 rounded-2xl border border-border-subtle shadow-2xs">
-            <span className="font-extrabold text-dental-deep-navy flex items-center gap-1.5">
-              <span className="material-symbols-outlined text-[17px] text-primary">schedule</span>
-              Guía de Afluencia ({selectedDate ? formatearFechaLegibleIso(selectedDate) : 'Día seleccionado'}):
-            </span>
-            <div className="flex items-center gap-2 sm:gap-2.5 flex-wrap">
-              <span className="inline-flex items-center gap-1.5 font-bold text-emerald-900 bg-emerald-50 px-2.5 py-1 rounded-full border border-emerald-200 shadow-2xs">
-                <span className="w-2 h-2 rounded-full bg-emerald-500" />
-                Atención Ágil (Mayor holgura)
-              </span>
-              <span className="inline-flex items-center gap-1.5 font-bold text-sky-900 bg-sky-50 px-2.5 py-1 rounded-full border border-sky-200 shadow-2xs">
-                <span className="w-2 h-2 rounded-full bg-sky-500" />
-                Demanda Habitual (Espacio regular)
-              </span>
-              <span className="inline-flex items-center gap-1.5 font-bold text-amber-900 bg-amber-50 px-2.5 py-1 rounded-full border border-amber-200 shadow-2xs">
-                <span className="w-2 h-2 rounded-full bg-amber-500" />
-                Franja Popular (Mayor preferencia)
-              </span>
-            </div>
-          </div>
+          {/* Guía de Afluencia en 2 Columnas: Izquierda (Citas del día) | Derecha (Leyenda Semáforo) */}
+          {(() => {
+            const semDia = getSemaforoDia(selectedDate);
+            return (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center text-[10px] sm:text-[11px] text-secondary bg-surface-subtle-ice px-3.5 py-3 rounded-2xl border border-border-subtle shadow-2xs">
+                <div className="flex flex-col items-start gap-1.5">
+                  <span className="font-extrabold text-dental-deep-navy flex items-center gap-1.5">
+                    <span className="material-symbols-outlined text-[17px] text-primary">schedule</span>
+                    Guía de Afluencia ({selectedDate ? formatearFechaLegibleIso(selectedDate) : 'Día seleccionado'})
+                  </span>
+                  <span className={`inline-flex items-center gap-1.5 font-extrabold px-3 py-1 rounded-full border ${semDia.badgeClass}`}>
+                    <span className={`w-2 h-2 rounded-full ${semDia.dotClass}`} />
+                    <span>{semDia.etiqueta} • {semDia.detalle}</span>
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap sm:justify-end items-center gap-1.5">
+                  <span className="inline-flex items-center gap-1.5 font-bold text-emerald-900 bg-emerald-50 px-2.5 py-1 rounded-full border border-emerald-200 shadow-2xs">
+                    <span className="w-2 h-2 rounded-full bg-emerald-500" />
+                    Verde: Atención Ágil
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 font-bold text-amber-900 bg-amber-50 px-2.5 py-1 rounded-full border border-amber-200 shadow-2xs">
+                    <span className="w-2 h-2 rounded-full bg-amber-500" />
+                    Ámbar: Demanda Media
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 font-bold text-rose-900 bg-rose-50 px-2.5 py-1 rounded-full border border-rose-200 shadow-2xs">
+                    <span className="w-2 h-2 rounded-full bg-rose-500" />
+                    Rojo: Muy Solicitado
+                  </span>
+                </div>
+              </div>
+            );
+          })()}
 
           {/* Turno Mañana: 08:30 AM, 09:15 AM, 10:00 AM, 11:00 AM */}
           <div className={`bg-surface-subtle-ice p-3.5 rounded-2xl border border-border-subtle ${!mananaHabilitado ? 'opacity-60' : ''}`}>
@@ -3487,12 +3561,9 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
                         const disp = semana6Dias.find((d) => !d.noDisponibleEnSede && !d.esPasado);
                         setSelectedDate(disp?.isoDate || semana6Dias[0]?.isoDate || '');
                       }
-                      const debeCaptarSelfie = !fotoSelfie;
-                      if (pacienteEncontrado && nombres.trim() && !debeCaptarSelfie) {
-                        setOpenStep(null);
-                        setTimeout(() => {
-                          summaryCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                        }, 80);
+                      if (pacienteEncontrado && nombres.trim()) {
+                        setOpenStep('patient');
+                        setShowSummaryModal(true);
                       } else {
                         setOpenStep('patient');
                         setTimeout(() => {
@@ -3572,12 +3643,9 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
                         const disp = semana6Dias.find((d) => !d.noDisponibleEnSede && !d.esPasado);
                         setSelectedDate(disp?.isoDate || semana6Dias[0]?.isoDate || '');
                       }
-                      const debeCaptarSelfie = !fotoSelfie;
-                      if (pacienteEncontrado && nombres.trim() && !debeCaptarSelfie) {
-                        setOpenStep(null);
-                        setTimeout(() => {
-                          summaryCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                        }, 80);
+                      if (pacienteEncontrado && nombres.trim()) {
+                        setOpenStep('patient');
+                        setShowSummaryModal(true);
                       } else {
                         setOpenStep('patient');
                         setTimeout(() => {
@@ -3716,8 +3784,8 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ onBack, onNavigateTab 
                     Selfie Vinculada
                   </span>
                 ) : (
-                  <span className="text-[9.5px] font-black px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-300">
-                    Recomendada para Box Clínico
+                  <span className="text-[9.5px] font-black px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-300">
+                    Opcional • Editable
                   </span>
                 )}
               </div>

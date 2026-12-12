@@ -1256,6 +1256,7 @@ app.get('/api/pacientes/cedula/:cedula', async (c) => {
       COALESCE(p.sexo, r.sexo, 'Femenino') AS sexo,
       COALESCE(p.fecha_nacimiento, r.fecha_nacimiento, '') AS fecha_nacimiento,
       COALESCE(p.condicion_medica_id, r.condicion_medica_id, 'ninguna') AS condicion_medica_id,
+      COALESCE(p.avatar_url, '') AS avatar_url,
       COALESCE(r.motivo, 'Evaluación Integral Odontológica') AS motivo,
       COALESCE(r.fecha_cita, '2024-10-25') AS fecha_cita,
       COALESCE(r.hora_inicio, '09:00 AM') AS hora_inicio,
@@ -1277,6 +1278,7 @@ app.get('/api/pacientes/cedula/:cedula', async (c) => {
       COALESCE(r.sexo, 'Femenino') AS sexo,
       COALESCE(r.fecha_nacimiento, '') AS fecha_nacimiento,
       COALESCE(r.condicion_medica_id, 'ninguna') AS condicion_medica_id,
+      '' AS avatar_url,
       r.motivo,
       r.fecha_cita,
       r.hora_inicio,
@@ -1299,6 +1301,10 @@ app.get('/api/pacientes/cedula/:cedula', async (c) => {
       nombres: enmascararNombrePaciente(row.nombres || 'Paciente'),
       cedula: row.cedula,
       telefono: enmascararTelefonoPaciente(row.telefono || ''),
+      sexo: row.sexo || 'Femenino',
+      fechaNacimiento: row.fecha_nacimiento || '',
+      condicionMedicaId: row.condicion_medica_id || 'ninguna',
+      avatarUrl: row.avatar_url || undefined,
       sedeId: row.sede_id,
     });
   }
@@ -1312,6 +1318,7 @@ app.get('/api/pacientes/cedula/:cedula', async (c) => {
     sexo: row.sexo || 'Femenino',
     fechaNacimiento: row.fecha_nacimiento || '',
     condicionMedicaId: row.condicion_medica_id || 'ninguna',
+    avatarUrl: row.avatar_url || undefined,
     motivo: row.motivo,
     fechaCita: row.fecha_cita,
     horaInicio: row.hora_inicio,
@@ -3184,6 +3191,7 @@ async function _initControlDataTablesInternal(db: D1Database) {
   try { await db.prepare("ALTER TABLE pacientes ADD COLUMN condicion_medica_id TEXT DEFAULT 'ninguna'").run(); } catch (_) {}
   try { await db.prepare("ALTER TABLE pacientes ADD COLUMN fecha_nacimiento TEXT").run(); } catch (_) {}
   try { await db.prepare("ALTER TABLE pacientes ADD COLUMN email TEXT").run(); } catch (_) {}
+  try { await db.prepare("ALTER TABLE pacientes ADD COLUMN avatar_url TEXT").run(); } catch (_) {}
   try { await db.prepare("ALTER TABLE staff_odontologos ADD COLUMN avatar TEXT").run(); } catch (_) {}
   try { await db.prepare("ALTER TABLE staff_higienistas ADD COLUMN avatar TEXT").run(); } catch (_) {}
   try { await db.prepare("ALTER TABLE staff_higienistas ADD COLUMN email TEXT").run(); } catch (_) {}
@@ -4468,6 +4476,9 @@ app.post('/api/public/pacientes/autoregistro', async (c) => {
     .first();
 
   if (existing && !authUser) {
+    if (typeof b.avatarUrl === 'string' && b.avatarUrl.trim()) {
+      await db.prepare(`UPDATE pacientes SET avatar_url = ? WHERE id = ?`).bind(b.avatarUrl.trim(), existing.id).run();
+    }
     return c.json({ success: true, id: existing.id, cedula: cedulaCanonica, existing: true });
   }
 
@@ -4478,11 +4489,12 @@ app.post('/api/public/pacientes/autoregistro', async (c) => {
 
   await db
     .prepare(
-      `INSERT INTO pacientes (id, cedula, nombres, apellidos, telefono, email, sexo, fecha_nacimiento, condicion_medica_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO pacientes (id, cedula, nombres, apellidos, telefono, email, sexo, fecha_nacimiento, condicion_medica_id, avatar_url)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET
          telefono = COALESCE(NULLIF(excluded.telefono, ''), pacientes.telefono),
-         email = COALESCE(NULLIF(excluded.email, ''), pacientes.email)`
+         email = COALESCE(NULLIF(excluded.email, ''), pacientes.email),
+         avatar_url = COALESCE(NULLIF(excluded.avatar_url, ''), pacientes.avatar_url)`
     )
     .bind(
       id,
@@ -4493,7 +4505,8 @@ app.post('/api/public/pacientes/autoregistro', async (c) => {
       b.email || '',
       b.sexo || 'Femenino',
       b.fechaNacimiento || null,
-      b.condicionMedicaId || 'ninguna'
+      b.condicionMedicaId || 'ninguna',
+      b.avatarUrl || null
     )
     .run();
 
@@ -5014,8 +5027,8 @@ app.post('/api/control-data/pacientes', async (c) => {
   // 3. Upsert atómico en la tabla maestra pacientes
   await db
     .prepare(
-      `INSERT INTO pacientes (id, cedula, nombres, apellidos, telefono, email, sexo, fecha_nacimiento, condicion_medica_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO pacientes (id, cedula, nombres, apellidos, telefono, email, sexo, fecha_nacimiento, condicion_medica_id, avatar_url)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET
          cedula = excluded.cedula,
          nombres = excluded.nombres,
@@ -5024,7 +5037,8 @@ app.post('/api/control-data/pacientes', async (c) => {
          email = excluded.email,
          sexo = excluded.sexo,
          fecha_nacimiento = excluded.fecha_nacimiento,
-         condicion_medica_id = excluded.condicion_medica_id`
+         condicion_medica_id = excluded.condicion_medica_id,
+         avatar_url = COALESCE(NULLIF(excluded.avatar_url, ''), pacientes.avatar_url)`
     )
     .bind(
       id,
@@ -5035,7 +5049,8 @@ app.post('/api/control-data/pacientes', async (c) => {
       b.email || '',
       b.sexo || 'Femenino',
       b.fechaNacimiento || null,
-      b.condicionMedicaId || 'ninguna'
+      b.condicionMedicaId || 'ninguna',
+      b.avatarUrl || null
     )
     .run();
 

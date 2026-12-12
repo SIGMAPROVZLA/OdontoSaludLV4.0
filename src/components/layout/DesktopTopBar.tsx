@@ -174,7 +174,7 @@ export const DesktopTopBar: React.FC<DesktopTopBarProps> = ({ onNavigateTab }) =
         </button>
 
         <a
-          href={buildPublicBookingUrl({ sede: sedeId, src: 'app' })}
+          href={buildPublicBookingUrl({ src: 'app' })}
           target="_blank"
           rel="noopener noreferrer"
           className="inline-flex items-center gap-1.5 px-3 xl:px-4 py-2 rounded-xl bg-primary hover:bg-dental-deep-navy text-white text-xs font-bold transition-all active:scale-95 shadow-sm whitespace-nowrap shrink-0 cursor-pointer"

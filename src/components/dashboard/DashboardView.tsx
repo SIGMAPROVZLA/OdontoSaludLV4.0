@@ -302,7 +302,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigateTab }) =
         </div>
         <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
           <a
-            href={buildPublicBookingUrl({ sede: sedeId, src: 'app' })}
+            href={buildPublicBookingUrl({ src: 'app' })}
             target="_blank"
             rel="noopener noreferrer"
             className="flex flex-col items-center text-center p-2 rounded-xl bg-surface-subtle-ice hover:bg-surface-container border border-border-subtle transition-all active:scale-95"

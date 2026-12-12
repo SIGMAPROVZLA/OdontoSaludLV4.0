@@ -3,6 +3,7 @@ import { useTasaCambio } from '../../context/TasaCambioContext';
 import { useSede } from '../../context/SedeContext';
 import { ApiClient } from '../../services/api';
 import { normalizarFechaInput } from '../../utils/dateNormalization';
+import { compressImage } from '../../utils/imageCompression';
 import { SquarePhotoAdjusterModal } from '../common/SquarePhotoAdjusterModal';
 import { ToothLoadingOverlay } from '../booking/ToothLoadingOverlay';
 import { emitSessionUpdated, getActiveSessionUser } from '../../utils/userSession';
@@ -1438,6 +1439,7 @@ export const ControlDataView: React.FC = () => {
   const [pacEmail, setPacEmail] = useState('');
   const [pacCondicionId, setPacCondicionId] = useState('ninguna');
   const [pacSedeId, setPacSedeId] = useState<SedeId | 'ambas'>('victoria');
+  const [pacAvatarUrl, setPacAvatarUrl] = useState('');
   const [pacSearchQuery, setPacSearchQuery] = useState('');
 
   const isPacFormComplete =
@@ -1456,6 +1458,7 @@ export const ControlDataView: React.FC = () => {
     setPacEmail('');
     setPacCondicionId('ninguna');
     setPacSedeId('victoria');
+    setPacAvatarUrl('');
   };
 
   const handleEditarPaciente = (p: PacienteItem) => {
@@ -1484,6 +1487,7 @@ export const ControlDataView: React.FC = () => {
     setPacEmail(p.email || '');
     setPacCondicionId(p.condicionMedicaId || 'ninguna');
     setPacSedeId(p.sedeId || 'victoria');
+    setPacAvatarUrl(p.avatarUrl || '');
     setShowPacForm(true);
   };
 
@@ -1505,6 +1509,7 @@ export const ControlDataView: React.FC = () => {
       fechaNacimiento: normalizarFechaInput(pacFechaNacimiento),
       condicionMedicaId: pacCondicionId,
       sedeId: pacSedeId,
+      avatarUrl: pacAvatarUrl || undefined,
     };
 
     if (editPacId) {
@@ -4650,6 +4655,58 @@ export const ControlDataView: React.FC = () => {
                 <span className="material-symbols-outlined text-[13px]">close</span>
                 <span>Cerrar</span>
               </button>
+            </div>
+
+            <div className="flex items-center gap-3 p-2.5 rounded-xl bg-surface-subtle-ice border border-border-subtle">
+              {pacAvatarUrl ? (
+                <img
+                  src={pacAvatarUrl}
+                  alt={pacNombres || 'Paciente'}
+                  className="w-12 h-12 rounded-xl object-cover ring-2 ring-primary/20 shrink-0"
+                />
+              ) : (
+                <div className="w-12 h-12 rounded-xl bg-white border border-dashed border-primary/40 flex items-center justify-center text-primary shrink-0">
+                  <span className="material-symbols-outlined text-[22px]">person</span>
+                </div>
+              )}
+              <div className="flex-1 min-w-0">
+                <span className="text-[11px] font-bold text-dental-deep-navy block">
+                  Foto de Perfil del Paciente (Opcional)
+                </span>
+                <div className="flex items-center gap-2 mt-1 flex-wrap">
+                  <input
+                    type="file"
+                    id="data-paciente-avatar-input"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={async (e) => {
+                      const file = e.target.files?.[0];
+                      if (!file) return;
+                      try {
+                        const compressed = await compressImage(file, { maxWidth: 480, maxHeight: 480, quality: 0.78 });
+                        setPacAvatarUrl(compressed);
+                      } catch {
+                        // ignorar error de lectura
+                      }
+                    }}
+                  />
+                  <label
+                    htmlFor="data-paciente-avatar-input"
+                    className="px-2.5 py-1 rounded-lg bg-primary text-white text-[10px] font-bold cursor-pointer hover:bg-dental-deep-navy transition-colors"
+                  >
+                    {pacAvatarUrl ? 'Cambiar Foto' : 'Subir Foto'}
+                  </label>
+                  {pacAvatarUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setPacAvatarUrl('')}
+                      className="px-2 py-1 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 text-[10px] font-bold cursor-pointer"
+                    >
+                      Quitar
+                    </button>
+                  )}
+                </div>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
