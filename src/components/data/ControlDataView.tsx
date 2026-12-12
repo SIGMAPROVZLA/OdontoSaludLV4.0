@@ -24,6 +24,7 @@ import {
   InventarioItem,
   LaboratorioItem,
   Cita,
+  PagoItem,
   SedeId,
   SedeInfo,
   BoxInfo,
@@ -622,7 +623,7 @@ const NIVELES_RIESGO: CondicionMedicaItem['nivelRiesgo'][] = [
   'Crítico',
 ];
 
-type DataTabKey = 'sedes' | 'odontologos' | 'higienistas' | 'pacientes' | 'citas' | 'tratamientos' | 'condiciones' | 'cierres' | 'inventario' | 'laboratorios';
+type DataTabKey = 'sedes' | 'odontologos' | 'higienistas' | 'pacientes' | 'citas' | 'tratamientos' | 'condiciones' | 'cierres' | 'cobros' | 'inventario' | 'laboratorios';
 
 // Clase utilitaria para iluminar bordes de campos cuando se están llenando o ya contienen valor
 const getIlluminatedFieldClass = (isFilled: boolean) =>
@@ -662,7 +663,27 @@ export const ControlDataView: React.FC = () => {
     return () => window.removeEventListener('odontosalud_quick_action', consumeQuickAction);
   }, []);
   const handleSelectModuleTab = (key: DataTabKey) => {
-    setActiveTab((prev) => (prev === key ? null : key));
+    setActiveTab((prev) => {
+      const next = prev === key ? null : key;
+      if (next === 'cobros') setDetailedTableOpen(true);
+      return next;
+    });
+  };
+
+  const [cobrosD1, setCobrosD1] = useState<PagoItem[]>([]);
+  const [isLoadingCobrosD1, setIsLoadingCobrosD1] = useState(false);
+  const [detailedTableOpen, setDetailedTableOpen] = useState(false);
+
+  const cargarCobrosD1 = async () => {
+    setIsLoadingCobrosD1(true);
+    try {
+      const data = await ApiClient.getPagos(undefined, 500);
+      setCobrosD1(Array.isArray(data) ? data : []);
+    } catch {
+      // ignore
+    } finally {
+      setIsLoadingCobrosD1(false);
+    }
   };
 
   // Estado del Módulo 00: Configuración Maestra de Sedes (Fuente de la Verdad)
@@ -870,6 +891,7 @@ export const ControlDataView: React.FC = () => {
   // Sincronización con Cloudflare D1 al montar
   useEffect(() => {
     cargarCierresDiarios();
+    cargarCobrosD1();
     ApiClient.getControlData().then((remote) => {
       if (!remote) return;
       if (remote.odontologos && remote.odontologos.length > 0) {
@@ -2015,7 +2037,282 @@ export const ControlDataView: React.FC = () => {
       count: laboratorios.length,
       badgeExtra: laboratorios.filter((l) => l.estado === 'listo_en_clinica').length > 0 ? `${laboratorios.filter((l) => l.estado === 'listo_en_clinica').length} en clínica` : undefined,
     },
+    {
+      key: 'cobros',
+      label: 'Módulo 10 • Cobros & Transacciones D1',
+      shortLabel: 'Cobros D1',
+      icon: 'receipt_long',
+      count: cobrosD1.length,
+    },
   ];
+
+  // Configuración unificada de Tabla Detallada + Exportación CSV/PDF para todos los módulos
+  const detailedTableConfig = useMemo<{
+    title: string;
+    headers: string[];
+    rows: { id: string; cells: string[]; raw: any }[];
+  } | null>(() => {
+    if (!activeTab) return null;
+    switch (activeTab) {
+      case 'sedes':
+        return {
+          title: 'Sedes Clínicas OdontoSalud',
+          headers: ['ID', 'Nombre', 'Ciudad', 'Teléfono', 'Horario', 'Boxes'],
+          rows: Object.values(sedesDisponibles).map((s) => ({
+            id: s.id,
+            cells: [s.id, s.nombre, s.ciudad || '', s.telefono || '', `${s.horarioApertura || ''} - ${s.horarioCierre || ''}`.trim(), String(s.boxes?.length || s.totalBoxes || 0)],
+            raw: s,
+          })),
+        };
+      case 'odontologos':
+        return {
+          title: 'Staff de Odontólogos',
+          headers: ['Nombre', 'Cédula', 'C.O.V.', 'Especialidad', 'Sede', 'Turno', 'Honorarios %', 'Estado'],
+          rows: odontologos.map((o) => ({
+            id: o.id,
+            cells: [o.nombres, o.cedula, o.cov || '', o.especialidad || '', o.sedeId, o.turno, `${o.porcentajeHonorarios}%`, o.estado],
+            raw: o,
+          })),
+        };
+      case 'higienistas':
+        return {
+          title: 'Equipo de Higienistas Dentales',
+          headers: ['Nombre', 'Cédula', 'MPPS', 'Especialidad', 'Sede', 'Turno', 'Estado'],
+          rows: higienistas.map((h) => ({
+            id: h.id,
+            cells: [h.nombres, h.cedula, h.registroMpps || '', h.areaEspecialidad || '', h.sedeId, h.turno, h.estado],
+            raw: h,
+          })),
+        };
+      case 'pacientes':
+        return {
+          title: 'Padrón de Pacientes',
+          headers: ['Nombre', 'Cédula', 'Sexo', 'Fecha Nac.', 'Teléfono', 'Email'],
+          rows: pacientes.map((p) => ({
+            id: p.id,
+            cells: [p.nombres, p.cedula, p.sexo || '', p.fechaNacimiento || '', p.telefono || '', p.email || ''],
+            raw: p,
+          })),
+        };
+      case 'citas':
+        return {
+          title: 'Agenda de Citas Clínicas',
+          headers: ['Paciente', 'Cédula', 'Fecha', 'Hora', 'Sede', 'Tratamiento', 'Estado'],
+          rows: citas.map((c) => ({
+            id: c.id,
+            cells: [c.pacienteNombre, c.pacienteCedula || '', c.fechaCita || '', c.horaInicio || '', c.sedeId, c.motivo || '', c.estado],
+            raw: c,
+          })),
+        };
+      case 'tratamientos':
+        return {
+          title: 'Arancel de Tratamientos Clínicos',
+          headers: ['Código', 'Nombre', 'Categoría', 'Precio USD', 'Insumos USD', 'Activo'],
+          rows: tratamientos.map((t) => ({
+            id: t.id,
+            cells: [t.codigo, t.nombre, t.categoria, `$${Number(t.costoUsd || 0).toFixed(2)}`, `$${Number(t.costoInsumosUsd || 0).toFixed(2)}`, t.activo ? 'Sí' : 'No'],
+            raw: t,
+          })),
+        };
+      case 'condiciones':
+        return {
+          title: 'Condiciones Médicas CIE',
+          headers: ['Código', 'Nombre', 'Categoría', 'Riesgo', 'Activo'],
+          rows: condicionesMedicas.map((c) => ({
+            id: c.id,
+            cells: [c.codigoCie || '', c.nombre, c.categoria || '', c.nivelRiesgo || '', c.activo ? 'Sí' : 'No'],
+            raw: c,
+          })),
+        };
+      case 'cierres':
+        return {
+          title: 'Cierres Diarios de Caja D1',
+          headers: ['Fecha', 'Sede', 'Total USD', 'Total Bs', 'Tasa BCV', 'Pagos', 'Cerrado Por'],
+          rows: cierresDiarios.map((c) => ({
+            id: c.id,
+            cells: [c.fecha, c.sedeId, `$${Number(c.totalUsd || 0).toFixed(2)}`, `${Number(c.totalBs || 0).toFixed(2)}`, `${Number(c.tasaBcv || 0).toFixed(2)}`, String(c.cantidadPagos || 0), c.cerradoPor || ''],
+            raw: c,
+          })),
+        };
+      case 'cobros':
+        return {
+          title: 'Cobros & Transacciones Registradas en D1',
+          headers: ['Recibo', 'Fecha', 'Paciente', 'Cédula', 'Tratamiento', 'Odontólogo', 'Método', 'Ref.', 'Monto USD', 'Monto Bs'],
+          rows: cobrosD1.map((p) => ({
+            id: p.id,
+            cells: [
+              p.id,
+              (p.fechaPago || '').replace('T', ' ').slice(0, 16),
+              p.pacienteNombre || '',
+              p.pacienteCedula || '',
+              p.procedimiento || '',
+              p.odontologoNombre || 'Staff',
+              p.metodo,
+              p.referencia || '—',
+              `$${Number(p.montoUsd || 0).toFixed(2)}`,
+              `${Number(p.montoBs || 0).toFixed(2)}`,
+            ],
+            raw: p,
+          })),
+        };
+      case 'inventario':
+        return {
+          title: 'Inventario de Insumos & Materiales',
+          headers: ['Código', 'Nombre', 'Categoría', 'Stock', 'Mínimo', 'Costo USD'],
+          rows: inventario.map((i) => ({
+            id: i.id,
+            cells: [i.codigo, i.nombre, i.categoria, String(i.stockActual), String(i.stockMinimo), `$${Number(i.precioCompraUsd || 0).toFixed(2)}`],
+            raw: i,
+          })),
+        };
+      case 'laboratorios':
+        return {
+          title: 'Laboratorios Dentales & Prótesis',
+          headers: ['Paciente', 'Trabajo', 'Laboratorio', 'Costo USD', 'Entrega', 'Estado'],
+          rows: laboratorios.map((l) => ({
+            id: l.id,
+            cells: [l.pacienteNombre, l.tipoTrabajo, l.laboratorioNombre, `$${Number(l.costoLaboratorioUsd || 0).toFixed(2)}`, l.fechaPrometidaEntrega || '', l.estado],
+            raw: l,
+          })),
+        };
+      default:
+        return null;
+    }
+  }, [activeTab, sedesDisponibles, odontologos, higienistas, pacientes, citas, tratamientos, condicionesMedicas, cierresDiarios, cobrosD1, inventario, laboratorios]);
+
+  const exportarModuloCsv = () => {
+    if (!detailedTableConfig || !activeTab) return;
+    const esc = (v: string) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const csvLines = [
+      detailedTableConfig.headers.map(esc).join(','),
+      ...detailedTableConfig.rows.map((r) => r.cells.map(esc).join(',')),
+    ];
+    const blob = new Blob(['\uFEFF' + csvLines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `odontosalud_${activeTab}_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast(`📄 CSV de ${detailedTableConfig.title} exportado (${detailedTableConfig.rows.length} registros).`);
+  };
+
+  const exportarModuloPdf = () => {
+    if (!detailedTableConfig || !activeTab) return;
+    const win = window.open('', '_blank', 'width=1024,height=768');
+    if (!win) {
+      showToast('⚠️ Permite las ventanas emergentes para generar el informe PDF.');
+      return;
+    }
+    const escHtml = (s: string) =>
+      String(s ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+    const fechaGen = new Date().toLocaleString('es-VE');
+    const ths = detailedTableConfig.headers.map((h) => `<th>${escHtml(h)}</th>`).join('');
+    const trs = detailedTableConfig.rows
+      .map((r) => `<tr>${r.cells.map((c) => `<td>${escHtml(c)}</td>`).join('')}</tr>`)
+      .join('');
+    win.document.write(`<!doctype html>
+<html lang="es"><head><meta charset="utf-8" />
+<title>${escHtml(detailedTableConfig.title)} - OdontoSalud</title>
+<style>
+  body { font-family: Arial, Helvetica, sans-serif; color: #0f172a; margin: 24px; font-size: 11px; }
+  .header { display: flex; align-items: center; justify-content: space-between; border-bottom: 2px solid #0f766e; padding-bottom: 12px; margin-bottom: 16px; }
+  .header-left { display: flex; align-items: center; gap: 12px; }
+  .header img { height: 48px; }
+  h1 { margin: 0; font-size: 16px; color: #0f172a; }
+  .meta { font-size: 10px; color: #475569; margin-top: 2px; }
+  table { width: 100%; border-collapse: collapse; margin-top: 8px; }
+  th { background: #0f172a; color: #ffffff; text-align: left; padding: 7px 8px; font-size: 10px; text-transform: uppercase; }
+  td { border-bottom: 1px solid #e2e8f0; padding: 6px 8px; vertical-align: top; }
+  tr:nth-child(even) td { background: #f8fafc; }
+  .footer { margin-top: 16px; font-size: 10px; color: #64748b; border-top: 1px dashed #cbd5e1; padding-top: 8px; }
+</style></head><body>
+  <div class="header">
+    <div class="header-left">
+      <img src="${window.location.origin}/brand/logo-odontosalud-vertical.png" alt="OdontoSalud" />
+      <div>
+        <h1>${escHtml(detailedTableConfig.title)}</h1>
+        <div class="meta">OdontoSalud La Victoria &bull; Informe de Gestión Clínica &bull; Generado: ${escHtml(fechaGen)}</div>
+      </div>
+    </div>
+    <div class="meta"><strong>Total registros:</strong> ${detailedTableConfig.rows.length}</div>
+  </div>
+  <table><thead><tr>${ths}</tr></thead><tbody>${trs}</tbody></table>
+  <div class="footer">Documento sin valor fiscal — Reporte informativo interno generado desde Control de Data D1.</div>
+  <script>window.onload = () => { setTimeout(() => window.print(), 250); };</script>
+</body></html>`);
+    win.document.close();
+  };
+
+  const handleActualizarModuloActivo = async () => {
+    if (!activeTab) return;
+    await withD1Loading('Actualizando módulo desde D1...', 'Sincronizando registros en tiempo real', async () => {
+      if (activeTab === 'cobros') {
+        await cargarCobrosD1();
+      } else if (activeTab === 'cierres') {
+        await cargarCierresDiarios();
+      } else if (activeTab === 'sedes') {
+        await recargarConfigSedes();
+      } else {
+        ApiClient.invalidateControlDataCache();
+        const remote = await ApiClient.getControlData();
+        if (remote) {
+          if (remote.odontologos) setOdontologos(normalizarListaOdontologos(remote.odontologos));
+          if (remote.higienistas) setHigienistas(remote.higienistas);
+          if (remote.tratamientos) setTratamientos(remote.tratamientos);
+          if (remote.pacientes) setPacientes(remote.pacientes.map((p) => ({ ...p, fechaNacimiento: normalizarFechaInput(p.fechaNacimiento) })));
+          if (remote.citas) setCitas(remote.citas);
+          if (remote.condicionesMedicas) setCondicionesMedicas(remote.condicionesMedicas);
+        }
+      }
+    });
+    showToast('🔄 Datos del módulo actualizados desde Cloudflare D1.');
+  };
+
+  const handleEditarFilaModulo = (raw: any) => {
+    if (!activeTab) return;
+    if (activeTab === 'sedes') {
+      seleccionarSedeParaEditar(raw.id);
+    } else if (activeTab === 'odontologos') {
+      handleEditarOdontologo(raw);
+    } else if (activeTab === 'higienistas') {
+      handleEditarHigienista(raw);
+    } else if (activeTab === 'pacientes') {
+      handleEditarPaciente(raw);
+    } else if (activeTab === 'tratamientos') {
+      handleEditarTratamiento(raw);
+    } else if (activeTab === 'condiciones') {
+      handleEditarCondicionMedica(raw);
+    } else {
+      showToast('ℹ️ Este registro histórico es de solo auditoría D1 (inmutable).');
+      return;
+    }
+    window.scrollTo({ top: 320, behavior: 'smooth' });
+  };
+
+  const handleBorrarFilaModulo = async (raw: any) => {
+    if (!activeTab) return;
+    if (activeTab === 'odontologos') return handleEliminarOdontologo(raw.id, raw.nombres);
+    if (activeTab === 'higienistas') return handleEliminarHigienista(raw.id, raw.nombres);
+    if (activeTab === 'pacientes') return handleEliminarPaciente(raw.id, raw.nombres);
+    if (activeTab === 'citas') return handleEliminarCita(raw.id, raw.pacienteNombre);
+    if (activeTab === 'tratamientos') return handleEliminarTratamiento(raw.id, raw.nombre);
+    if (activeTab === 'condiciones') return handleEliminarCondicionMedica(raw.id, raw.nombre);
+    if (activeTab === 'inventario') {
+      setInventario((prev) => prev.filter((i) => i.id !== raw.id));
+      showToast(`🗑️ Insumo "${raw.nombre}" eliminado.`);
+      return;
+    }
+    if (activeTab === 'laboratorios') {
+      setLaboratorios((prev) => prev.filter((l) => l.id !== raw.id));
+      showToast(`🗑️ Orden de laboratorio "${raw.tipoTrabajo}" eliminada.`);
+      return;
+    }
+    showToast('🔒 Por integridad contable, los registros D1 de cobros/cierres/sedes no se eliminan desde aquí.');
+  };
 
   return (
     <div className="flex flex-col gap-6 pb-32">
@@ -2058,7 +2355,7 @@ export const ControlDataView: React.FC = () => {
           <div className="flex items-center gap-2 self-start md:self-auto">
             <div className="px-3.5 py-2 rounded-xl bg-white/10 border border-white/15 text-xs text-white font-bold flex items-center gap-2">
               <span className="material-symbols-outlined text-[16px] text-vibrant-cyan">layers</span>
-              <span>10 Módulos Sincronizados</span>
+              <span>11 Módulos Sincronizados</span>
             </div>
           </div>
         </div>
@@ -2443,7 +2740,7 @@ export const ControlDataView: React.FC = () => {
               Módulos de Segmentación de Datos
             </span>
             <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-surface-container text-dental-deep-navy">
-              10 Módulos de Gestión
+              11 Módulos de Gestión
             </span>
           </div>
           <div className="flex items-center gap-2">
@@ -2519,6 +2816,166 @@ export const ControlDataView: React.FC = () => {
       {/* =====================================================================
           RENDERIZADO SEGMENTADO POR PESTAÑAS (MÁXIMA CLARIDAD Y RESPONSIVIDAD)
          ===================================================================== */}
+
+      {/* ---------------------------------------------------------------------
+          MÓDULO 10: COBROS & TRANSACCIONES D1
+         --------------------------------------------------------------------- */}
+      {activeTab === 'cobros' && (
+        <section className="bg-surface-clean-white rounded-3xl p-5 shadow-soft-elevated border border-border-subtle flex flex-col gap-4 relative overflow-hidden animate-in fade-in duration-300">
+          <div className="pointer-events-none absolute inset-x-0 top-0 h-1.5 bg-gradient-to-r from-emerald-500 via-primary to-dental-deep-navy" />
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-border-subtle pb-3">
+            <div className="flex items-center gap-3">
+              <div className="w-11 h-11 rounded-2xl bg-emerald-600 text-white flex items-center justify-center shadow-sm shrink-0">
+                <span className="material-symbols-outlined text-[24px]">receipt_long</span>
+              </div>
+              <div>
+                <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800">
+                  Módulo 10
+                </span>
+                <h2 className="font-display font-black text-base sm:text-lg text-dental-deep-navy mt-0.5">
+                  Cobros & Transacciones Registradas en D1
+                </h2>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 text-xs font-bold">
+              <span className="px-3 py-1.5 rounded-xl bg-emerald-50 text-emerald-800 border border-emerald-200">
+                Total: ${cobrosD1.reduce((acc, p) => acc + Number(p.montoUsd || 0), 0).toFixed(2)} USD
+              </span>
+              <span className="px-3 py-1.5 rounded-xl bg-surface-subtle-ice text-dental-deep-navy border border-border-subtle">
+                {cobrosD1.length} recibos
+              </span>
+            </div>
+          </div>
+          {isLoadingCobrosD1 && (
+            <p className="text-xs text-secondary flex items-center gap-1.5">
+              <span className="material-symbols-outlined text-[15px] animate-spin">sync</span>
+              Sincronizando cobros desde Cloudflare D1...
+            </p>
+          )}
+        </section>
+      )}
+
+      {/* =====================================================================
+          TARJETA DESPLEGABLE UNIVERSAL: TABLA DE DATOS DETALLADA + EXPORTAR
+         ===================================================================== */}
+      {activeTab && detailedTableConfig && (
+        <section className="bg-surface-clean-white rounded-3xl border border-border-subtle shadow-soft-elevated overflow-hidden animate-in fade-in duration-200">
+          <div className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-surface-subtle-ice/60 border-b border-border-subtle">
+            <button
+              type="button"
+              onClick={() => setDetailedTableOpen((prev) => !prev)}
+              className="flex items-center gap-2.5 text-left cursor-pointer group"
+            >
+              <div className="w-9 h-9 rounded-xl bg-dental-deep-navy text-white flex items-center justify-center shrink-0">
+                <span className="material-symbols-outlined text-[19px]">table_view</span>
+              </div>
+              <div>
+                <div className="flex items-center gap-2">
+                  <h3 className="font-display font-black text-sm text-dental-deep-navy">
+                    Tabla de Datos Detallada • {detailedTableConfig.title}
+                  </h3>
+                  <span className="px-2 py-0.5 rounded-full bg-primary/10 text-primary text-[10px] font-extrabold">
+                    {detailedTableConfig.rows.length} reg.
+                  </span>
+                </div>
+                <span className="text-[11px] text-secondary font-medium">
+                  {detailedTableOpen ? 'Pulsa para contraer la tabla detallada' : 'Pulsa para desplegar registros, editar, borrar o exportar'}
+                </span>
+              </div>
+              <span className="material-symbols-outlined text-dental-deep-navy ml-1 transition-transform">
+                {detailedTableOpen ? 'expand_less' : 'expand_more'}
+              </span>
+            </button>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleActualizarModuloActivo}
+                className="px-3 py-1.5 rounded-xl bg-white hover:bg-surface-container text-dental-deep-navy border border-border-subtle text-xs font-bold flex items-center gap-1.5 transition-all active:scale-95 cursor-pointer"
+              >
+                <span className="material-symbols-outlined text-[15px]">refresh</span>
+                <span>Actualizar</span>
+              </button>
+              <button
+                type="button"
+                onClick={exportarModuloCsv}
+                className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 transition-all active:scale-95 cursor-pointer shadow-xs"
+                title="Exportar solo datos en formato CSV"
+              >
+                <span className="material-symbols-outlined text-[15px]">csv</span>
+                <span>Exportar CSV</span>
+              </button>
+              <button
+                type="button"
+                onClick={exportarModuloPdf}
+                className="px-3 py-1.5 rounded-xl bg-dental-deep-navy hover:bg-primary text-white text-xs font-bold flex items-center gap-1.5 transition-all active:scale-95 cursor-pointer shadow-xs"
+                title="Exportar informe con encabezados y títulos de columna en PDF"
+              >
+                <span className="material-symbols-outlined text-[15px]">picture_as_pdf</span>
+                <span>Exportar PDF</span>
+              </button>
+            </div>
+          </div>
+
+          {detailedTableOpen && (
+            <div className="overflow-x-auto scrollbar-thin max-h-[460px]">
+              {detailedTableConfig.rows.length === 0 ? (
+                <div className="p-6 text-center text-xs text-secondary">
+                  No hay registros disponibles en este módulo.
+                </div>
+              ) : (
+                <table className="w-full min-w-[720px] text-left text-xs border-collapse">
+                  <thead className="sticky top-0 bg-dental-deep-navy text-white z-10">
+                    <tr>
+                      {detailedTableConfig.headers.map((h) => (
+                        <th key={h} className="py-2.5 px-3 text-[10px] font-black uppercase tracking-wider">
+                          {h}
+                        </th>
+                      ))}
+                      <th className="py-2.5 px-3 text-[10px] font-black uppercase tracking-wider text-center">
+                        Acciones
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border-subtle">
+                    {detailedTableConfig.rows.map((row) => (
+                      <tr key={row.id} className="hover:bg-surface-subtle-ice/70 transition-colors">
+                        {row.cells.map((cell, idx) => (
+                          <td key={idx} className="py-2.5 px-3 text-xs text-dental-deep-navy font-medium whitespace-normal break-words">
+                            {cell || '—'}
+                          </td>
+                        ))}
+                        <td className="py-2.5 px-3 text-center whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => handleEditarFilaModulo(row.raw)}
+                              className="px-2 py-1 rounded-lg bg-primary/10 hover:bg-primary hover:text-white text-primary text-[11px] font-bold inline-flex items-center gap-1 transition-all cursor-pointer"
+                              title="Editar registro"
+                            >
+                              <span className="material-symbols-outlined text-[14px]">edit</span>
+                              <span>Editar</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleBorrarFilaModulo(row.raw)}
+                              className="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-600 hover:text-white text-rose-700 text-[11px] font-bold inline-flex items-center gap-1 transition-all cursor-pointer"
+                              title="Borrar registro"
+                            >
+                              <span className="material-symbols-outlined text-[14px]">delete</span>
+                              <span>Borrar</span>
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          )}
+        </section>
+      )}
 
       {/* ---------------------------------------------------------------------
           MÓDULO 00: DATOS ODONTOSALUD LA VICTORIA (FUENTE DE LA VERDAD D1)

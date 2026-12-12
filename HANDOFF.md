@@ -21,11 +21,16 @@
 - Agregado **gráfico de torta SVG animado** con distribución de métodos de pago según filtros activos, **indicador de evaluación** (`Δ %` vs ayer / semana anterior / mes anterior) y tarjeta inferior de **Balance Financiero en Función del Tiempo** (comparativas Hoy/Semana/Mes + barras de tendencia últimos 7 días).
 - `ApiClient.getPagos` ampliado a `limit=300` por defecto para alimentar los comparativos temporales.
 
-### D. Verificación Local y Despliegues Cloudflare
+### D. Comprobante de Ingreso, Pagos Realizados, Latencia y Tabla Detallada en `#Data`
+- **Comprobante de Ingreso (`BillingView.tsx`, `src/server/index.ts`):** Logo institucional (`/brand/logo-odontosalud-vertical.png`), filas sin recorte para Paciente, Cédula, Tratamiento y Odontólogo, nota *"Documento sin valor fiscal — Comprobante de uso exclusivamente informativo y de control clínico interno"*, y `ToothLoadingOverlay` al registrar cobros.
+- **Navegación sin latencia (`src/App.tsx`):** Prefetch en tiempo inactivo de los chunks clínicos y `ApiClient.getControlData()` al autenticar, más `startTransition` en cambios de pestaña.
+- **`#Data` (`ControlDataView.tsx`):** Nuevo módulo **`Cobros D1`** (Módulo 10) en Módulos de Segmentación + **Tarjeta Desplegable de Tabla Detallada** para los 11 módulos con botones **Actualizar**, **Exportar CSV** (datos puros), **Exportar PDF** (informe con logo y encabezados) y acciones por fila (**Editar**, **Borrar**).
+
+### E. Verificación Local y Despliegues Cloudflare
 - `npx tsc --noEmit`: `0` errores.
 - `npx vitest run`: **28/28** pruebas aprobadas.
-- `npm run build`: `107` módulos compilados (`11.73s`).
-- Desplegados en producción: `odontosalud-api` (`8d244b7e-af1e-4ba8-84de-4d5018e5a34a`) y `odontosalud-app` (`app.odontosaludlv.com`).
+- `npm run build`: `107` módulos compilados (`8.63s`).
+- Desplegados en producción: `odontosalud-api` (`034ec8b8-5f7f-46c1-bef4-153da3765e1a`) y `odontosalud-app` (`app.odontosaludlv.com`).
 
 ---
 

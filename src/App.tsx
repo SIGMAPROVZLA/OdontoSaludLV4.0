@@ -1,4 +1,4 @@
-import React, { useState, useEffect, Suspense, lazy } from 'react';
+import React, { useState, useEffect, Suspense, lazy, startTransition } from 'react';
 import { SedeProvider } from './context/SedeContext';
 import { TasaCambioProvider } from './context/TasaCambioContext';
 import { ThemePaletteProvider } from './context/ThemePaletteContext';
@@ -34,6 +34,28 @@ const SuperAdminView = lazy(() => import('./components/superadmin/SuperAdminView
 import { LandingView } from './components/landing/LandingView';
 import { ConfirmarCitaPublicView } from './components/booking/ConfirmarCitaPublicView';
 const LoginView = lazy(() => import('./components/auth/LoginView').then((m) => ({ default: m.LoginView })));
+
+let clinicalChunksPrefetched = false;
+const prefetchClinicalModules = () => {
+  if (clinicalChunksPrefetched || typeof window === 'undefined') return;
+  clinicalChunksPrefetched = true;
+  const run = () => {
+    void import('./components/dashboard/DashboardView');
+    void import('./components/billing/BillingView');
+    void import('./components/data/ControlDataView');
+    void import('./components/agenda/AgendaView');
+    void import('./components/odontogram/OdontogramView');
+    void import('./components/booking/AppointmentCoordinationView');
+    void import('./components/superadmin/SuperAdminView');
+    void import('./components/booking/VictoriaAssistantModal');
+    void ApiClient.getControlData();
+  };
+  if (typeof (window as any).requestIdleCallback === 'function') {
+    (window as any).requestIdleCallback(run, { timeout: 1200 });
+  } else {
+    globalThis.setTimeout(run, 250);
+  }
+};
 
 const ViewFallback: React.FC = () => {
   const [progreso, setProgreso] = useState(14);
@@ -122,7 +144,9 @@ export const AppContent: React.FC = () => {
   const [authChecked, setAuthChecked] = useState<boolean>(() => !getAuthToken());
 
   const setActiveTab = (tab: TabId) => {
-    setActiveTabState(tab);
+    startTransition(() => {
+      setActiveTabState(tab);
+    });
     if (typeof window !== 'undefined') {
       const currentHashQuery = window.location.hash.includes('?') ? `?${window.location.hash.split('?')[1]}` : '';
       window.location.hash = tab === 'dashboard' ? '' : `${tab}${tab === 'reserva' ? currentHashQuery : ''}`;
@@ -131,7 +155,9 @@ export const AppContent: React.FC = () => {
 
   useEffect(() => {
     const handleHashChange = () => {
-      setActiveTabState(parseTabFromLocation());
+      startTransition(() => {
+        setActiveTabState(parseTabFromLocation());
+      });
     };
     const handleSessionSync = () => {
       setAuthUser(getActiveSessionUser());
@@ -159,6 +185,14 @@ export const AppContent: React.FC = () => {
       window.removeEventListener(EVENT_SESION_ACTUALIZADA, handleSessionSync);
     };
   }, []);
+
+  useEffect(() => {
+    if (authUser && isAppHost()) {
+      prefetchClinicalModules();
+    } else if (authUser && activeTab !== 'landing' && activeTab !== 'reserva' && activeTab !== 'login') {
+      prefetchClinicalModules();
+    }
+  }, [authUser, activeTab]);
 
   useEffect(() => {
     if (activeTab === 'reserva' && isAppHost()) {
