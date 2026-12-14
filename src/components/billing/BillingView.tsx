@@ -85,7 +85,7 @@ export const BillingView: React.FC = () => {
   const [selectedPresupuestoId, setSelectedPresupuestoId] = useState<string>('');
   const [montoUsd, setMontoUsd] = useState<number>(0);
   const [tipoPago, setTipoPago] = useState<'completo' | 'abono'>('completo');
-  const [metodo, setMetodo] = useState<MetodoPago>('pago_movil');
+  const [metodo, setMetodo] = useState<MetodoPago | ''>('');
   const [referencia, setReferencia] = useState('');
   const [fotoComprobante, setFotoComprobante] = useState<string | null>(null);
   const [isCompressingFoto, setIsCompressingFoto] = useState(false);
@@ -140,10 +140,15 @@ export const BillingView: React.FC = () => {
   const [carruselTab, setCarruselTab] = useState<'box_hoy' | 'reservas_citas' | 'saldos_pendientes'>('box_hoy');
   const [busquedaRapidaCobro, setBusquedaRapidaCobro] = useState('');
 
-  // Estado para OCR de Comprobantes Bancarios (Optimización 1)
+  // Estado para OCR de Comprobantes Bancarios (Optimización 1) y Calidad de Imagen
   const [isScanningOcr, setIsScanningOcr] = useState(false);
   const [ocrProgreso, setOcrProgreso] = useState<number>(0);
   const [ocrResultado, setOcrResultado] = useState<BankOcrResult | null>(null);
+  const [calidadFotoComprobante, setCalidadFotoComprobante] = useState<{
+    apta: boolean;
+    titulo: string;
+    detalle: string;
+  } | null>(null);
 
   // Estado para Cobranza Xpress en Recepción (Selector Verde/Rojo)
   const [xpressEnabled, setXpressEnabled] = useState(false);
@@ -618,15 +623,94 @@ export const BillingView: React.FC = () => {
     return undefined;
   }, [presupuestos, selectedPresupuestoId, reservasCitasPorConciliar, tasaBcv]);
 
+  // Evaluar calidad visual del comprobante en cliente (resolución, iluminación y contraste)
+  const evaluarCalidadComprobante = async (
+    dataUrl: string,
+    ocrData: BankOcrResult | null
+  ): Promise<{ apta: boolean; titulo: string; detalle: string }> => {
+    try {
+      const img = new Image();
+      await new Promise<void>((resolve, reject) => {
+        img.onload = () => resolve();
+        img.onerror = () => reject(new Error('No se pudo leer la imagen'));
+        img.src = dataUrl;
+      });
+      const minDim = Math.min(img.width, img.height);
+      if (minDim < 300) {
+        return {
+          apta: false,
+          titulo: 'Hay que mejorar la foto',
+          detalle: `Resolución baja (${img.width}×${img.height}px). Acerca más la cámara o usa la captura original.`,
+        };
+      }
+      const c = document.createElement('canvas');
+      const scale = Math.min(1, 240 / Math.max(img.width, img.height));
+      c.width = Math.max(1, Math.round(img.width * scale));
+      c.height = Math.max(1, Math.round(img.height * scale));
+      const ctx = c.getContext('2d');
+      if (ctx) {
+        ctx.drawImage(img, 0, 0, c.width, c.height);
+        const pixels = ctx.getImageData(0, 0, c.width, c.height).data;
+        let sum = 0;
+        let sumSq = 0;
+        let count = 0;
+        for (let i = 0; i < pixels.length; i += 16) {
+          const lum = 0.299 * pixels[i] + 0.587 * pixels[i + 1] + 0.114 * pixels[i + 2];
+          sum += lum;
+          sumSq += lum * lum;
+          count++;
+        }
+        const mean = count > 0 ? sum / count : 128;
+        const variance = count > 0 ? Math.max(0, sumSq / count - mean * mean) : 900;
+        const stdDev = Math.sqrt(variance);
+
+        if (mean < 38 || mean > 244) {
+          return {
+            apta: false,
+            titulo: 'Hay que mejorar la foto',
+            detalle: mean < 38 ? 'Imagen muy oscura. Toma la foto con mejor iluminación.' : 'Exceso de brillo o reflejo. Evita destellos sobre el comprobante.',
+          };
+        }
+        if (stdDev < 22) {
+          return {
+            apta: false,
+            titulo: 'Hay que mejorar la foto',
+            detalle: 'Imagen borrosa o con bajo contraste. Enfoca el texto del comprobante.',
+          };
+        }
+      }
+      if (ocrData && (ocrData.referencia || ocrData.monto)) {
+        return {
+          apta: true,
+          titulo: 'Imagen apta',
+          detalle: 'Comprobante nítido, legible y verificado automáticamente.',
+        };
+      }
+      return {
+        apta: true,
+        titulo: 'Imagen apta',
+        detalle: 'Buena nitidez, iluminación y resolución para respaldo.',
+      };
+    } catch {
+      return {
+        apta: false,
+        titulo: 'Hay que mejorar la foto',
+        detalle: 'No se pudo verificar la nitidez. Intenta adjuntarla nuevamente.',
+      };
+    }
+  };
+
   // Manejar captura o subida de foto del comprobante con Canvas Único + OCR de 2 Capas Escalonadas
   const handleSubirComprobante = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
 
     setIsCompressingFoto(true);
     setIsScanningOcr(true);
     setOcrProgreso(10);
     setOcrResultado(null);
+    setCalidadFotoComprobante(null);
 
     try {
       const { compressedDataUrl, ocrCanvas } = await prepareBankReceiptBuffers(file, {
@@ -645,6 +729,8 @@ export const BillingView: React.FC = () => {
         onEdgeFallback: (dataUrl) => ApiClient.escanearComprobanteEdge(dataUrl, presupuestoSeleccionado?.sedeId || (sedeId as any)),
       });
       setOcrResultado(ocrData);
+      const calidad = await evaluarCalidadComprobante(compressedDataUrl, ocrData);
+      setCalidadFotoComprobante(calidad);
 
       // Autocompletar referencia si fue detectada
       if (ocrData.referencia) {
@@ -670,7 +756,7 @@ export const BillingView: React.FC = () => {
         ocrData.banco?.toLowerCase().includes('bancamiga') ||
         ocrData.banco?.toLowerCase().includes('bnc')
       ) {
-        if (metodo === 'efectivo_usd' || metodo === 'efectivo_bs') {
+        if (!metodo || metodo === 'efectivo_usd' || metodo === 'efectivo_bs') {
           setMetodo('pago_movil');
         }
       }
@@ -704,39 +790,62 @@ export const BillingView: React.FC = () => {
     }
   };
 
+  // Posicionar y enfocar automáticamente el campo faltante en la tarjeta Cobranza
+  const focusAndScrollCobroField = (elementId: string) => {
+    const el = document.getElementById(elementId);
+    if (!el) return;
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    window.setTimeout(() => {
+      if (typeof (el as HTMLElement).focus === 'function') {
+        (el as HTMLElement).focus({ preventScroll: true });
+      }
+    }, 180);
+  };
+
   // Registro de Cobro en D1 con Prevención de Duplicados, Cobranza Xpress y Comprobante
   const handleCobro = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorCobro(null);
 
-    if (xpressEnabled) {
+    if (xpressEnabled || !selectedPresupuestoId) {
       const nombreTrim = xpressNombre.trim();
       const cedulaDigits = xpressCedulaNum.replace(/[^0-9]/g, '');
       const tratTrim = xpressTratamiento.trim();
 
       if (nombreTrim.length < 3 || !nombreTrim.includes(' ')) {
-        setErrorCobro('Ingresa el Nombre y Apellido completo del paciente para Cobranza Xpress.');
+        setErrorCobro('Ingresa el Nombre y Apellido completo del paciente.');
+        focusAndScrollCobroField('cobro-nombre');
         return;
       }
       if (cedulaDigits.length < 5 || cedulaDigits.length > 10) {
         setErrorCobro('Ingresa un número de cédula válido (5 a 10 dígitos).');
+        focusAndScrollCobroField('cobro-cedula');
         return;
       }
       if (tratTrim.length < 2) {
         setErrorCobro('Indica el tratamiento o consulta realizada.');
+        focusAndScrollCobroField('cobro-tratamiento');
         return;
       }
       if (!xpressOdontologoId) {
         setErrorCobro('Selecciona el odontólogo responsable del tratamiento.');
+        focusAndScrollCobroField('cobro-odontologo');
         return;
       }
       if (montoUsd <= 0) {
         setErrorCobro('El monto a cobrar en USD debe ser mayor a 0.');
+        focusAndScrollCobroField('cobro-monto-usd');
+        return;
+      }
+      if (!metodo) {
+        setErrorCobro('Selecciona el método de pago antes de registrar.');
+        focusAndScrollCobroField('cobro-metodo-pago');
         return;
       }
       const esEfectivoXpr = metodo === 'efectivo_usd' || metodo === 'efectivo_bs' || (metodo as any) === 'divisas_efectivo';
       if (!esEfectivoXpr && !referencia.trim()) {
         setErrorCobro('Para pagos electrónicos, captura el comprobante con OCR o ingresa la referencia bancaria.');
+        focusAndScrollCobroField('cobro-referencia');
         return;
       }
 
@@ -802,7 +911,7 @@ export const BillingView: React.FC = () => {
           reciboId: res.reciboId,
           paciente: nombreTrim,
           cedula: cedulaFormateada,
-          procedimiento: `${tratTrim} (Xpress)`,
+          procedimiento: xpressEnabled ? `${tratTrim} (Xpress)` : tratTrim,
           odontologoNombre: docSeleccionado?.nombres || res.odontologoNombre || 'No especificado',
           montoUsd,
           montoBs: montoBsCalculado,
@@ -821,8 +930,10 @@ export const BillingView: React.FC = () => {
         setXpressTratamiento('');
         setXpressOdontologoId('');
         setMontoUsd(0);
+        setMetodo('');
         setReferencia('');
         setFotoComprobante(null);
+        setCalidadFotoComprobante(null);
         setOcrResultado(null);
         await Promise.all([
           cargarPresupuestosYResumen(filtroSedeFinanciera),
@@ -843,6 +954,13 @@ export const BillingView: React.FC = () => {
 
     if (montoUsd <= 0) {
       setErrorCobro('El monto a cobrar en USD debe ser mayor a 0.');
+      focusAndScrollCobroField('cobro-monto-usd');
+      return;
+    }
+
+    if (!metodo) {
+      setErrorCobro('Selecciona el método de pago antes de registrar.');
+      focusAndScrollCobroField('cobro-metodo-pago');
       return;
     }
 
@@ -851,6 +969,7 @@ export const BillingView: React.FC = () => {
       setErrorCobro(`Se requiere el número de comprobante o referencia bancaria para pagos con ${
         metodo === 'pago_movil' ? 'Pago Móvil' : metodo === 'punto_venta' ? 'Punto de Venta' : 'Transferencia'
       }.`);
+      focusAndScrollCobroField('cobro-referencia');
       return;
     }
 
@@ -919,8 +1038,10 @@ export const BillingView: React.FC = () => {
       });
 
       // Limpiar formulario y recargar datos frescos de D1
+      setMetodo('');
       setReferencia('');
       setFotoComprobante(null);
+      setCalidadFotoComprobante(null);
       setOcrResultado(null);
       await Promise.all([
         cargarPresupuestosYResumen(filtroSedeFinanciera),
@@ -1210,10 +1331,10 @@ export const BillingView: React.FC = () => {
             </div>
           )}
 
-          {/* Línea 2: Pestañas Hoy | Semana | Mes + Selector sutil Vista Cajero + Tasa BCV en la misma línea */}
-          <div className="flex items-center justify-between gap-1.5 flex-wrap">
+          {/* Línea 2: Pestañas Hoy | Semana | Mes + Selector discreto Vista Cajero + Tasa BCV en una sola línea */}
+          <div className="flex items-center justify-between gap-1 sm:gap-2 flex-nowrap">
             {!vistaCajero ? (
-              <div className="flex items-center gap-1 bg-white/10 backdrop-blur-xs p-1 rounded-xl border border-white/20 shadow-inner">
+              <div className="flex items-center gap-0.5 sm:gap-1 bg-white/10 backdrop-blur-xs p-0.5 sm:p-1 rounded-xl border border-white/20 shadow-inner shrink-0">
                 {([
                   { id: 'hoy', label: 'Hoy' },
                   { id: 'semana', label: 'Semana' },
@@ -1223,7 +1344,7 @@ export const BillingView: React.FC = () => {
                     key={p.id}
                     type="button"
                     onClick={() => setPeriodoFinanciero(p.id)}
-                    className={`px-2 sm:px-3 py-1 rounded-lg text-[10.5px] sm:text-xs font-extrabold transition-all active:scale-95 cursor-pointer ${
+                    className={`px-1.5 sm:px-3 py-1 rounded-lg text-[10px] sm:text-xs font-extrabold transition-all active:scale-95 cursor-pointer whitespace-nowrap ${
                       periodoFinanciero === p.id
                         ? 'bg-primary text-white shadow-sm ring-1 ring-white/30'
                         : 'text-surface-container hover:text-white hover:bg-white/10'
@@ -1234,12 +1355,12 @@ export const BillingView: React.FC = () => {
                 ))}
               </div>
             ) : (
-              <span className="px-2.5 py-1 rounded-xl bg-white/10 border border-white/20 text-[10.5px] font-bold text-white">
+              <span className="px-2 py-1 rounded-lg bg-white/10 border border-white/20 text-[10px] sm:text-xs font-bold text-white whitespace-nowrap truncate">
                 📍 {filtroSedeFinanciera === 'tovar' ? 'Colonia Tovar' : 'La Victoria'} • Hoy
               </span>
             )}
 
-            <div className="flex items-center gap-1.5 ml-auto">
+            <div className="flex items-center gap-1 sm:gap-1.5 ml-auto shrink-0">
               {!isRecepcionOnly && (
                 <button
                   type="button"
@@ -1256,25 +1377,26 @@ export const BillingView: React.FC = () => {
                       setActiveTab('cobros');
                     }
                   }}
-                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-xl text-[10px] sm:text-[11px] font-semibold border transition-all active:scale-95 cursor-pointer ${
+                  className={`inline-flex items-center gap-1 px-1.5 sm:px-2 py-1 rounded-lg text-[9.5px] sm:text-[11px] font-semibold border transition-all active:scale-95 cursor-pointer whitespace-nowrap shrink-0 ${
                     vistaCajero
-                      ? 'bg-white/20 text-white border-white/40'
-                      : 'bg-white/5 text-white/75 border-white/15 hover:bg-white/15 hover:text-white'
+                      ? 'bg-white/20 text-white border-white/35'
+                      : 'bg-transparent text-white/65 border-white/10 hover:bg-white/10 hover:text-white'
                   }`}
                   title="Alternar entre Vista Cajero simplificada (1 día) y Vista Completa"
                 >
-                  <span className="material-symbols-outlined text-[13px]">point_of_sale</span>
-                  <span>Vista Cajero</span>
+                  <span className="material-symbols-outlined text-[12px] sm:text-[13px]">point_of_sale</span>
+                  <span className="sm:hidden">Cajero</span>
+                  <span className="hidden sm:inline">Vista Cajero</span>
                 </button>
               )}
 
               <button
                 type="button"
                 onClick={() => actualizarTasaEnLinea(true)}
-                className="inline-flex items-center gap-1 bg-primary hover:bg-white hover:text-dental-deep-navy text-white px-2.5 py-1 rounded-xl font-bold transition-all text-[10.5px] sm:text-xs active:scale-95 border border-border-subtle/30 cursor-pointer shrink-0"
+                className="inline-flex items-center gap-1 bg-primary hover:bg-white hover:text-dental-deep-navy text-white px-2 sm:px-2.5 py-1 rounded-lg sm:rounded-xl font-bold transition-all text-[9.5px] sm:text-xs active:scale-95 border border-border-subtle/30 cursor-pointer whitespace-nowrap shrink-0"
                 title="Actualizar tasa oficial en vivo con el BCV"
               >
-                <span className={`material-symbols-outlined text-[13px] ${isRefreshing ? 'animate-spin' : ''}`}>
+                <span className={`material-symbols-outlined text-[12px] sm:text-[13px] ${isRefreshing ? 'animate-spin' : ''}`}>
                   sync
                 </span>
                 <span>BCV: {Number(tasaBcv).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Bs/$</span>
@@ -1622,6 +1744,7 @@ export const BillingView: React.FC = () => {
           <form
             id="form-cobro-box"
             onSubmit={handleCobro}
+            noValidate
             className="bg-surface-clean-white rounded-2xl p-4 shadow-sm border border-border-subtle flex flex-col gap-3.5"
           >
             <div className="flex items-center justify-between gap-2">
@@ -1662,38 +1785,55 @@ export const BillingView: React.FC = () => {
               </button>
             </div>
 
-            {xpressEnabled && (
-              <div className="p-3.5 sm:p-4 rounded-2xl bg-emerald-50/70 border border-emerald-200 flex flex-col gap-3 animate-in fade-in slide-in-from-top-2 duration-200">
+            {(xpressEnabled || !presupuestoSeleccionado) && (
+              <div
+                className={`p-3.5 sm:p-4 rounded-2xl border flex flex-col gap-3 animate-in fade-in slide-in-from-top-2 duration-200 ${
+                  xpressEnabled
+                    ? 'bg-emerald-50/70 border-emerald-200'
+                    : 'bg-surface-subtle-ice border-border-subtle'
+                }`}
+              >
                 <div className="flex items-center gap-2">
-                  <div className="w-8 h-8 rounded-xl bg-emerald-600 text-white flex items-center justify-center shadow-xs">
-                    <span className="material-symbols-outlined text-[18px]">bolt</span>
+                  <div
+                    className={`w-8 h-8 rounded-xl text-white flex items-center justify-center shadow-xs ${
+                      xpressEnabled ? 'bg-emerald-600' : 'bg-primary'
+                    }`}
+                  >
+                    <span className="material-symbols-outlined text-[18px]">
+                      {xpressEnabled ? 'bolt' : 'person_add'}
+                    </span>
                   </div>
-                  <h4 className="font-display font-extrabold text-xs sm:text-sm text-emerald-950">
-                    Cobranza Xpress en Recepción
+                  <h4
+                    className={`font-display font-extrabold text-xs sm:text-sm ${
+                      xpressEnabled ? 'text-emerald-950' : 'text-dental-deep-navy'
+                    }`}
+                  >
+                    {xpressEnabled ? 'Cobranza Xpress en Recepción' : 'Datos del Paciente y Tratamiento'}
                   </h4>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
                   <div className="flex flex-col gap-1">
-                    <label className="text-[11px] font-bold text-emerald-950">Nombre y Apellido</label>
+                    <label htmlFor="cobro-nombre" className="text-[11px] font-bold text-dental-deep-navy">Nombre y Apellido</label>
                     <input
+                      id="cobro-nombre"
                       type="text"
-                      required={xpressEnabled}
+                      required={xpressEnabled || !presupuestoSeleccionado}
                       value={xpressNombre}
                       onChange={(e) => setXpressNombre(e.target.value)}
                       placeholder="Ej: María Pérez"
-                      className="w-full h-10 px-3 rounded-xl bg-white border border-emerald-200 text-xs font-semibold text-dental-deep-navy focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                      className="w-full h-10 px-3 rounded-xl bg-white border border-border-subtle text-xs font-semibold text-dental-deep-navy focus:outline-none focus:ring-2 focus:ring-primary"
                     />
                   </div>
 
                   <div className="flex flex-col gap-1">
-                    <label className="text-[11px] font-bold text-emerald-950">Nro. de Cédula</label>
+                    <label htmlFor="cobro-cedula" className="text-[11px] font-bold text-dental-deep-navy">Nro. de Cédula</label>
                     <div className="flex items-center gap-1.5">
                       <select
                         value={xpressCedulaTipo}
                         onChange={(e) => setXpressCedulaTipo(e.target.value as any)}
                         aria-label="Tipo de documento"
-                        className="h-10 px-2 rounded-xl bg-white border border-emerald-200 text-xs font-extrabold text-dental-deep-navy focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                        className="h-10 px-2 rounded-xl bg-white border border-border-subtle text-xs font-extrabold text-dental-deep-navy focus:outline-none focus:ring-2 focus:ring-primary"
                       >
                         <option value="V">V</option>
                         <option value="E">E</option>
@@ -1701,27 +1841,29 @@ export const BillingView: React.FC = () => {
                         <option value="G">G</option>
                       </select>
                       <input
+                        id="cobro-cedula"
                         type="text"
                         inputMode="numeric"
-                        required={xpressEnabled}
+                        required={xpressEnabled || !presupuestoSeleccionado}
                         value={xpressCedulaNum}
                         onChange={(e) => setXpressCedulaNum(e.target.value.replace(/[^0-9]/g, '').slice(0, 10))}
                         placeholder="Ej: 18456789"
-                        className="flex-1 min-w-0 h-10 px-3 rounded-xl bg-white border border-emerald-200 text-xs font-mono font-bold text-dental-deep-navy focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                        className="flex-1 min-w-0 h-10 px-3 rounded-xl bg-white border border-border-subtle text-xs font-mono font-bold text-dental-deep-navy focus:outline-none focus:ring-2 focus:ring-primary"
                       />
                     </div>
                   </div>
 
                   <div className="flex flex-col gap-1">
-                    <label className="text-[11px] font-bold text-emerald-950">Tratamiento</label>
+                    <label htmlFor="cobro-tratamiento" className="text-[11px] font-bold text-dental-deep-navy">Tratamiento</label>
                     <input
+                      id="cobro-tratamiento"
                       type="text"
                       list="xpress-tratamientos-list"
-                      required={xpressEnabled}
+                      required={xpressEnabled || !presupuestoSeleccionado}
                       value={xpressTratamiento}
                       onChange={(e) => setXpressTratamiento(e.target.value)}
                       placeholder="Ej: Profilaxis Dental / Consulta"
-                      className="w-full h-10 px-3 rounded-xl bg-white border border-emerald-200 text-xs font-semibold text-dental-deep-navy focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                      className="w-full h-10 px-3 rounded-xl bg-white border border-border-subtle text-xs font-semibold text-dental-deep-navy focus:outline-none focus:ring-2 focus:ring-primary"
                     />
                     <datalist id="xpress-tratamientos-list">
                       {tratamientosCatalogo.map((t) => (
@@ -1731,13 +1873,14 @@ export const BillingView: React.FC = () => {
                   </div>
 
                   <div className="flex flex-col gap-1">
-                    <label className="text-[11px] font-bold text-emerald-950">Odontólogo</label>
+                    <label htmlFor="cobro-odontologo" className="text-[11px] font-bold text-dental-deep-navy">Odontólogo</label>
                     <select
-                      required={xpressEnabled}
+                      id="cobro-odontologo"
+                      required={xpressEnabled || !presupuestoSeleccionado}
                       value={xpressOdontologoId}
                       onChange={(e) => setXpressOdontologoId(e.target.value)}
                       aria-label="Odontólogo responsable"
-                      className="w-full h-10 px-3 rounded-xl bg-white border border-emerald-200 text-xs font-semibold text-dental-deep-navy focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                      className="w-full h-10 px-3 rounded-xl bg-white border border-border-subtle text-xs font-semibold text-dental-deep-navy focus:outline-none focus:ring-2 focus:ring-primary"
                     >
                       <option value="">Seleccionar odontólogo...</option>
                       {odontologos.map((doc) => (
@@ -2055,6 +2198,7 @@ export const BillingView: React.FC = () => {
                 <div className="relative flex items-center">
                   <span className="absolute left-3 text-secondary text-sm font-bold">$</span>
                   <input
+                    id="cobro-monto-usd"
                     type="number"
                     min="1"
                     step="any"
@@ -2081,9 +2225,18 @@ export const BillingView: React.FC = () => {
               </div>
             </div>
 
-            {/* Selector de Método de Pago (Zelle sustituido por Efectivo Bolívares) */}
-            <div className="flex flex-col gap-1.5">
-              <label className="text-xs font-bold text-dental-deep-navy">Método de Pago</label>
+            {/* Selector de Método de Pago (sin selección inicial para evitar registros incorrectos) */}
+            <div
+              id="cobro-metodo-pago"
+              tabIndex={-1}
+              className="flex flex-col gap-1.5 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary/50"
+            >
+              <label className="text-xs font-bold text-dental-deep-navy flex items-center justify-between">
+                <span>Método de Pago</span>
+                {!metodo && (
+                  <span className="text-[10px] text-amber-600 font-bold">Selecciona una opción</span>
+                )}
+              </label>
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                 {METODOS_PAGO.map((m) => {
                   const isSelected = metodo === m.id;
@@ -2108,13 +2261,14 @@ export const BillingView: React.FC = () => {
 
             {/* Número de Referencia o Comprobante */}
             <div className="flex flex-col gap-1">
-              <label className="text-xs font-bold text-dental-deep-navy flex items-center justify-between">
+              <label htmlFor="cobro-referencia" className="text-xs font-bold text-dental-deep-navy flex items-center justify-between">
                 <span>Número de Referencia / Serial Bancario</span>
-                {metodo !== 'efectivo_usd' && metodo !== 'efectivo_bs' && (
+                {metodo && metodo !== 'efectivo_usd' && metodo !== 'efectivo_bs' && (
                   <span className="text-[10px] text-amber-600 font-bold">Obligatorio (Prevención Doble Cobro)</span>
                 )}
               </label>
               <input
+                id="cobro-referencia"
                 type="text"
                 value={referencia}
                 onChange={(e) => setReferencia(e.target.value)}
@@ -2225,48 +2379,116 @@ export const BillingView: React.FC = () => {
                 </div>
               )}
 
+              <input
+                type="file"
+                accept="image/*"
+                capture="environment"
+                id="foto-comprobante-camara"
+                onChange={handleSubirComprobante}
+                className="hidden"
+              />
+              <input
+                type="file"
+                accept="image/*"
+                id="foto-comprobante-galeria"
+                onChange={handleSubirComprobante}
+                className="hidden"
+              />
+
               {fotoComprobante ? (
-                <div className="relative rounded-xl overflow-hidden border border-primary/30 max-h-48 bg-dental-deep-navy/5 flex items-center justify-center p-2">
-                  <img
-                    src={fotoComprobante}
-                    alt="Comprobante Bancario"
-                    className="max-h-44 object-contain rounded-lg shadow-sm"
-                  />
-                  <div className="absolute top-2 right-2 flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => setFotoAmpliadaModal(fotoComprobante)}
-                      className="p-1.5 rounded-lg bg-black/60 text-white hover:bg-black/80 transition-all text-xs"
-                      title="Ver imagen ampliada"
-                    >
-                      <span className="material-symbols-outlined text-[15px]">zoom_in</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setFotoComprobante(null)}
-                      className="p-1.5 rounded-lg bg-red-600 text-white hover:bg-red-700 transition-all text-xs"
-                      title="Eliminar foto"
-                    >
-                      <span className="material-symbols-outlined text-[15px]">delete</span>
-                    </button>
+                <div className="flex flex-col gap-2">
+                  <div className="relative rounded-xl overflow-hidden border border-primary/30 max-h-52 bg-dental-deep-navy/5 flex items-center justify-center p-2">
+                    <img
+                      src={fotoComprobante}
+                      alt="Comprobante Bancario"
+                      className="max-h-44 object-contain rounded-lg shadow-sm"
+                    />
+                    <div className="absolute top-2 right-2 flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setFotoAmpliadaModal(fotoComprobante)}
+                        className="p-1.5 rounded-lg bg-black/60 text-white hover:bg-black/80 transition-all text-xs cursor-pointer"
+                        title="Ver imagen ampliada"
+                      >
+                        <span className="material-symbols-outlined text-[15px]">zoom_in</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFotoComprobante(null);
+                          setCalidadFotoComprobante(null);
+                          setOcrResultado(null);
+                        }}
+                        className="p-1.5 rounded-lg bg-red-600 text-white hover:bg-red-700 transition-all text-xs cursor-pointer"
+                        title="Eliminar foto"
+                      >
+                        <span className="material-symbols-outlined text-[15px]">delete</span>
+                      </button>
+                    </div>
                   </div>
+
+                  {calidadFotoComprobante && (
+                    <div
+                      className={`p-2.5 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
+                        calidadFotoComprobante.apta
+                          ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                          : 'bg-amber-50 border-amber-300 text-amber-950'
+                      }`}
+                    >
+                      <div className="flex items-start gap-2 min-w-0">
+                        <span
+                          className={`material-symbols-outlined text-[18px] shrink-0 ${
+                            calidadFotoComprobante.apta ? 'text-emerald-600' : 'text-amber-600'
+                          }`}
+                        >
+                          {calidadFotoComprobante.apta ? 'verified' : 'warning'}
+                        </span>
+                        <div className="min-w-0">
+                          <span className="text-xs font-black block leading-tight">
+                            {calidadFotoComprobante.titulo}
+                          </span>
+                          <span className="text-[11px] font-medium block leading-snug">
+                            {calidadFotoComprobante.detalle}
+                          </span>
+                        </div>
+                      </div>
+
+                      {!calidadFotoComprobante.apta && (
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <label
+                            htmlFor="foto-comprobante-camara"
+                            className="px-2.5 py-1 rounded-lg bg-white border border-amber-300 text-[10.5px] font-bold text-amber-900 hover:bg-amber-100 cursor-pointer flex items-center gap-1"
+                          >
+                            <span className="material-symbols-outlined text-[14px]">photo_camera</span>
+                            <span>Cámara</span>
+                          </label>
+                          <label
+                            htmlFor="foto-comprobante-galeria"
+                            className="px-2.5 py-1 rounded-lg bg-white border border-amber-300 text-[10.5px] font-bold text-amber-900 hover:bg-amber-100 cursor-pointer flex items-center gap-1"
+                          >
+                            <span className="material-symbols-outlined text-[14px]">photo_library</span>
+                            <span>Galería</span>
+                          </label>
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               ) : (
-                <div className="flex items-center gap-2">
-                  <input
-                    type="file"
-                    accept="image/*"
-                    capture="environment"
-                    id="foto-comprobante-input"
-                    onChange={handleSubirComprobante}
-                    className="hidden"
-                  />
+                <div className="grid grid-cols-2 gap-2">
                   <label
-                    htmlFor="foto-comprobante-input"
-                    className="w-full py-2.5 px-3 rounded-xl border border-dashed border-primary/40 bg-white hover:bg-primary/5 text-primary text-xs font-bold flex items-center justify-center gap-2 cursor-pointer transition-all active:scale-[0.99]"
+                    htmlFor="foto-comprobante-camara"
+                    className="py-2.5 px-2.5 rounded-xl border border-dashed border-primary/40 bg-white hover:bg-primary/5 text-primary text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-all active:scale-[0.98] text-center"
                   >
-                    <span className="material-symbols-outlined text-[18px]">photo_camera</span>
-                    <span>{isCompressingFoto ? 'Comprimiendo imagen...' : 'Tomar / Adjuntar Foto del Comprobante'}</span>
+                    <span className="material-symbols-outlined text-[18px] shrink-0">photo_camera</span>
+                    <span>{isCompressingFoto ? 'Procesando...' : 'Abrir Cámara'}</span>
+                  </label>
+                  <label
+                    htmlFor="foto-comprobante-galeria"
+                    className="py-2.5 px-2.5 rounded-xl border border-dashed border-primary/40 bg-white hover:bg-primary/5 text-dental-deep-navy text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-all active:scale-[0.98] text-center"
+                  >
+                    <span className="material-symbols-outlined text-[18px] shrink-0 text-primary">photo_library</span>
+                    <span>{isCompressingFoto ? 'Procesando...' : 'Adjuntar de Galería'}</span>
                   </label>
                 </div>
               )}
@@ -2296,73 +2518,80 @@ export const BillingView: React.FC = () => {
           </form>
 
           {/* =========================================================================
-              TARJETA: HISTORIAL DE PAGOS REALIZADOS & CONCILIACIÓN EN BOX
+              TARJETA: HISTORIAL DE PAGOS REALIZADOS DEL DÍA EN CURSO (2 COLUMNAS)
              ========================================================================= */}
-          <div className="bg-surface-clean-white rounded-2xl p-4 shadow-sm border border-border-subtle flex flex-col gap-3">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-border-subtle pb-3">
-              <div className="flex items-center gap-2.5">
-                <div className="w-10 h-10 rounded-2xl bg-primary/10 text-primary flex items-center justify-center shadow-xs">
-                  <span className="material-symbols-outlined text-[22px]">receipt_long</span>
-                </div>
-                <div>
-                  <h3 className="font-display font-bold text-base text-dental-deep-navy">
-                    Pagos Realizados en Box
-                  </h3>
-                  <p className="text-xs text-secondary">
-                    {pagosRealizados.length} transacciones registradas y conciliadas en Cloudflare D1
-                  </p>
-                </div>
-              </div>
+          {(() => {
+            const hoyYmd = getFechaHoyVenezuelaIso();
+            const toTimestamp = (raw?: string): number => {
+              if (!raw) return 0;
+              const norm = raw.includes('T') || raw.endsWith('Z') ? raw : `${raw.replace(' ', 'T')}Z`;
+              const t = new Date(norm).getTime();
+              return isNaN(t) ? 0 : t;
+            };
+            const toCaracasYmdPago = (raw?: string): string => {
+              if (!raw) return '';
+              const d = new Date(raw.includes('T') || raw.endsWith('Z') ? raw : `${raw.replace(' ', 'T')}Z`);
+              if (isNaN(d.getTime())) return String(raw).slice(0, 10);
+              return new Date(d.getTime() - 4 * 60 * 60 * 1000).toISOString().slice(0, 10);
+            };
+            const pagosDelDia = pagosRealizados
+              .filter((p) => toCaracasYmdPago(p.selladoUtc || p.fechaPago) === hoyYmd)
+              .sort((a, b) => toTimestamp(b.selladoUtc || b.fechaPago) - toTimestamp(a.selladoUtc || a.fechaPago));
 
-              <button
-                type="button"
-                onClick={() => cargarPagosRealizados(filtroSedeFinanciera)}
-                className="px-3 py-1.5 rounded-xl bg-surface-subtle-ice hover:bg-border-subtle text-dental-deep-navy text-xs font-bold transition-all flex items-center gap-1.5 self-start sm:self-auto cursor-pointer"
-              >
-                <span className={`material-symbols-outlined text-[15px] ${isLoadingPagos ? 'animate-spin' : ''}`}>
-                  refresh
-                </span>
-                <span>Actualizar</span>
-              </button>
-            </div>
+            return (
+              <div className="bg-surface-clean-white rounded-2xl p-4 shadow-sm border border-border-subtle flex flex-col gap-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-border-subtle pb-3">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-10 h-10 rounded-2xl bg-primary/10 text-primary flex items-center justify-center shadow-xs">
+                      <span className="material-symbols-outlined text-[22px]">receipt_long</span>
+                    </div>
+                    <div>
+                      <h3 className="font-display font-bold text-base text-dental-deep-navy">
+                        Pagos Realizados
+                      </h3>
+                      <p className="text-xs text-secondary">
+                        {pagosDelDia.length} {pagosDelDia.length === 1 ? 'pago registrado' : 'pagos registrados'} hoy ({hoyYmd}) • Más reciente primero
+                      </p>
+                    </div>
+                  </div>
 
-            {isLoadingPagos ? (
-              <div className="p-8 text-center text-secondary text-xs flex items-center justify-center gap-2">
-                <span className="material-symbols-outlined animate-spin text-[18px]">sync</span>
-                <span>Cargando transacciones desde Cloudflare D1...</span>
-              </div>
-            ) : pagosRealizados.length === 0 ? (
-              <div className="p-8 text-center text-secondary text-xs bg-surface-subtle-ice rounded-xl border border-border-subtle">
-                No hay pagos registrados hoy en esta sede.
-              </div>
-            ) : (
-              <div className="overflow-x-auto scrollbar-thin">
-                <table className="w-full min-w-[680px] text-left text-xs border-collapse">
-                  <thead>
-                    <tr className="border-b border-border-subtle text-[11px] text-secondary font-bold">
-                      <th className="py-2.5 px-3">Fecha & Recibo</th>
-                      <th className="py-2.5 px-3">Paciente</th>
-                      <th className="py-2.5 px-3">Procedimiento</th>
-                      <th className="py-2.5 px-3">Modalidad</th>
-                      <th className="py-2.5 px-3">Método & Ref</th>
-                      <th className="py-2.5 px-3 text-right">Monto USD / Bs</th>
-                      <th className="py-2.5 px-3 text-center">Comprobante</th>
-                      <th className="py-2.5 px-3 text-center">Estado</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-border-subtle font-medium">
-                    {(vistaCajero
-                      ? pagosRealizados.filter((p) => {
-                          const raw = p.selladoUtc || p.fechaPago || '';
-                          const d = new Date(raw.includes('T') || raw.endsWith('Z') ? raw : `${raw.replace(' ', 'T')}Z`);
-                          const ymd = isNaN(d.getTime())
-                            ? String(raw).slice(0, 10)
-                            : new Date(d.getTime() - 4 * 60 * 60 * 1000).toISOString().slice(0, 10);
-                          return ymd === getFechaHoyVenezuelaIso();
-                        })
-                      : pagosRealizados
-                    ).map((pago) => {
-                      const fechaStr = pago.fechaPago ? pago.fechaPago.replace('T', ' ').slice(0, 16) : 'Hoy';
+                  <button
+                    type="button"
+                    onClick={() => cargarPagosRealizados(filtroSedeFinanciera)}
+                    className="px-3 py-1.5 rounded-xl bg-surface-subtle-ice hover:bg-border-subtle text-dental-deep-navy text-xs font-bold transition-all flex items-center gap-1.5 self-start sm:self-auto cursor-pointer"
+                  >
+                    <span className={`material-symbols-outlined text-[15px] ${isLoadingPagos ? 'animate-spin' : ''}`}>
+                      refresh
+                    </span>
+                    <span>Actualizar</span>
+                  </button>
+                </div>
+
+                {isLoadingPagos ? (
+                  <div className="p-8 text-center text-secondary text-xs flex items-center justify-center gap-2">
+                    <span className="material-symbols-outlined animate-spin text-[18px]">sync</span>
+                    <span>Cargando transacciones del día...</span>
+                  </div>
+                ) : pagosDelDia.length === 0 ? (
+                  <div className="p-8 text-center text-secondary text-xs bg-surface-subtle-ice rounded-xl border border-border-subtle">
+                    No hay pagos registrados en el día en curso ({hoyYmd}).
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-2 gap-2 sm:gap-3">
+                    {pagosDelDia.map((pago) => {
+                      const rawTs = pago.selladoUtc || pago.fechaPago || '';
+                      const parsedDate = new Date(rawTs.includes('T') || rawTs.endsWith('Z') ? rawTs : `${rawTs.replace(' ', 'T')}Z`);
+                      const fechaHoraLegible = !isNaN(parsedDate.getTime())
+                        ? parsedDate.toLocaleString('es-VE', {
+                            timeZone: 'America/Caracas',
+                            day: '2-digit',
+                            month: 'short',
+                            hour: '2-digit',
+                            minute: '2-digit',
+                            hour12: true,
+                          })
+                        : (pago.fechaPago ? pago.fechaPago.replace('T', ' ').slice(0, 16) : 'Hoy');
+
                       const metodoLabel =
                         pago.metodo === 'pago_movil'
                           ? 'Pago Móvil'
@@ -2371,92 +2600,35 @@ export const BillingView: React.FC = () => {
                           : pago.metodo === 'efectivo_bs'
                           ? 'Efectivo Bs.'
                           : pago.metodo === 'punto_venta'
-                          ? 'Punto de Venta'
+                          ? 'Punto Venta'
                           : pago.metodo === 'transferencia'
                           ? 'Transferencia'
                           : pago.metodo === 'binance'
-                          ? 'Binance Pay'
+                          ? 'Binance'
                           : pago.metodo;
 
                       return (
-                        <tr key={pago.id} className="hover:bg-surface-subtle-ice/60 transition-colors">
-                          <td className="py-3 px-3">
-                            <span className="font-mono text-[10px] bg-surface-container text-dental-deep-navy font-bold px-1.5 py-0.5 rounded block w-fit">
-                              {pago.id}
-                            </span>
-                            <span className="text-[10px] text-secondary block mt-0.5">{fechaStr}</span>
-                            <span className="text-[9.5px] font-bold text-primary inline-flex items-center gap-1 mt-0.5">
-                              <span>📍 {pago.sedeId === 'tovar' ? 'Colonia Tovar' : 'La Victoria'}</span>
-                              {pago.ubicacionMetodo && pago.ubicacionMetodo !== 'manual' && (
-                                <span className="px-1 rounded bg-primary/10 text-primary uppercase text-[8.5px]">
-                                  {pago.ubicacionMetodo === 'gps' ? 'GPS' : 'WiFi'}
-                                </span>
-                              )}
-                            </span>
-                          </td>
-                          <td className="py-3 px-3 align-top">
-                            <strong className="text-dental-deep-navy block text-xs leading-snug">
-                              {pago.pacienteNombre || 'Paciente'}
-                            </strong>
-                            <span className="text-[11px] text-slate-700 font-mono font-semibold block mt-0.5">
-                              {pago.pacienteCedula || 'Sin cédula'}
-                            </span>
-                          </td>
-                          <td className="py-3 px-3 align-top min-w-[180px]">
-                            <span className="text-xs font-semibold text-dental-deep-navy block whitespace-normal break-words leading-snug">
-                              {pago.procedimiento || 'Tratamiento'}
-                            </span>
-                            {pago.odontologoNombre && (
-                              <span className="text-[11px] text-emerald-800 font-bold block mt-0.5 whitespace-normal break-words">
-                                👨‍⚕️ {pago.odontologoNombre}
+                        <div
+                          key={pago.id}
+                          className="rounded-2xl border border-border-subtle bg-surface-subtle-ice/60 hover:bg-surface-clean-white hover:border-primary/35 p-2.5 sm:p-3.5 flex flex-col justify-between gap-2 transition-all shadow-2xs"
+                        >
+                          {/* Cabecera: Monto prominente + Foto comprobante */}
+                          <div className="flex items-start justify-between gap-1.5">
+                            <div className="min-w-0">
+                              <span className="font-display font-black text-sm sm:text-base text-status-success leading-none block">
+                                ${pago.montoUsd.toFixed(2)} USD
                               </span>
-                            )}
-                            <span className="text-[10px] font-mono text-primary font-bold inline-flex items-center gap-1 mt-0.5">
-                              <span>{pago.presupuestoCodigo}</span>
-                              {pago.presupuestoCodigo?.startsWith('XPR-') && (
-                                <span className="px-1.5 py-0.2 rounded-full bg-emerald-100 text-emerald-800 font-sans font-extrabold">
-                                  Xpress
-                                </span>
-                              )}
-                            </span>
-                          </td>
-                          <td className="py-3 px-3">
-                            <span
-                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                                pago.tipoPago === 'abono'
-                                  ? 'bg-amber-100 text-amber-800'
-                                  : 'bg-emerald-100 text-emerald-800'
-                              }`}
-                            >
-                              {pago.tipoPago === 'abono' ? 'Abono Parcial' : 'Pago Completo'}
-                            </span>
-                          </td>
-                          <td className="py-3 px-3">
-                            <span className="font-bold text-dental-deep-navy block text-[11px]">{metodoLabel}</span>
-                            {pago.referencia ? (
-                              <span className="text-[10px] font-mono text-primary font-semibold">Ref: {pago.referencia}</span>
-                            ) : (
-                              <span className="text-[10px] text-secondary italic">Sin ref</span>
-                            )}
-                          </td>
-                          <td className="py-3 px-3 text-right">
-                            <span className="font-extrabold text-sm text-status-success block">
-                              ${pago.montoUsd.toFixed(2)} USD
-                            </span>
-                            <span className="text-[10px] text-secondary block">
-                              ≈ {(pago.montoBs || pago.montoUsd * (pago.tasaBcv || tasaBcv)).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Bs.
-                            </span>
-                            <span className="text-[10px] font-mono font-bold text-primary block">
-                              Tasa: {Number(pago.tasaBcv || tasaBcv).toFixed(2)} Bs/$
-                            </span>
-                          </td>
-                          <td className="py-3 px-3 text-center">
+                              <span className="text-[10px] sm:text-[11px] font-semibold text-secondary block mt-0.5 truncate">
+                                ≈ {(pago.montoBs || pago.montoUsd * (pago.tasaBcv || tasaBcv)).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Bs.
+                              </span>
+                            </div>
+
                             {pago.fotoComprobanteData ? (
                               <button
                                 type="button"
                                 onClick={() => setFotoAmpliadaModal(pago.fotoComprobanteData!)}
-                                className="w-10 h-10 rounded-lg overflow-hidden border border-primary/30 inline-flex items-center justify-center hover:scale-105 transition-all shadow-xs cursor-pointer"
-                                title="Ver foto del comprobante"
+                                className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg overflow-hidden border border-primary/30 shrink-0 hover:scale-105 transition-transform cursor-pointer"
+                                title="Ver comprobante"
                               >
                                 <img
                                   src={pago.fotoComprobanteData}
@@ -2465,23 +2637,43 @@ export const BillingView: React.FC = () => {
                                 />
                               </button>
                             ) : (
-                              <span className="text-[10px] text-secondary italic">Sin foto</span>
+                              <span className="px-1.5 py-0.5 rounded-md bg-primary/10 text-primary text-[9px] sm:text-[10px] font-bold shrink-0">
+                                {metodoLabel}
+                              </span>
                             )}
-                          </td>
-                          <td className="py-3 px-3 text-center">
-                            <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-bold text-[10px] inline-flex items-center gap-1 border border-emerald-200">
-                              <span className="material-symbols-outlined text-[11px]">verified</span>
-                              <span>Conciliado</span>
+                          </div>
+
+                          {/* Tratamiento y Odontólogo */}
+                          <div className="flex flex-col gap-1 min-w-0">
+                            <p className="text-[11px] sm:text-xs font-bold text-dental-deep-navy leading-snug line-clamp-2">
+                              {pago.procedimiento || 'Tratamiento'}
+                            </p>
+                            <p className="text-[10px] sm:text-[11px] font-bold text-emerald-800 truncate">
+                              👨‍⚕️ {pago.odontologoNombre || 'Odontólogo por asignar'}
+                            </p>
+                            <p className="text-[10px] text-secondary truncate">
+                              {pago.pacienteNombre || 'Paciente'}
+                              {pago.referencia ? ` • Ref: ${pago.referencia}` : ''}
+                            </p>
+                          </div>
+
+                          {/* Pie: Fecha y hora + Sede / Método */}
+                          <div className="pt-1.5 border-t border-border-subtle/70 flex items-center justify-between gap-1 text-[9.5px] sm:text-[10px] text-secondary">
+                            <span className="font-semibold text-dental-deep-navy truncate">
+                              🕒 {fechaHoraLegible}
                             </span>
-                          </td>
-                        </tr>
+                            <span className="font-bold text-primary shrink-0">
+                              {pago.sedeId === 'tovar' ? 'Tovar' : 'Victoria'}
+                            </span>
+                          </div>
+                        </div>
                       );
                     })}
-                  </tbody>
-                </table>
+                  </div>
+                )}
               </div>
-            )}
-          </div>
+            );
+          })()}
 
           {/* Tarjeta de Estadísticas en Función del Tiempo (oculta en Vista Cajero de 1 día) */}
           {!vistaCajero && (
