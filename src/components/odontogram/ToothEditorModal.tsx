@@ -73,8 +73,8 @@ export const ToothEditorModal: React.FC<ToothEditorModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-dental-deep-navy/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
-      <div className="bg-surface-clean-white w-full max-w-lg rounded-t-3xl sm:rounded-2xl p-space-md flex flex-col gap-space-sm shadow-2xl animate-in slide-in-from-bottom duration-200 max-h-[92vh] overflow-y-auto">
+    <div className="fixed inset-0 z-50 bg-dental-deep-navy/70 motion-focus-backdrop flex items-end sm:items-center justify-center p-0 sm:p-4">
+      <div className="motion-shared-modal bg-surface-clean-white w-full max-w-lg rounded-t-3xl sm:rounded-2xl p-space-md flex flex-col gap-space-sm shadow-2xl animate-in slide-in-from-bottom duration-200 max-h-[92vh] overflow-y-auto">
         {/* Cabecera */}
         <div className="flex items-center justify-between border-b pb-3 border-border-subtle">
           <div className="flex items-center gap-space-xs">

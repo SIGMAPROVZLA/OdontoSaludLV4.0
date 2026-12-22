@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { ApiClient } from '../../services/api';
 import { useThemePalette } from '../../context/ThemePaletteContext';
+import { MOTION_EFFECTS_CATALOG, useMotionEffects } from '../../context/MotionEffectsContext';
 import { AuditoriaAccionItem, CorporatePaletteId, EdgeHealthMetrics } from '../../types/clinical';
 import { LiveApiMotionGraphic } from './LiveApiMotionGraphic';
 import { ArchitectureMotionDiagram } from './ArchitectureMotionDiagram';
@@ -14,6 +15,7 @@ interface SuperAdminViewProps {
 
 export const SuperAdminView: React.FC<SuperAdminViewProps> = ({ onNavigateTab }) => {
   const { activePaletteId, palettes, setPalette } = useThemePalette();
+  const { effects, toggleEffect, setAllEffects } = useMotionEffects();
   const [subTab, setSubTab] = useState<'usuarios_auth' | 'paletas' | 'motion_apis' | 'novedades' | 'auditoria'>('usuarios_auth');
   const [health, setHealth] = useState<EdgeHealthMetrics | null>(null);
   const [auditorias, setAuditorias] = useState<AuditoriaAccionItem[]>([]);
@@ -218,7 +220,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({ onNavigateTab })
             }`}
           >
             <span className={`material-symbols-outlined text-[17px] ${subTab === 'paletas' ? 'text-vibrant-cyan' : 'text-primary'}`}>palette</span>
-            <span>Motor Dinámico de Paletas Corporativas</span>
+            <span>Paletas &amp; Efectos UX</span>
           </button>
 
           <button
@@ -391,6 +393,105 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({ onNavigateTab })
               <div>--color-secondary: <span className="text-white font-bold">{palettes.find(p => p.id === activePaletteId)?.colors.mauve}</span></div>
               <div>--color-border: <span className="text-white font-bold">{palettes.find(p => p.id === activePaletteId)?.colors.lilac}</span></div>
               <div>--color-text: <span className="text-white font-bold">{palettes.find(p => p.id === activePaletteId)?.colors.obsidian}</span></div>
+            </div>
+          </div>
+
+          {/* Motor de Transiciones & Efectos Visuales UX (ON / OFF por efecto) */}
+          <div className="pt-4 border-t border-border-subtle flex flex-col gap-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="material-symbols-outlined text-primary text-[21px]">auto_awesome_motion</span>
+                  <h3 className="font-display font-extrabold text-sm sm:text-base text-dental-deep-navy">
+                    Motor de Transiciones &amp; Efectos Visuales (UX)
+                  </h3>
+                </div>
+                <p className="text-xs text-secondary mt-0.5">
+                  Enciende o apaga cada efecto en tiempo real sobre toda la interfaz clínica (aceleración GPU &amp; respeto a reduced-motion).
+                </p>
+              </div>
+              <div className="flex items-center gap-2 self-start sm:self-auto">
+                <button
+                  type="button"
+                  onClick={() => setAllEffects(true)}
+                  className="px-3 py-1.5 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 text-[11px] font-bold transition-all active:scale-95 cursor-pointer"
+                >
+                  Encender todos
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAllEffects(false)}
+                  className="px-3 py-1.5 rounded-xl bg-slate-100 text-slate-700 border border-slate-200 hover:bg-slate-200 text-[11px] font-bold transition-all active:scale-95 cursor-pointer"
+                >
+                  Apagar todos
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+              {MOTION_EFFECTS_CATALOG.map((item) => {
+                const enabled = effects[item.key];
+                return (
+                  <div
+                    key={item.key}
+                    className={`motion-card-interactive p-3.5 rounded-2xl border flex flex-col justify-between gap-3 ${
+                      enabled
+                        ? 'bg-surface-container/60 border-primary/40 shadow-xs'
+                        : 'bg-surface-subtle-ice/60 border-border-subtle opacity-80'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex items-start gap-2.5">
+                        <div
+                          className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                            enabled ? 'bg-primary text-white shadow-xs' : 'bg-slate-200 text-slate-500'
+                          }`}
+                        >
+                          <span className="material-symbols-outlined text-[19px]">{item.icono}</span>
+                        </div>
+                        <div>
+                          <h4 className="font-extrabold text-xs text-dental-deep-navy leading-snug">
+                            {item.titulo}
+                          </h4>
+                          <p className="text-[11px] text-secondary mt-0.5 leading-relaxed">
+                            {item.descripcion}
+                          </p>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={enabled}
+                        aria-label={`Alternar ${item.titulo}`}
+                        onClick={() => toggleEffect(item.key)}
+                        className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                          enabled ? 'bg-emerald-500' : 'bg-slate-300'
+                        }`}
+                      >
+                        <span
+                          className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-sm ring-0 transition duration-200 ${
+                            enabled ? 'translate-x-5' : 'translate-x-0'
+                          }`}
+                        />
+                      </button>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-border-subtle/60 text-[10px]">
+                      <span className="text-secondary truncate" title={item.alcance}>
+                        {item.alcance}
+                      </span>
+                      <span
+                        className={`px-2 py-0.5 rounded-full font-extrabold shrink-0 ${
+                          enabled ? 'bg-emerald-500/15 text-emerald-700' : 'bg-slate-200 text-slate-600'
+                        }`}
+                      >
+                        {enabled ? 'ACTIVO' : 'APAGADO'}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </div>
         </section>

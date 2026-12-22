@@ -2,6 +2,7 @@ import React, { useState, useEffect, Suspense, lazy, startTransition } from 'rea
 import { SedeProvider } from './context/SedeContext';
 import { TasaCambioProvider } from './context/TasaCambioContext';
 import { ThemePaletteProvider } from './context/ThemePaletteContext';
+import { MotionEffectsProvider, runWithViewTransition, useMotionEffects } from './context/MotionEffectsContext';
 import { ClinicalHeader } from './components/layout/ClinicalHeader';
 import { BottomNavigation, TabId } from './components/layout/BottomNavigation';
 import { useDeviceLayout } from './hooks/useDeviceLayout';
@@ -140,13 +141,16 @@ const parseTabFromLocation = (): TabId => {
 export const AppContent: React.FC = () => {
   const [activeTab, setActiveTabState] = useState<TabId>(parseTabFromLocation);
   const { isDesktop } = useDeviceLayout();
+  const { effects } = useMotionEffects();
   const [authUser, setAuthUser] = useState<UsuarioSistemaItem | null>(() => getActiveSessionUser());
   const [authChecked, setAuthChecked] = useState<boolean>(() => !getAuthToken());
 
   const setActiveTab = (tab: TabId) => {
-    startTransition(() => {
-      setActiveTabState(tab);
-    });
+    runWithViewTransition(() => {
+      startTransition(() => {
+        setActiveTabState(tab);
+      });
+    }, effects.crossfade || effects.sharedElement);
     if (typeof window !== 'undefined') {
       const currentHashQuery = window.location.hash.includes('?') ? `?${window.location.hash.split('?')[1]}` : '';
       window.location.hash = tab === 'dashboard' ? '' : `${tab}${tab === 'reserva' ? currentHashQuery : ''}`;
@@ -241,15 +245,17 @@ export const AppContent: React.FC = () => {
 
     return (
       <Suspense fallback={<ViewFallback />}>
-        {activeTab === 'dashboard' && <DashboardView onNavigateTab={setActiveTab} />}
-        {activeTab === 'coordinacion' && <AppointmentCoordinationView onNavigateTab={setActiveTab} />}
-        {activeTab === 'reserva' && <BookingFlow onBack={() => setActiveTab('dashboard')} onNavigateTab={setActiveTab} />}
-        {activeTab === 'landing' && <LandingView />}
-        {activeTab === 'odontograma' && <OdontogramView onNavigateTab={setActiveTab} />}
-        {activeTab === 'agenda' && <AgendaView onNavigateTab={setActiveTab} />}
-        {activeTab === 'cobros' && <BillingView />}
-        {activeTab === 'data' && <ControlDataView />}
-        {activeTab === 'superadmin' && <SuperAdminView onNavigateTab={setActiveTab} />}
+        <div key={activeTab} className="motion-tab-crossfade">
+          {activeTab === 'dashboard' && <DashboardView onNavigateTab={setActiveTab} />}
+          {activeTab === 'coordinacion' && <AppointmentCoordinationView onNavigateTab={setActiveTab} />}
+          {activeTab === 'reserva' && <BookingFlow onBack={() => setActiveTab('dashboard')} onNavigateTab={setActiveTab} />}
+          {activeTab === 'landing' && <LandingView />}
+          {activeTab === 'odontograma' && <OdontogramView onNavigateTab={setActiveTab} />}
+          {activeTab === 'agenda' && <AgendaView onNavigateTab={setActiveTab} />}
+          {activeTab === 'cobros' && <BillingView />}
+          {activeTab === 'data' && <ControlDataView />}
+          {activeTab === 'superadmin' && <SuperAdminView onNavigateTab={setActiveTab} />}
+        </div>
       </Suspense>
     );
   };
@@ -350,11 +356,13 @@ export const AppContent: React.FC = () => {
 export const App: React.FC = () => {
   return (
     <ThemePaletteProvider>
-      <SedeProvider>
-        <TasaCambioProvider>
-          <AppContent />
-        </TasaCambioProvider>
-      </SedeProvider>
+      <MotionEffectsProvider>
+        <SedeProvider>
+          <TasaCambioProvider>
+            <AppContent />
+          </TasaCambioProvider>
+        </SedeProvider>
+      </MotionEffectsProvider>
     </ThemePaletteProvider>
   );
 };

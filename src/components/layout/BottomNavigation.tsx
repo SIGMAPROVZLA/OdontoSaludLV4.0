@@ -44,10 +44,11 @@ export const BottomNavigation: React.FC<BottomNavigationProps> = ({
             <button
               key={tab.id}
               type="button"
+              data-active={isActive ? 'true' : 'false'}
               onClick={() => onTabChange(tab.id)}
-              className={`flex flex-1 flex-col items-center justify-center min-w-[56px] min-h-[44px] py-1 transition-all active:scale-95 relative ${
+              className={`motion-dock-item flex flex-1 flex-col items-center justify-center min-w-[56px] min-h-[44px] py-1 transition-all active:scale-95 relative ${
                 isActive
-                  ? 'text-primary font-extrabold scale-105'
+                  ? 'text-primary font-extrabold'
                   : 'text-secondary hover:text-dental-deep-navy'
               }`}
             >

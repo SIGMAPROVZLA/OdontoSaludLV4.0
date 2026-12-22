@@ -68,8 +68,8 @@ export const PatientClinicalHistoryModal: React.FC<PatientClinicalHistoryModalPr
   );
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-dental-deep-navy/70 backdrop-blur-sm animate-in fade-in duration-200">
-      <div className="bg-surface-clean-white w-full max-w-2xl max-h-[92vh] rounded-3xl shadow-soft-elevated border border-border-subtle flex flex-col overflow-hidden animate-in zoom-in-95 duration-200">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-dental-deep-navy/70 motion-focus-backdrop animate-in fade-in duration-200">
+      <div className="motion-shared-modal bg-surface-clean-white w-full max-w-2xl max-h-[92vh] rounded-3xl shadow-soft-elevated border border-border-subtle flex flex-col overflow-hidden animate-in zoom-in-95 duration-200">
         {/* 1. Header con Datos del Paciente & Alerta Médica */}
         <div className="p-4 sm:p-5 bg-dental-deep-navy text-white relative">
           <div className="flex items-start justify-between gap-3">

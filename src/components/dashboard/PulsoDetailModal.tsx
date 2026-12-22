@@ -64,12 +64,12 @@ export const PulsoDetailModal: React.FC<PulsoDetailModalProps> = ({
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 overflow-y-auto">
       {/* Backdrop con Glassmorphism esmerilado */}
       <div
-        className="fixed inset-0 bg-dental-deep-navy/70 backdrop-blur-md transition-opacity animate-in fade-in duration-200"
+        className="fixed inset-0 bg-dental-deep-navy/70 motion-focus-backdrop transition-opacity animate-in fade-in duration-200"
         onClick={onClose}
       />
 
       {/* Contenedor Modal */}
-      <div className="relative z-10 w-full max-w-2xl bg-surface-clean-white rounded-3xl shadow-[0_20px_50px_rgba(23,18,29,0.35)] border border-border-subtle overflow-hidden animate-in fade-in zoom-in-95 duration-200 my-auto">
+      <div className="motion-shared-modal relative z-10 w-full max-w-2xl bg-surface-clean-white rounded-3xl shadow-[0_20px_50px_rgba(23,18,29,0.35)] border border-border-subtle overflow-hidden animate-in fade-in zoom-in-95 duration-200 my-auto">
         {/* Barra superior con gradiente del tema */}
         <div className="pointer-events-none absolute inset-x-0 top-0 h-1.5 bg-gradient-to-r from-primary via-vibrant-cyan to-dental-deep-navy" />
 

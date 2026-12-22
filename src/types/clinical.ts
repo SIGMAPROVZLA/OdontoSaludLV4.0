@@ -225,6 +225,62 @@ export interface CierreDiarioItem {
   createdAt: string;
 }
 
+export type ClasificacionGasto = 'fijo' | 'variable' | 'miscelaneo';
+export type EstadoConciliacionGasto =
+  | 'sin_soporte'
+  | 'pendiente_revision'
+  | 'conciliado_ok'
+  | 'discrepancia';
+
+export interface ProveedorFiscalItem {
+  id: string;
+  rif: string;
+  razonSocial: string;
+  tipoPersona?: 'PN' | 'PJ';
+  retencionIslrDefault?: number;
+  categoriaDefault?: string;
+  telefono?: string;
+}
+
+export interface EgresoClinicoItem {
+  id: string;
+  sedeId: SedeId | 'ambas';
+  clasificacion: ClasificacionGasto;
+  categoriaCodigo: string;
+  categoriaNombre: string;
+  descripcion: string;
+  proveedorRif?: string;
+  proveedorNombre?: string;
+  nroFactura?: string;
+  nroControl?: string;
+  fechaEmision: string;
+  monedaOrigen: 'USD' | 'BS';
+  montoUsd: number;
+  montoBs: number;
+  tasaBcv: number;
+  baseImponibleBs?: number;
+  montoExentoBs?: number;
+  ivaAlicuota?: number;
+  ivaMontoBs?: number;
+  esDeducibleIslr: boolean;
+  esDepreciable: boolean;
+  retencionIslrPct?: number;
+  retencionIslrBs?: number;
+  metodoPago: MetodoPago | string;
+  pagadoDesdeCaja: boolean;
+  referencia?: string;
+  fotoComprobanteData?: string;
+  sha256Hash?: string;
+  ocrMontoDetectado?: number | null;
+  ocrConfianza?: 'alta' | 'media' | 'baja' | string;
+  estadoConciliacion: EstadoConciliacionGasto;
+  notaAuditoria?: string;
+  registradoPor?: string;
+  rolRegistrador?: string;
+  selladoUtc?: string;
+  createdAt?: string;
+}
+
 export interface RegistrarCierreDiarioRequest {
   sedeId: SedeId | 'ambas';
   fecha?: string;

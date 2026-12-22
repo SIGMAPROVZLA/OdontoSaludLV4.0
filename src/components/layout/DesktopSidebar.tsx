@@ -86,8 +86,9 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({ activeTab, onTab
               key={item.id}
               type="button"
               title={item.label}
+              data-active={isActive ? 'true' : 'false'}
               onClick={() => onTabChange(item.id)}
-              className={`w-full flex items-center ${
+              className={`motion-dock-item w-full flex items-center ${
                 expandedInTablet ? 'justify-start gap-3 px-3.5' : 'justify-center xl:justify-start xl:gap-3 px-2 xl:px-3.5'
               } py-2.5 rounded-xl text-xs font-semibold transition-all active:scale-95 cursor-pointer ${
                 isActive

@@ -2572,6 +2572,377 @@ app.delete('/api/pagos/:id', async (c) => {
   return c.json({ success: true, id });
 });
 
+// =========================================================================
+// MÓDULO COBROS Y GASTOS (EGRESOS CLÍNICOS, OCR Y CONCILIACIÓN DOCUMENTAL)
+// =========================================================================
+
+app.get('/api/proveedores-fiscales', async (c) => {
+  const denied = requireBillingAccess(c);
+  if (denied) return denied;
+  const db = c.env.DB;
+  await ensureControlDataTables(db);
+  const res = await db
+    .prepare(`SELECT * FROM proveedores_fiscales WHERE activo = 1 ORDER BY razon_social ASC LIMIT 200`)
+    .all();
+  const mapped = (res?.results || []).map((r: any) => ({
+    id: r.id,
+    rif: r.rif,
+    razonSocial: r.razon_social,
+    tipoPersona: r.tipo_persona || 'PJ',
+    retencionIslrDefault: Number(r.retencion_islr_default || 0),
+    categoriaDefault: r.categoria_default || '',
+    telefono: r.telefono || '',
+  }));
+  return c.json(mapped);
+});
+
+app.get('/api/egresos', async (c) => {
+  const denied = requireBillingAccess(c);
+  if (denied) return denied;
+  const db = c.env.DB;
+  await ensureControlDataTables(db);
+  const sedeId = c.req.query('sedeId') || c.get('sedeId');
+  const clasificacion = c.req.query('clasificacion');
+
+  let query = `SELECT * FROM egresos_clinicos WHERE 1=1`;
+  const params: any[] = [];
+  if (sedeId && sedeId !== 'ambas' && sedeId !== 'all') {
+    query += ` AND (sede_id = ? OR sede_id = 'ambas')`;
+    params.push(sedeId);
+  }
+  if (clasificacion && ['fijo', 'variable', 'miscelaneo'].includes(clasificacion)) {
+    query += ` AND clasificacion = ?`;
+    params.push(clasificacion);
+  }
+  query += ` ORDER BY fecha_emision DESC, created_at DESC LIMIT 250`;
+
+  const res = await db.prepare(query).bind(...params).all();
+  const mapped = (res?.results || []).map((r: any) => ({
+    id: r.id,
+    sedeId: r.sede_id,
+    clasificacion: r.clasificacion,
+    categoriaCodigo: r.categoria_codigo,
+    categoriaNombre: r.categoria_nombre,
+    descripcion: r.descripcion,
+    proveedorRif: r.proveedor_rif || undefined,
+    proveedorNombre: r.proveedor_nombre || undefined,
+    nroFactura: r.nro_factura || undefined,
+    nroControl: r.nro_control || undefined,
+    fechaEmision: r.fecha_emision,
+    monedaOrigen: r.moneda_origen || 'USD',
+    montoUsd: Number(r.monto_usd || 0),
+    montoBs: Number(r.monto_bs || 0),
+    tasaBcv: Number(r.tasa_bcv || 0),
+    baseImponibleBs: Number(r.base_imponible_bs || 0),
+    montoExentoBs: Number(r.monto_exento_bs || 0),
+    ivaAlicuota: Number(r.iva_alicuota ?? 16),
+    ivaMontoBs: Number(r.iva_monto_bs || 0),
+    esDeducibleIslr: Boolean(r.es_deducible_islr),
+    esDepreciable: Boolean(r.es_depreciable),
+    retencionIslrPct: Number(r.retencion_islr_pct || 0),
+    retencionIslrBs: Number(r.retencion_islr_bs || 0),
+    metodoPago: r.metodo_pago,
+    pagadoDesdeCaja: Boolean(r.pagado_desde_caja),
+    referencia: r.referencia || undefined,
+    fotoComprobanteData: r.foto_comprobante_data || undefined,
+    sha256Hash: r.sha256_hash || undefined,
+    ocrMontoDetectado: r.ocr_monto_detectado != null ? Number(r.ocr_monto_detectado) : null,
+    ocrConfianza: r.ocr_confianza || undefined,
+    estadoConciliacion: r.estado_conciliacion || 'pendiente_revision',
+    notaAuditoria: r.nota_auditoria || undefined,
+    registradoPor: r.registrado_por || undefined,
+    rolRegistrador: r.rol_registrador || undefined,
+    selladoUtc: r.sellado_utc || r.created_at,
+    createdAt: r.created_at,
+  }));
+  return c.json(mapped);
+});
+
+app.post('/api/egresos', async (c) => {
+  const denied = requireBillingAccess(c);
+  if (denied) return denied;
+  const db = c.env.DB;
+  await ensureControlDataTables(db);
+
+  const body = await c.req.json();
+  const authUser = c.get('authUser');
+  const sedeId = body.sedeId || c.get('sedeId') || 'victoria';
+  const clasificacion = ['fijo', 'variable', 'miscelaneo'].includes(body.clasificacion)
+    ? body.clasificacion
+    : 'variable';
+  const categoriaCodigo = String(body.categoriaCodigo || 'CAJ-CHI').trim().toUpperCase();
+  const categoriaNombre = String(body.categoriaNombre || 'Gasto Operativo').trim();
+  const descripcion = String(body.descripcion || '').trim();
+  if (!descripcion) {
+    return c.json({ success: false, error: 'La descripción del gasto es obligatoria.' }, 400);
+  }
+
+  let tasaBcv = Number(body.tasaBcv);
+  if (!tasaBcv || isNaN(tasaBcv) || tasaBcv <= 0) {
+    const tasaInfo = await getOrFetchBcvRate(db, c.env.CACHE);
+    tasaBcv = tasaInfo.tasa;
+  }
+
+  const montoUsd = Number(body.montoUsd || 0);
+  if (!Number.isFinite(montoUsd) || montoUsd <= 0) {
+    return c.json({ success: false, error: 'El monto del gasto debe ser mayor a 0.' }, 400);
+  }
+  const montoBs = Number(body.montoBs || montoUsd * tasaBcv);
+  const monedaOrigen = body.monedaOrigen === 'BS' ? 'BS' : 'USD';
+  const metodoPago = String(body.metodoPago || '').trim();
+  if (!metodoPago) {
+    return c.json({ success: false, error: 'Debe seleccionar el método de pago del gasto.' }, 400);
+  }
+
+  const proveedorRif = body.proveedorRif
+    ? String(body.proveedorRif).trim().toUpperCase().replace(/\s+/g, '')
+    : null;
+  const proveedorNombre = body.proveedorNombre ? String(body.proveedorNombre).trim() : null;
+  const nroFactura = body.nroFactura ? String(body.nroFactura).trim() : null;
+  const nroControl = body.nroControl ? String(body.nroControl).trim() : null;
+  const sha256Hash = body.sha256Hash ? String(body.sha256Hash).trim() : null;
+
+  // Anti-duplicado fiscal por RIF + N° de Control
+  if (proveedorRif && nroControl) {
+    const dupControl: any = await db
+      .prepare(`SELECT id FROM egresos_clinicos WHERE proveedor_rif = ? AND nro_control = ?`)
+      .bind(proveedorRif, nroControl)
+      .first();
+    if (dupControl) {
+      return c.json(
+        {
+          success: false,
+          error: `Factura duplicada: ya existe el gasto ${dupControl.id} con RIF ${proveedorRif} y N° Control ${nroControl}.`,
+        },
+        409
+      );
+    }
+  }
+
+  // Anti-duplicado de imagen exacta por SHA-256
+  if (sha256Hash) {
+    const dupHash: any = await db
+      .prepare(`SELECT id FROM egresos_clinicos WHERE sha256_hash = ?`)
+      .bind(sha256Hash)
+      .first();
+    if (dupHash) {
+      return c.json(
+        {
+          success: false,
+          error: `Comprobante duplicado: esta misma imagen ya fue asociada al gasto ${dupHash.id}.`,
+        },
+        409
+      );
+    }
+  }
+
+  const ocrMontoDetectado =
+    body.ocrMontoDetectado != null && Number.isFinite(Number(body.ocrMontoDetectado))
+      ? Number(body.ocrMontoDetectado)
+      : null;
+
+  let estadoConciliacion = 'pendiente_revision';
+  if (!body.fotoComprobanteData) {
+    estadoConciliacion = 'sin_soporte';
+  } else if (ocrMontoDetectado && ocrMontoDetectado > 0) {
+    const refAmount = monedaOrigen === 'BS' ? montoBs : montoUsd;
+    const diffRatio = Math.abs(ocrMontoDetectado - refAmount) / Math.max(refAmount, 0.01);
+    if (diffRatio > 0.015) {
+      estadoConciliacion = 'discrepancia';
+    }
+  }
+
+  const id = `EGR-${Date.now().toString(36).toUpperCase()}-${Math.floor(100 + Math.random() * 900)}`;
+  const fechaEmision = normalizarFechaCitaIso(body.fechaEmision);
+  const selladoUtc = new Date().toISOString();
+  const baseImponibleBs = Number(body.baseImponibleBs || 0);
+  const montoExentoBs = Number(body.montoExentoBs || 0);
+  const ivaAlicuota = Number(body.ivaAlicuota ?? 16);
+  const ivaMontoBs = Number(body.ivaMontoBs || 0);
+  const esDeducibleIslr = body.esDeducibleIslr === false ? 0 : 1;
+  const esDepreciable = body.esDepreciable === true || categoriaCodigo === 'ACT-DEP' ? 1 : 0;
+  const retencionIslrPct = Number(body.retencionIslrPct || 0);
+  const retencionIslrBs = Number(
+    body.retencionIslrBs || (retencionIslrPct > 0 ? (montoBs * retencionIslrPct) / 100 : 0)
+  );
+  const pagadoDesdeCaja = body.pagadoDesdeCaja === false ? 0 : 1;
+  const registradoPor = authUser?.nombres || body.registradoPor || 'Caja / Recepción';
+  const rolRegistrador = authUser?.rol || 'recepcion';
+
+  const stmts: D1PreparedStatement[] = [
+    db
+      .prepare(
+        `INSERT INTO egresos_clinicos (
+          id, sede_id, clasificacion, categoria_codigo, categoria_nombre, descripcion,
+          proveedor_rif, proveedor_nombre, nro_factura, nro_control, fecha_emision,
+          moneda_origen, monto_usd, monto_bs, tasa_bcv, base_imponible_bs, monto_exento_bs,
+          iva_alicuota, iva_monto_bs, es_deducible_islr, es_depreciable, retencion_islr_pct,
+          retencion_islr_bs, metodo_pago, pagado_desde_caja, referencia, foto_comprobante_data,
+          sha256_hash, ocr_monto_detectado, ocr_confianza, estado_conciliacion,
+          registrado_por, rol_registrador, sellado_utc
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .bind(
+        id,
+        sedeId,
+        clasificacion,
+        categoriaCodigo,
+        categoriaNombre,
+        descripcion,
+        proveedorRif,
+        proveedorNombre,
+        nroFactura,
+        nroControl,
+        fechaEmision,
+        monedaOrigen,
+        montoUsd,
+        montoBs,
+        tasaBcv,
+        baseImponibleBs,
+        montoExentoBs,
+        ivaAlicuota,
+        ivaMontoBs,
+        esDeducibleIslr,
+        esDepreciable,
+        retencionIslrPct,
+        retencionIslrBs,
+        metodoPago,
+        pagadoDesdeCaja,
+        body.referencia ? String(body.referencia).trim() : null,
+        body.fotoComprobanteData || null,
+        sha256Hash,
+        ocrMontoDetectado,
+        body.ocrConfianza || null,
+        estadoConciliacion,
+        registradoPor,
+        rolRegistrador,
+        selladoUtc
+      ),
+  ];
+
+  if (proveedorRif && proveedorNombre) {
+    const provId = `PRV-${proveedorRif.replace(/[^A-Z0-9]/g, '')}`;
+    stmts.push(
+      db
+        .prepare(
+          `INSERT INTO proveedores_fiscales (id, rif, razon_social, retencion_islr_default, categoria_default, activo)
+           VALUES (?, ?, ?, ?, ?, 1)
+           ON CONFLICT(rif) DO UPDATE SET
+             razon_social = excluded.razon_social,
+             categoria_default = excluded.categoria_default`
+        )
+        .bind(provId, proveedorRif, proveedorNombre, retencionIslrPct, categoriaCodigo)
+    );
+  }
+
+  await db.batch(stmts);
+
+  await registrarAuditoria(db, {
+    modulo: 'cobros',
+    accion: 'EGRESO_REGISTRADO',
+    actor: registradoPor,
+    sedeId,
+    entidadId: id,
+    detalle: `Gasto ${categoriaCodigo} (${clasificacion}) $${montoUsd.toFixed(2)} USD • Estado: ${estadoConciliacion}`,
+  });
+
+  return c.json({
+    success: true,
+    egreso: {
+      id,
+      sedeId,
+      clasificacion,
+      categoriaCodigo,
+      categoriaNombre,
+      descripcion,
+      proveedorRif: proveedorRif || undefined,
+      proveedorNombre: proveedorNombre || undefined,
+      nroFactura: nroFactura || undefined,
+      nroControl: nroControl || undefined,
+      fechaEmision,
+      monedaOrigen,
+      montoUsd,
+      montoBs,
+      tasaBcv,
+      baseImponibleBs,
+      montoExentoBs,
+      ivaAlicuota,
+      ivaMontoBs,
+      esDeducibleIslr: Boolean(esDeducibleIslr),
+      esDepreciable: Boolean(esDepreciable),
+      retencionIslrPct,
+      retencionIslrBs,
+      metodoPago,
+      pagadoDesdeCaja: Boolean(pagadoDesdeCaja),
+      referencia: body.referencia || undefined,
+      fotoComprobanteData: body.fotoComprobanteData || undefined,
+      sha256Hash: sha256Hash || undefined,
+      ocrMontoDetectado,
+      ocrConfianza: body.ocrConfianza || undefined,
+      estadoConciliacion,
+      registradoPor,
+      rolRegistrador,
+      selladoUtc,
+    },
+  });
+});
+
+app.patch('/api/egresos/:id/conciliar', async (c) => {
+  const denied = requireRoles(c, ['superadmin', 'directora_clinica']);
+  if (denied) return denied;
+  const db = c.env.DB;
+  await ensureControlDataTables(db);
+  const { id } = c.req.param();
+  const body = await c.req.json();
+  const estado = ['sin_soporte', 'pendiente_revision', 'conciliado_ok', 'discrepancia'].includes(
+    body.estadoConciliacion
+  )
+    ? body.estadoConciliacion
+    : 'conciliado_ok';
+  const nota = body.notaAuditoria ? String(body.notaAuditoria).trim() : null;
+
+  await db
+    .prepare(`UPDATE egresos_clinicos SET estado_conciliacion = ?, nota_auditoria = COALESCE(?, nota_auditoria) WHERE id = ?`)
+    .bind(estado, nota, id)
+    .run();
+
+  await registrarAuditoria(db, {
+    modulo: 'cobros',
+    accion: 'EGRESO_CONCILIADO',
+    actor: c.get('authUser')?.nombres || 'SuperAdmin',
+    sedeId: c.get('sedeId'),
+    entidadId: id,
+    detalle: `Conciliación documental actualizada a ${estado}${nota ? ` (${nota})` : ''}`,
+  });
+
+  return c.json({ success: true, id, estadoConciliacion: estado });
+});
+
+app.delete('/api/egresos/:id', async (c) => {
+  const denied = requireRoles(c, ['superadmin']);
+  if (denied) return denied;
+  const db = c.env.DB;
+  await ensureControlDataTables(db);
+  const { id } = c.req.param();
+
+  const existing: any = await db.prepare(`SELECT id, monto_usd, categoria_codigo FROM egresos_clinicos WHERE id = ?`).bind(id).first();
+  if (!existing) {
+    return c.json({ success: false, error: 'Gasto no encontrado en D1' }, 404);
+  }
+  await db.prepare(`DELETE FROM egresos_clinicos WHERE id = ?`).bind(id).run();
+
+  await registrarAuditoria(db, {
+    modulo: 'cobros',
+    accion: 'EGRESO_ELIMINADO_SUPERADMIN',
+    actor: c.get('authUser')?.nombres || 'SuperAdmin',
+    sedeId: c.get('sedeId'),
+    entidadId: id,
+    detalle: `SuperAdmin eliminó egreso ${id} (${existing.categoria_codigo}, $${Number(existing.monto_usd || 0).toFixed(2)} USD)`,
+  });
+
+  return c.json({ success: true, id });
+});
+
 // Endpoints de Cierres Diarios de Caja en Cloudflare D1
 app.get('/api/cierres-diarios', async (c) => {
   const db = c.env.DB;
@@ -3279,6 +3650,75 @@ async function _initControlDataTablesInternal(db: D1Database) {
   try { await db.prepare("ALTER TABLE pagos ADD COLUMN sellado_utc TEXT").run(); } catch (_) {}
   try { await db.prepare("ALTER TABLE pagos ADD COLUMN ubicacion_sede TEXT").run(); } catch (_) {}
   try { await db.prepare("ALTER TABLE pagos ADD COLUMN ubicacion_metodo TEXT DEFAULT 'manual'").run(); } catch (_) {}
+
+  // Tablas del Módulo Cobros y Gastos (Egresos Clínicos, Proveedores Fiscales y Conciliación Documental)
+  await db
+    .prepare(
+      `CREATE TABLE IF NOT EXISTS proveedores_fiscales (
+        id TEXT PRIMARY KEY,
+        rif TEXT NOT NULL UNIQUE,
+        razon_social TEXT NOT NULL,
+        tipo_persona TEXT DEFAULT 'PJ',
+        retencion_islr_default REAL DEFAULT 0,
+        categoria_default TEXT,
+        telefono TEXT,
+        activo INTEGER DEFAULT 1,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+      )`
+    )
+    .run();
+
+  await db
+    .prepare(
+      `CREATE TABLE IF NOT EXISTS egresos_clinicos (
+        id TEXT PRIMARY KEY,
+        sede_id TEXT NOT NULL,
+        clasificacion TEXT NOT NULL,
+        categoria_codigo TEXT NOT NULL,
+        categoria_nombre TEXT NOT NULL,
+        descripcion TEXT NOT NULL,
+        proveedor_rif TEXT,
+        proveedor_nombre TEXT,
+        nro_factura TEXT,
+        nro_control TEXT,
+        fecha_emision TEXT NOT NULL,
+        moneda_origen TEXT DEFAULT 'USD',
+        monto_usd REAL NOT NULL,
+        monto_bs REAL NOT NULL,
+        tasa_bcv REAL NOT NULL,
+        base_imponible_bs REAL DEFAULT 0,
+        monto_exento_bs REAL DEFAULT 0,
+        iva_alicuota REAL DEFAULT 16,
+        iva_monto_bs REAL DEFAULT 0,
+        es_deducible_islr INTEGER DEFAULT 1,
+        es_depreciable INTEGER DEFAULT 0,
+        retencion_islr_pct REAL DEFAULT 0,
+        retencion_islr_bs REAL DEFAULT 0,
+        metodo_pago TEXT NOT NULL,
+        pagado_desde_caja INTEGER DEFAULT 1,
+        referencia TEXT,
+        foto_comprobante_data TEXT,
+        sha256_hash TEXT,
+        ocr_monto_detectado REAL,
+        ocr_confianza TEXT,
+        estado_conciliacion TEXT DEFAULT 'pendiente_revision',
+        nota_auditoria TEXT,
+        registrado_por TEXT,
+        rol_registrador TEXT,
+        sellado_utc TEXT,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+      )`
+    )
+    .run();
+  try {
+    await db
+      .prepare(
+        `CREATE UNIQUE INDEX IF NOT EXISTS idx_egresos_rif_control_unique
+         ON egresos_clinicos (proveedor_rif, nro_control)
+         WHERE proveedor_rif IS NOT NULL AND proveedor_rif != '' AND nro_control IS NOT NULL AND nro_control != ''`
+      )
+      .run();
+  } catch (_) {}
 
   // Tabla D1 de Evoluciones Clínicas en Sillón (Inmutable Append-Only + SHA-256)
   await db

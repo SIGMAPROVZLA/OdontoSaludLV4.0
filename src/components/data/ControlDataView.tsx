@@ -1,6 +1,7 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useTasaCambio } from '../../context/TasaCambioContext';
 import { useSede } from '../../context/SedeContext';
+import { runWithViewTransition, useMotionEffects } from '../../context/MotionEffectsContext';
 import { ApiClient } from '../../services/api';
 import { normalizarFechaInput } from '../../utils/dateNormalization';
 import { compressImage } from '../../utils/imageCompression';
@@ -22,6 +23,7 @@ import {
   CondicionMedicaItem,
   TratamientoRealizadoItem,
   CierreDiarioItem,
+  EgresoClinicoItem,
   InventarioItem,
   LaboratorioItem,
   Cita,
@@ -624,7 +626,7 @@ const NIVELES_RIESGO: CondicionMedicaItem['nivelRiesgo'][] = [
   'Crítico',
 ];
 
-type DataTabKey = 'sedes' | 'odontologos' | 'higienistas' | 'pacientes' | 'citas' | 'tratamientos' | 'condiciones' | 'cierres' | 'cobros' | 'inventario' | 'laboratorios';
+type DataTabKey = 'sedes' | 'odontologos' | 'higienistas' | 'pacientes' | 'citas' | 'tratamientos' | 'condiciones' | 'cierres' | 'cobros' | 'egresos' | 'inventario' | 'laboratorios';
 
 // Clase utilitaria para iluminar bordes de campos cuando se están llenando o ya contienen valor
 const getIlluminatedFieldClass = (isFilled: boolean) =>
@@ -663,16 +665,29 @@ export const ControlDataView: React.FC = () => {
     window.addEventListener('odontosalud_quick_action', consumeQuickAction);
     return () => window.removeEventListener('odontosalud_quick_action', consumeQuickAction);
   }, []);
+  const { effects } = useMotionEffects();
+  const moduleDetailAnchorRef = useRef<HTMLDivElement | null>(null);
+
   const handleSelectModuleTab = (key: DataTabKey) => {
-    setActiveTab((prev) => {
-      const next = prev === key ? null : key;
-      if (next === 'cobros') setDetailedTableOpen(true);
-      return next;
-    });
+    const next = activeTab === key ? null : key;
+    runWithViewTransition(() => {
+      setActiveTab(next);
+      if (next === 'cobros' || next === 'egresos') setDetailedTableOpen(true);
+    }, effects.crossfade || effects.sharedElement);
+
+    if (next) {
+      window.requestAnimationFrame(() => {
+        window.setTimeout(() => {
+          moduleDetailAnchorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }, 95);
+      });
+    }
   };
 
   const [cobrosD1, setCobrosD1] = useState<PagoItem[]>([]);
   const [isLoadingCobrosD1, setIsLoadingCobrosD1] = useState(false);
+  const [egresosD1, setEgresosD1] = useState<EgresoClinicoItem[]>([]);
+  const [isLoadingEgresosD1, setIsLoadingEgresosD1] = useState(false);
   const [detailedTableOpen, setDetailedTableOpen] = useState(false);
   const [cobroEditando, setCobroEditando] = useState<{
     id: string;
@@ -692,6 +707,18 @@ export const ControlDataView: React.FC = () => {
       // ignore
     } finally {
       setIsLoadingCobrosD1(false);
+    }
+  };
+
+  const cargarEgresosD1 = async () => {
+    setIsLoadingEgresosD1(true);
+    try {
+      const data = await ApiClient.getEgresos();
+      setEgresosD1(Array.isArray(data) ? data : []);
+    } catch {
+      // ignore
+    } finally {
+      setIsLoadingEgresosD1(false);
     }
   };
 
@@ -901,6 +928,7 @@ export const ControlDataView: React.FC = () => {
   useEffect(() => {
     cargarCierresDiarios();
     cargarCobrosD1();
+    cargarEgresosD1();
     ApiClient.getControlData().then((remote) => {
       if (!remote) return;
       if (remote.odontologos && remote.odontologos.length > 0) {
@@ -2057,6 +2085,16 @@ export const ControlDataView: React.FC = () => {
       icon: 'receipt_long',
       count: cobrosD1.length,
     },
+    {
+      key: 'egresos',
+      label: 'Módulo 11 • Gastos & Auditoría Fiscal D1',
+      shortLabel: 'Gastos D1',
+      icon: 'account_balance',
+      count: egresosD1.length,
+      badgeExtra: egresosD1.filter((e) => e.estadoConciliacion === 'discrepancia').length > 0
+        ? `${egresosD1.filter((e) => e.estadoConciliacion === 'discrepancia').length} disc.`
+        : undefined,
+    },
   ];
 
   // Configuración unificada de Tabla Detallada + Exportación CSV/PDF para todos los módulos
@@ -2171,6 +2209,29 @@ export const ControlDataView: React.FC = () => {
             raw: p,
           })),
         };
+      case 'egresos':
+        return {
+          title: 'Gastos, Soportes Fiscales & Auditoría OCR (D1)',
+          headers: ['ID', 'Fecha', 'Sede', 'Pilar', 'Código', 'Descripción', 'RIF', 'Factura / Control', 'Monto USD', 'IVA Bs', 'Ret. ISLR Bs', 'Conciliación'],
+          rows: egresosD1.map((e) => ({
+            id: e.id,
+            cells: [
+              e.id,
+              e.fechaEmision,
+              e.sedeId === 'tovar' ? 'Colonia Tovar' : 'La Victoria',
+              e.clasificacion,
+              e.categoriaCodigo,
+              e.descripcion,
+              e.proveedorRif || '—',
+              `${e.nroFactura || '—'} / ${e.nroControl || '—'}`,
+              `$${Number(e.montoUsd || 0).toFixed(2)}`,
+              `${Number(e.ivaMontoBs || 0).toFixed(2)}`,
+              `${Number(e.retencionIslrBs || 0).toFixed(2)}`,
+              e.estadoConciliacion,
+            ],
+            raw: e,
+          })),
+        };
       case 'inventario':
         return {
           title: 'Inventario de Insumos & Materiales',
@@ -2194,7 +2255,7 @@ export const ControlDataView: React.FC = () => {
       default:
         return null;
     }
-  }, [activeTab, sedesDisponibles, odontologos, higienistas, pacientes, citas, tratamientos, condicionesMedicas, cierresDiarios, cobrosD1, inventario, laboratorios]);
+  }, [activeTab, sedesDisponibles, odontologos, higienistas, pacientes, citas, tratamientos, condicionesMedicas, cierresDiarios, cobrosD1, egresosD1, inventario, laboratorios]);
 
   const exportarModuloCsv = () => {
     if (!detailedTableConfig || !activeTab) return;
@@ -2268,6 +2329,8 @@ export const ControlDataView: React.FC = () => {
     await withD1Loading('Actualizando módulo desde D1...', 'Sincronizando registros en tiempo real', async () => {
       if (activeTab === 'cobros') {
         await cargarCobrosD1();
+      } else if (activeTab === 'egresos') {
+        await cargarEgresosD1();
       } else if (activeTab === 'cierres') {
         await cargarCierresDiarios();
       } else if (activeTab === 'sedes') {
@@ -2349,6 +2412,19 @@ export const ControlDataView: React.FC = () => {
       await cargarCobrosD1();
       window.dispatchEvent(new CustomEvent('odontosalud_pagos_updated'));
       showToast(`🗑️ Cobro ${raw.id} eliminado en D1 y sincronizado.`);
+      return;
+    }
+    if (activeTab === 'egresos') {
+      if (!window.confirm(`¿Eliminar el gasto ${raw.id} ($${Number(raw.montoUsd || 0).toFixed(2)} USD)? Requiere permisos SuperAdmin.`)) return;
+      const res = await withD1Loading('Eliminando gasto en D1...', 'Actualizando auditoría fiscal', () =>
+        ApiClient.eliminarEgreso(raw.id)
+      );
+      if (!res.success) {
+        showToast(`⚠️ ${res.error}`);
+        return;
+      }
+      await cargarEgresosD1();
+      showToast(`🗑️ Gasto ${raw.id} eliminado en D1.`);
       return;
     }
     showToast('🔒 Por integridad contable, los registros D1 de cierres/sedes no se eliminan desde aquí.');
@@ -2780,7 +2856,7 @@ export const ControlDataView: React.FC = () => {
               Módulos de Segmentación de Datos
             </span>
             <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-surface-container text-dental-deep-navy">
-              11 Módulos de Gestión
+              12 Módulos de Gestión
             </span>
           </div>
           <div className="flex items-center gap-2">
@@ -2802,56 +2878,61 @@ export const ControlDataView: React.FC = () => {
           </div>
         </div>
 
-        {/* Selector unificado de 10 pestañas en grid responsivo: 2 en móvil, 3 en sm/md/lg, 5 en xl */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5 gap-1.5 sm:gap-2">
+        {/* Selector unificado de 11 pestañas en grid responsivo: 3 columnas desde móvil con datos legibles */}
+        <div className="grid grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 gap-1.5 sm:gap-2">
           {tabs.map((tab) => {
             const isActive = activeTab === tab.key;
             return (
               <button
                 key={tab.key}
                 type="button"
+                data-active={isActive ? 'true' : 'false'}
                 onClick={() => handleSelectModuleTab(tab.key)}
-                className={`flex items-center gap-2 px-2.5 py-2.5 rounded-xl text-xs font-bold transition-all duration-200 active:scale-95 cursor-pointer border text-left min-w-0 ${
+                className={`motion-dock-item motion-card-interactive flex flex-col justify-between gap-1.5 p-2 sm:p-2.5 rounded-xl text-xs font-bold transition-all duration-200 active:scale-95 cursor-pointer border text-left min-w-0 ${
                   isActive
                     ? 'bg-dental-deep-navy text-white shadow-md border-dental-deep-navy ring-2 ring-primary/40 -translate-y-0.5'
                     : 'bg-surface-subtle-ice text-dental-deep-navy hover:bg-surface-container border-border-subtle hover:border-primary/40'
                 }`}
               >
-                <div
-                  className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 transition-colors ${
-                    isActive ? 'bg-primary text-white' : 'bg-surface-container text-dental-deep-navy'
-                  }`}
-                >
-                  <span className="material-symbols-outlined text-[15px]">{tab.icon}</span>
+                <div className="flex items-center justify-between gap-1 w-full">
+                  <div
+                    className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 transition-colors ${
+                      isActive ? 'bg-primary text-white' : 'bg-surface-container text-dental-deep-navy'
+                    }`}
+                  >
+                    <span className="material-symbols-outlined text-[15px]">{tab.icon}</span>
+                  </div>
+                  <span
+                    className={`px-1.5 py-0.5 rounded-md text-[10px] font-black shrink-0 transition-colors ${
+                      isActive
+                        ? 'bg-surface-container text-dental-deep-navy shadow-inner'
+                        : 'bg-white text-secondary border border-border-subtle'
+                    }`}
+                  >
+                    {tab.count}
+                  </span>
                 </div>
-                <div className="min-w-0 flex-1 truncate">
-                  <span className="block text-[11px] font-extrabold truncate leading-tight">
+                <div className="min-w-0 w-full">
+                  <span className="block text-[11px] sm:text-xs font-extrabold leading-tight line-clamp-2">
                     {tab.shortLabel}
                   </span>
                   {tab.badgeExtra ? (
-                    <span className="block text-[9px] font-extrabold text-amber-500 truncate">
+                    <span className="block text-[9.5px] font-extrabold text-amber-500 truncate mt-0.5">
                       {tab.badgeExtra}
                     </span>
                   ) : (
-                    <span className={`block text-[9px] font-medium truncate ${isActive ? 'text-surface-container' : 'text-secondary'}`}>
+                    <span className={`block text-[9.5px] font-medium truncate mt-0.5 ${isActive ? 'text-surface-container' : 'text-secondary'}`}>
                       {tab.count} reg.
                     </span>
                   )}
                 </div>
-                <span
-                  className={`px-1.5 py-0.5 rounded-md text-[9px] font-black shrink-0 transition-colors ${
-                    isActive
-                      ? 'bg-surface-container text-dental-deep-navy shadow-inner'
-                      : 'bg-white text-secondary border border-border-subtle'
-                  }`}
-                >
-                  {tab.count}
-                </span>
               </button>
             );
           })}
         </div>
       </section>
+
+      <div ref={moduleDetailAnchorRef} className="scroll-mt-24 h-0" aria-hidden="true" />
 
       {/* =====================================================================
           RENDERIZADO SEGMENTADO POR PESTAÑAS (MÁXIMA CLARIDAD Y RESPONSIVIDAD)
@@ -2861,7 +2942,7 @@ export const ControlDataView: React.FC = () => {
           MÓDULO 10: COBROS & TRANSACCIONES D1
          --------------------------------------------------------------------- */}
       {activeTab === 'cobros' && (
-        <section className="bg-surface-clean-white rounded-3xl p-5 shadow-soft-elevated border border-border-subtle flex flex-col gap-4 relative overflow-hidden animate-in fade-in duration-300">
+        <section className="motion-tab-crossfade motion-card-enter bg-surface-clean-white rounded-3xl p-5 shadow-soft-elevated border border-border-subtle flex flex-col gap-4 relative overflow-hidden">
           <div className="pointer-events-none absolute inset-x-0 top-0 h-1.5 bg-gradient-to-r from-emerald-500 via-primary to-dental-deep-navy" />
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-border-subtle pb-3">
             <div className="flex items-center gap-3">
@@ -2895,11 +2976,49 @@ export const ControlDataView: React.FC = () => {
         </section>
       )}
 
+      {/* ---------------------------------------------------------------------
+          MÓDULO 11: GASTOS & AUDITORÍA FISCAL D1 (IVA / ISLR / OCR)
+         --------------------------------------------------------------------- */}
+      {activeTab === 'egresos' && (
+        <section className="motion-tab-crossfade motion-card-enter bg-surface-clean-white rounded-3xl p-5 shadow-soft-elevated border border-border-subtle flex flex-col gap-4 relative overflow-hidden">
+          <div className="pointer-events-none absolute inset-x-0 top-0 h-1.5 bg-gradient-to-r from-rose-500 via-amber-500 to-dental-deep-navy" />
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-border-subtle pb-3">
+            <div className="flex items-center gap-3">
+              <div className="w-11 h-11 rounded-2xl bg-rose-600 text-white flex items-center justify-center shadow-sm shrink-0">
+                <span className="material-symbols-outlined text-[24px]">account_balance</span>
+              </div>
+              <div>
+                <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-md bg-rose-100 text-rose-800">
+                  Módulo 11
+                </span>
+                <h2 className="font-display font-black text-base sm:text-lg text-dental-deep-navy mt-0.5">
+                  Gastos &amp; Auditoría Documental D1 (IVA / ISLR)
+                </h2>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 text-xs font-bold">
+              <span className="px-3 py-1.5 rounded-xl bg-rose-50 text-rose-800 border border-rose-200">
+                Egresos: ${egresosD1.reduce((acc, e) => acc + Number(e.montoUsd || 0), 0).toFixed(2)} USD
+              </span>
+              <span className="px-3 py-1.5 rounded-xl bg-emerald-50 text-emerald-800 border border-emerald-200">
+                Balance Neto: ${(cobrosD1.reduce((acc, p) => acc + Number(p.montoUsd || 0), 0) - egresosD1.reduce((acc, e) => acc + Number(e.montoUsd || 0), 0)).toFixed(2)} USD
+              </span>
+            </div>
+          </div>
+          {isLoadingEgresosD1 && (
+            <p className="text-xs text-secondary flex items-center gap-1.5">
+              <span className="material-symbols-outlined text-[15px] animate-spin">sync</span>
+              Sincronizando egresos desde Cloudflare D1...
+            </p>
+          )}
+        </section>
+      )}
+
       {/* =====================================================================
           TARJETA DESPLEGABLE UNIVERSAL: TABLA DE DATOS DETALLADA + EXPORTAR
          ===================================================================== */}
       {activeTab && detailedTableConfig && (
-        <section className="bg-surface-clean-white rounded-3xl border border-border-subtle shadow-soft-elevated overflow-hidden animate-in fade-in duration-200">
+        <section key={`detail-${activeTab}`} className="motion-tab-crossfade motion-card-enter bg-surface-clean-white rounded-3xl border border-border-subtle shadow-soft-elevated overflow-hidden">
           <div className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-surface-subtle-ice/60 border-b border-border-subtle">
             <button
               type="button"
@@ -6760,8 +6879,8 @@ export const ControlDataView: React.FC = () => {
 
       {/* Modal de Historial de Tratamientos y Honorarios por Odontólogo */}
       {doctorModalHonorarios && (
-        <div className="fixed inset-0 z-50 bg-dental-deep-navy/70 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 animate-in fade-in duration-200">
-          <div className="bg-surface-clean-white w-full max-w-lg rounded-3xl p-5 flex flex-col gap-3.5 shadow-2xl animate-in zoom-in-95 border border-border-subtle max-h-[85vh] overflow-y-auto">
+        <div className="fixed inset-0 z-50 bg-dental-deep-navy/70 motion-focus-backdrop flex items-center justify-center p-3 sm:p-4 animate-in fade-in duration-200">
+          <div className="motion-shared-modal bg-surface-clean-white w-full max-w-lg rounded-3xl p-5 flex flex-col gap-3.5 shadow-2xl animate-in zoom-in-95 border border-border-subtle max-h-[85vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-border-subtle pb-3">
               <div className="flex items-center gap-2.5">
                 <div className="w-10 h-10 rounded-2xl bg-primary/10 text-primary flex items-center justify-center">
@@ -7422,11 +7541,11 @@ export const ControlDataView: React.FC = () => {
          ===================================================================== */}
       {showModalInsumo && (
         <div
-          className="fixed inset-0 z-50 bg-dental-deep-navy/80 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in"
+          className="fixed inset-0 z-50 bg-dental-deep-navy/80 motion-focus-backdrop flex items-center justify-center p-4 animate-in fade-in"
           onClick={() => setShowModalInsumo(false)}
         >
           <div
-            className="bg-surface-clean-white w-full max-w-lg rounded-3xl p-5 sm:p-6 flex flex-col gap-4 shadow-2xl border border-border-subtle max-h-[90vh] overflow-y-auto animate-in zoom-in-95 relative"
+            className="motion-shared-modal bg-surface-clean-white w-full max-w-lg rounded-3xl p-5 sm:p-6 flex flex-col gap-4 shadow-2xl border border-border-subtle max-h-[90vh] overflow-y-auto animate-in zoom-in-95 relative"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b border-border-subtle pb-3">
@@ -7694,11 +7813,11 @@ export const ControlDataView: React.FC = () => {
          ===================================================================== */}
       {showModalLab && (
         <div
-          className="fixed inset-0 z-50 bg-dental-deep-navy/80 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in"
+          className="fixed inset-0 z-50 bg-dental-deep-navy/80 motion-focus-backdrop flex items-center justify-center p-4 animate-in fade-in"
           onClick={() => setShowModalLab(false)}
         >
           <div
-            className="bg-surface-clean-white w-full max-w-xl rounded-3xl p-5 sm:p-6 flex flex-col gap-4 shadow-2xl border border-border-subtle max-h-[90vh] overflow-y-auto animate-in zoom-in-95 relative"
+            className="motion-shared-modal bg-surface-clean-white w-full max-w-xl rounded-3xl p-5 sm:p-6 flex flex-col gap-4 shadow-2xl border border-border-subtle max-h-[90vh] overflow-y-auto animate-in zoom-in-95 relative"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b border-border-subtle pb-3">
@@ -7974,10 +8093,10 @@ export const ControlDataView: React.FC = () => {
       {/* Modal de Comprobante Ampliado */}
       {fotoComprobanteModal && (
         <div
-          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in"
+          className="fixed inset-0 z-50 bg-black/80 motion-focus-backdrop flex items-center justify-center p-4 animate-in fade-in"
           onClick={() => setFotoComprobanteModal(null)}
         >
-          <div className="relative max-w-2xl max-h-[85vh] bg-surface-clean-white p-3 rounded-3xl shadow-2xl flex flex-col items-center">
+          <div className="motion-shared-modal relative max-w-2xl max-h-[85vh] bg-surface-clean-white p-3 rounded-3xl shadow-2xl flex flex-col items-center">
             <button
               type="button"
               onClick={() => setFotoComprobanteModal(null)}
@@ -8019,8 +8138,8 @@ export const ControlDataView: React.FC = () => {
         }}
       />
       {cobroEditando && (
-        <div className="fixed inset-0 z-50 bg-dental-deep-navy/70 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in duration-200">
-          <div className="bg-surface-clean-white w-full max-w-md rounded-3xl p-5 shadow-2xl border border-border-subtle flex flex-col gap-3">
+        <div className="fixed inset-0 z-50 bg-dental-deep-navy/70 motion-focus-backdrop flex items-center justify-center p-4 animate-in fade-in duration-200">
+          <div className="motion-shared-modal bg-surface-clean-white w-full max-w-md rounded-3xl p-5 shadow-2xl border border-border-subtle flex flex-col gap-3">
             <div className="flex items-center justify-between border-b border-border-subtle pb-2.5">
               <div>
                 <span className="text-[10px] font-black uppercase tracking-wider text-primary">Edición SuperAdmin D1</span>

@@ -8,6 +8,9 @@ import {
   PagoRegistroRequest,
   PagoItem,
   CierreDiarioItem,
+  EgresoClinicoItem,
+  ProveedorFiscalItem,
+  EstadoConciliacionGasto,
   RegistrarCierreDiarioRequest,
   TasaCambioInfo,
   OdontologoItem,
@@ -1610,6 +1613,95 @@ export class ApiClient {
       return await res.json();
     } catch {
       return null;
+    }
+  }
+
+  // =========================================================================
+  // MÓDULO COBROS Y GASTOS (EGRESOS CLÍNICOS, OCR Y CONCILIACIÓN DOCUMENTAL)
+  // =========================================================================
+
+  static async getEgresos(sedeId?: string): Promise<EgresoClinicoItem[]> {
+    try {
+      const qs = sedeId ? `?sedeId=${encodeURIComponent(sedeId)}` : '';
+      const validSede = sedeId === 'victoria' || sedeId === 'tovar' ? sedeId : undefined;
+      const res = await fetch(`${API_BASE_URL}/egresos${qs}`, {
+        headers: this.getHeaders(validSede, false),
+      });
+      if (!res.ok) return [];
+      return await res.json();
+    } catch {
+      return [];
+    }
+  }
+
+  static async getProveedoresFiscales(): Promise<ProveedorFiscalItem[]> {
+    try {
+      const res = await fetch(`${API_BASE_URL}/proveedores-fiscales`, {
+        headers: this.getHeaders(undefined, false),
+      });
+      if (!res.ok) return [];
+      return await res.json();
+    } catch {
+      return [];
+    }
+  }
+
+  static async registrarEgreso(
+    payload: Omit<EgresoClinicoItem, 'id' | 'estadoConciliacion' | 'createdAt'> & {
+      estadoConciliacion?: EstadoConciliacionGasto;
+    }
+  ): Promise<{ success: boolean; egreso?: EgresoClinicoItem; error?: string }> {
+    try {
+      const validSede = payload.sedeId === 'victoria' || payload.sedeId === 'tovar' ? payload.sedeId : undefined;
+      const res = await fetch(`${API_BASE_URL}/egresos`, {
+        method: 'POST',
+        headers: this.getHeaders(validSede),
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        return { success: false, error: (data as any)?.error || 'No se pudo registrar el gasto en D1.' };
+      }
+      return data as { success: boolean; egreso?: EgresoClinicoItem };
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'Error de conexión al registrar gasto.' };
+    }
+  }
+
+  static async conciliarEgreso(
+    id: string,
+    estadoConciliacion: EstadoConciliacionGasto,
+    notaAuditoria?: string
+  ): Promise<{ success: boolean; error?: string }> {
+    try {
+      const res = await fetch(`${API_BASE_URL}/egresos/${encodeURIComponent(id)}/conciliar`, {
+        method: 'PATCH',
+        headers: this.getHeaders(),
+        body: JSON.stringify({ estadoConciliacion, notaAuditoria }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        return { success: false, error: (data as any)?.error || 'No se pudo actualizar la conciliación.' };
+      }
+      return { success: true };
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'Error de conexión' };
+    }
+  }
+
+  static async eliminarEgreso(id: string): Promise<{ success: boolean; error?: string }> {
+    try {
+      const res = await fetch(`${API_BASE_URL}/egresos/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        headers: this.getHeaders(undefined, false),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        return { success: false, error: (data as any)?.error || 'No se pudo eliminar el gasto.' };
+      }
+      return { success: true };
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'Error de conexión' };
     }
   }
 }
