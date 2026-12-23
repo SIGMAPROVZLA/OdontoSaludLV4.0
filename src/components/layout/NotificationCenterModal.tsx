@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useTasaCambio } from '../../context/TasaCambioContext';
 import { TabId } from './BottomNavigation';
+import { ToothLoadingOverlay, type ToothOverlayState } from '../booking/ToothLoadingOverlay';
 
 interface NotificationCenterModalProps {
   isOpen: boolean;
@@ -27,6 +28,12 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
   const [modoEdicionTasa, setModoEdicionTasa] = useState(false);
   const [tasaManualInput, setTasaManualInput] = useState(tasaBcv.toString());
   const [motivoManual, setMotivoManual] = useState('Ajuste de Caja');
+  const [savingOverlay, setSavingOverlay] = useState<ToothOverlayState>({
+    open: false,
+    status: 'loading',
+    title: '',
+    subtitle: '',
+  });
 
   if (!isOpen) return null;
 
@@ -34,8 +41,32 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
     e.preventDefault();
     const num = parseFloat(tasaManualInput);
     if (num > 0) {
-      await fijarTasaManual(num, motivoManual);
-      setModoEdicionTasa(false);
+      setSavingOverlay({
+        open: true,
+        status: 'loading',
+        title: 'Guardando tasa BCV en D1...',
+        subtitle: 'Actualizando tasa de cambio vigente en el borde',
+      });
+      try {
+        await fijarTasaManual(num, motivoManual);
+        setModoEdicionTasa(false);
+        setSavingOverlay({
+          open: true,
+          status: 'success',
+          title: '¡Guardado completado!',
+          subtitle: `Tasa manual fijada en ${num.toFixed(2)} Bs/USD.`,
+        });
+        setTimeout(() => {
+          setSavingOverlay((prev) => (prev.status === 'success' ? { ...prev, open: false } : prev));
+        }, 1150);
+      } catch (err: any) {
+        setSavingOverlay({
+          open: true,
+          status: 'error',
+          title: 'No se pudo guardar',
+          subtitle: err?.message || 'Error al actualizar la tasa BCV.',
+        });
+      }
     }
   };
 
@@ -295,6 +326,14 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
           </p>
         </div>
       </div>
+
+      <ToothLoadingOverlay
+        open={savingOverlay.open}
+        status={savingOverlay.status}
+        title={savingOverlay.title}
+        subtitle={savingOverlay.subtitle}
+        onClose={() => setSavingOverlay((prev) => ({ ...prev, open: false }))}
+      />
     </div>
   );
 };

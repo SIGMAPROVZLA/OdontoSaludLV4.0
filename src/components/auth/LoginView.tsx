@@ -210,7 +210,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onNavigateTab }) => {
                     type={mostrarPin ? 'text' : 'password'}
                     required
                     autoComplete="current-password"
-                    maxLength={16}
+                    maxLength={32}
                     value={pin}
                     onChange={(e) => setPin(e.target.value)}
                     placeholder="Ingresa tu clave"

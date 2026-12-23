@@ -237,26 +237,14 @@ export const AppointmentCoordinationView: React.FC<AppointmentCoordinationViewPr
     setIsRefreshing(true);
     try {
       let todasCitasCrudas: any[] = [];
+      // Fuente de verdad única: Cloudflare D1 (sin resucitar registros antiguos de localStorage)
       const citasD1 = await ApiClient.getCitas(sedeId, 'all');
       if (citasD1 && Array.isArray(citasD1)) {
         todasCitasCrudas = [...citasD1];
+        try {
+          localStorage.setItem('odontosalud_data_citas', JSON.stringify(citasD1));
+        } catch {}
       }
-
-      // Cargar solicitudes de reserva desde LocalStorage filtradas por la sede activa
-      try {
-        const localSaved = localStorage.getItem('odontosalud_data_citas');
-        if (localSaved) {
-          const parsed = JSON.parse(localSaved);
-          if (Array.isArray(parsed)) {
-            parsed.forEach((lc: any) => {
-              const sameSede = !lc.sedeId || lc.sedeId === sedeId;
-              if (sameSede && !todasCitasCrudas.some((rc: any) => rc.id === lc.id)) {
-                todasCitasCrudas.push(lc);
-              }
-            });
-          }
-        }
-      } catch {}
 
       if (todasCitasCrudas.length > 0) {
         const d1Mapeadas: SolicitudCita[] = todasCitasCrudas.map((c, idx) => ({

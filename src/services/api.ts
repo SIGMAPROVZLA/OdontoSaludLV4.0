@@ -315,11 +315,14 @@ export class ApiClient {
     return request;
   }
 
-  static async getCitas(sedeId: SedeId, fecha?: string): Promise<Cita[]> {
+  static async getCitas(sedeId: SedeId | 'ambas', fecha?: string): Promise<Cita[]> {
     try {
-      const query = fecha ? `?fecha=${fecha}` : '';
+      const params = new URLSearchParams();
+      if (fecha) params.set('fecha', fecha);
+      if (sedeId === 'ambas') params.set('sedeId', 'ambas');
+      const query = params.toString() ? `?${params.toString()}` : '';
       const res = await fetch(`${API_BASE_URL}/citas${query}`, {
-        headers: this.getHeaders(sedeId),
+        headers: this.getHeaders(sedeId === 'ambas' ? 'victoria' : sedeId),
       });
       if (!res.ok) throw new Error('Error al consultar citas');
       return await res.json();
@@ -832,6 +835,8 @@ export class ApiClient {
       odontologoId: string;
       odontologoNombre?: string;
       montoUsd: number;
+      tipoPago?: 'completo' | 'abono';
+      montoTotalTratamientoUsd?: number;
       metodo: string;
       referencia?: string;
       tasaBcv: number;
@@ -854,6 +859,7 @@ export class ApiClient {
     montoBs?: number;
     tasaBcv?: number;
     saldoPendienteUsd?: number;
+    estadoPresupuesto?: string;
     error?: string;
   }> {
     try {
@@ -1496,59 +1502,8 @@ export class ApiClient {
     };
   }
 
-  private static getMockCitas(sedeId: SedeId): Cita[] {
-    return [
-      {
-        id: 'cita-1',
-        sedeId,
-        pacienteId: 'pac-carlos',
-        pacienteNombre: 'Carlos Mendoza',
-        pacienteCedula: 'V-17.654.321',
-        pacienteTelefono: '+58 412-1234567',
-        pacienteAvatar:
-          'https://lh3.googleusercontent.com/aida-public/AB6AXuBzpgvRJh9btHfNcLaqu8sARVkZh5qVPxp6j5yySwKypfVKbxSE1puHRsmNzVkRuYdXr7F9HTZ5V_8jhwQZ5fDhqDnYwMUIku7sJw4YNdq8kpukwjdlxFt0H4neGHQzZaxv2QJhzYotnKHghusM5DrlxvET1GpuedSAc7Q0bXwsvtwnOnlzOP0MBtQrEq-Dpa_eCdKoFLdDKxr_RThr44bDpu4zOHeHoRaCA_Lu6YI',
-        doctorNombre: 'Dra. Domínguez',
-        boxNumero: 1,
-        fechaCita: '2025-10-10',
-        horaInicio: '09:30 AM',
-        motivo: 'Endodoncia #16',
-        estado: 'en_sillon',
-        esUrgencia: false,
-        minutosTranscurridos: 22,
-      },
-      {
-        id: 'cita-2',
-        sedeId,
-        pacienteId: 'pac-patricia',
-        pacienteNombre: 'Patricia Velásquez',
-        pacienteCedula: 'V-19.845.221',
-        pacienteTelefono: '+58 414-5550921',
-        pacienteAvatar:
-          'https://lh3.googleusercontent.com/aida-public/AB6AXuBRXYjfamoV_aUlqbIMEBKdsh9YFwgLzf-ru3PEihAYV_t5uDcmgyKw0xaNI4cX0N9OIrm7cfsmc3I3eWGwk1X3wg7wI52y07yE8X6gcki6RxC4IUklN3m3q-OvCWvgExmJ0bOkYXebx171YsKVtRvPSjYftSSqjWrK8I9FUl45_u9xLFuPZY25UFTo10_yogGiIa1wpwpxgJViiDysivsjySS8Ip_G-ji_jyz-VZ0',
-        doctorNombre: 'Dra. Domínguez',
-        boxNumero: 1,
-        fechaCita: '2025-10-10',
-        horaInicio: '10:15 AM',
-        motivo: 'Profilaxis & Destartraje',
-        estado: 'pendiente',
-        esUrgencia: false,
-      },
-      {
-        id: 'cita-3',
-        sedeId,
-        pacienteId: 'pac-marcos',
-        pacienteNombre: 'Marcos Ramos',
-        pacienteCedula: 'V-22.113.890',
-        pacienteTelefono: '+58 424-7890123',
-        doctorNombre: 'Dr. Silva',
-        boxNumero: 2,
-        fechaCita: '2025-10-10',
-        horaInicio: '11:00 AM',
-        motivo: 'Control Ortodoncia',
-        estado: 'confirmada',
-        esUrgencia: false,
-      },
-    ];
+  private static getMockCitas(_sedeId: SedeId): Cita[] {
+    return [];
   }
 
   // 15. Configuración Maestra de Sedes (Fuente de la Verdad)

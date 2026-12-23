@@ -19,6 +19,7 @@ export interface AuthTokenPayload {
   rol: RolUsuarioSistema;
   sedeAsignada: string;
   permisosModulos: string[];
+  iat?: number;
 }
 
 export type Bindings = {
@@ -28,7 +29,12 @@ export type Bindings = {
   AI?: { run: (model: string, input: Record<string, unknown>) => Promise<any> };
   ENVIRONMENT: string;
   JWT_SECRET?: string;
+  R2_SIGNING_SECRET?: string;
   ALLOWED_ORIGINS?: string;
+  BOOTSTRAP_ADMIN_EMAIL?: string;
+  BOOTSTRAP_ADMIN_PIN?: string;
+  BOOTSTRAP_ADMIN_CEDULA?: string;
+  BOOTSTRAP_ADMIN_NOMBRES?: string;
 };
 
 type Variables = {
@@ -46,14 +52,15 @@ app.onError((err, c) => {
 function isAllowedCorsOrigin(origin: string, env?: Bindings): boolean {
   if (!origin) return false;
   if (
-    origin === 'http://localhost:3000' ||
-    origin === 'http://127.0.0.1:3000' ||
-    origin === 'http://localhost:5173' ||
-    origin === 'http://127.0.0.1:5173'
+    env?.ENVIRONMENT !== 'production' &&
+    (origin === 'http://localhost:3000' ||
+      origin === 'http://127.0.0.1:3000' ||
+      origin === 'http://localhost:5173' ||
+      origin === 'http://127.0.0.1:5173')
   ) {
     return true;
   }
-  if (/^https:\/\/[a-z0-9-]+\.pages\.dev$/i.test(origin)) {
+  if (/^https:\/\/([a-z0-9-]+\.)?odontosalud-app\.pages\.dev$/i.test(origin)) {
     return true;
   }
   if (/^https:\/\/([a-z0-9-]+\.)?odontosaludlv\.com$/i.test(origin)) {
@@ -204,12 +211,40 @@ const DEFAULT_DEV_JWT_SECRET = 'odontosalud-local-edge-jwt-secret-v4';
 let warnedMissingJwtSecret = false;
 
 function getJwtSecretKey(env?: Bindings): Uint8Array {
-  const secret = env?.JWT_SECRET;
-  if (!secret && !warnedMissingJwtSecret) {
-    warnedMissingJwtSecret = true;
-    console.warn('Advertencia: JWT_SECRET no definido en entorno; usando clave de desarrollo local.');
+  const secret = env?.JWT_SECRET?.trim();
+  if (!secret) {
+    if (env?.ENVIRONMENT === 'production') {
+      throw new Error('SECURITY_MISCONFIGURATION: JWT_SECRET obligatorio en producción.');
+    }
+    if (!warnedMissingJwtSecret) {
+      warnedMissingJwtSecret = true;
+      console.warn('Advertencia: JWT_SECRET no definido en entorno local; usando clave de desarrollo.');
+    }
+    return new TextEncoder().encode(DEFAULT_DEV_JWT_SECRET);
   }
-  return new TextEncoder().encode(secret || DEFAULT_DEV_JWT_SECRET);
+  if (env?.ENVIRONMENT === 'production' && secret.length < 24) {
+    throw new Error('SECURITY_MISCONFIGURATION: JWT_SECRET debe tener al menos 24 caracteres en producción.');
+  }
+  return new TextEncoder().encode(secret);
+}
+
+function getR2SigningSecretKey(env?: Bindings): Uint8Array {
+  const r2Secret = env?.R2_SIGNING_SECRET?.trim();
+  if (r2Secret && r2Secret.length >= 24) {
+    return new TextEncoder().encode(r2Secret);
+  }
+  return getJwtSecretKey(env);
+}
+
+async function revokeUserSessions(cache: KVNamespace | undefined, userId: string): Promise<void> {
+  if (!cache || !userId) return;
+  try {
+    await cache.put(`user_revoked_before:${userId}`, String(Math.floor(Date.now() / 1000)), {
+      expirationTtl: 43200,
+    });
+  } catch {
+    // Continuar si KV local no está disponible
+  }
 }
 
 function toHex(bytes: Uint8Array): string {
@@ -306,6 +341,7 @@ export async function verifyAuthJwt(token: string, env?: Bindings): Promise<Auth
       permisosModulos: Array.isArray(payload.permisosModulos)
         ? payload.permisosModulos.filter((m): m is string => typeof m === 'string')
         : ['dashboard'],
+      iat: typeof payload.iat === 'number' ? payload.iat : undefined,
     };
   } catch {
     return null;
@@ -315,7 +351,7 @@ export async function verifyAuthJwt(token: string, env?: Bindings): Promise<Auth
 async function computeHmacHex(message: string, env?: Bindings): Promise<string> {
   const key = await crypto.subtle.importKey(
     'raw',
-    getJwtSecretKey(env) as BufferSource,
+    getR2SigningSecretKey(env) as BufferSource,
     { name: 'HMAC', hash: 'SHA-256' },
     false,
     ['sign']
@@ -371,6 +407,7 @@ function isPublicApiRoute(method: string, path: string): boolean {
   if (method === 'GET' && path === '/api/config/sedes') return true;
   if (method === 'GET' && path === '/api/public/reserva-catalogo') return true;
   if (method === 'POST' && path === '/api/public/metrics') return true;
+  if (method === 'POST' && path === '/api/public/confirmar-cita') return true;
   if (method === 'POST' && path === '/api/public/pacientes/autoregistro') return true;
   if (method === 'GET' && path.startsWith('/api/pacientes/cedula/')) return true;
   if (method === 'POST' && path === '/api/citas') return true;
@@ -388,7 +425,18 @@ app.use('/api/*', async (c, next) => {
       let revoked = false;
       if (c.env.CACHE) {
         try {
-          revoked = Boolean(await c.env.CACHE.get(`revoked:${payload.jti}`));
+          const [jtiRevoked, userRevokedBeforeRaw] = await Promise.all([
+            c.env.CACHE.get(`revoked:${payload.jti}`),
+            c.env.CACHE.get(`user_revoked_before:${payload.sub}`),
+          ]);
+          if (jtiRevoked) {
+            revoked = true;
+          } else if (userRevokedBeforeRaw) {
+            const revokedBefore = Number(userRevokedBeforeRaw);
+            if (Number.isFinite(revokedBefore) && (!payload.iat || payload.iat <= revokedBefore)) {
+              revoked = true;
+            }
+          }
         } catch {}
       }
       if (!revoked) {
@@ -828,15 +876,40 @@ app.get('/api/dashboard/pulse', async (c) => {
     };
   });
 
+  // Métricas financieras reales de D1 filtradas por sede (cero valores inventados)
+  const [pendientesSedeRes, cobradoHoySedeRes]: any = await Promise.all([
+    db
+      .prepare(
+        `SELECT COALESCE(SUM(monto_total_usd - monto_abonado_usd), 0) AS pendientes_usd
+         FROM presupuestos
+         WHERE estado IN ('en_espera', 'aprobado_parcial') AND sede_id = ?`
+      )
+      .bind(sedeId)
+      .first(),
+    db
+      .prepare(
+        `SELECT COALESCE(SUM(pg.monto_usd), 0) AS cobrado_usd
+         FROM pagos pg
+         JOIN presupuestos pr ON pg.presupuesto_id = pr.id
+         WHERE date(pg.fecha_pago) = date('now', '-4 hours') AND pr.sede_id = ?`
+      )
+      .bind(sedeId)
+      .first(),
+  ]);
+
+  const boxesOcupadosCount = (boxesOcupados.results || []).length;
+  const ocupacionPorcentaje =
+    totalBoxes > 0 ? Math.min(100, Math.round((boxesOcupadosCount / totalBoxes) * 100)) : 0;
+
   return c.json({
     sede: sedeId,
     tasaBcv,
     metricas: {
-      citasTotal: citasMapped.length || (sedeId === 'victoria' ? 12 : 6),
-      enEspera: citasMapped.filter((c: any) => c.estado === 'pendiente').length || 3,
-      ocupacionPorcentaje: sedeId === 'victoria' ? 85 : 50,
-      presupuestosPendientesUsd: 1420,
-      cobradoHoyUsd: 680,
+      citasTotal: citasMapped.length,
+      enEspera: citasMapped.filter((c: any) => c.estado === 'pendiente' || c.estado === 'confirmada').length,
+      ocupacionPorcentaje,
+      presupuestosPendientesUsd: Number(Number(pendientesSedeRes?.pendientes_usd || 0).toFixed(2)),
+      cobradoHoyUsd: Number(Number(cobradoHoySedeRes?.cobrado_usd || 0).toFixed(2)),
     },
     citasHoy: citasMapped,
     boxes,
@@ -1296,15 +1369,10 @@ app.get('/api/pacientes/cedula/:cedula', async (c) => {
 
   if (!c.get('authUser')) {
     return c.json({
-      id: row.id,
       masked: true,
       nombres: enmascararNombrePaciente(row.nombres || 'Paciente'),
       cedula: row.cedula,
       telefono: enmascararTelefonoPaciente(row.telefono || ''),
-      sexo: row.sexo || 'Femenino',
-      fechaNacimiento: row.fecha_nacimiento || '',
-      condicionMedicaId: row.condicion_medica_id || 'ninguna',
-      avatarUrl: row.avatar_url || undefined,
       sedeId: row.sede_id,
     });
   }
@@ -1330,6 +1398,8 @@ app.get('/api/pacientes/cedula/:cedula', async (c) => {
 
 // 3. Odontograma FDI: Consulta y Actualización Atómica de 5 Caras
 app.get('/api/pacientes/:id/odontograma', async (c) => {
+  const denied = requireRoles(c, ['superadmin', 'directora_clinica', 'odontologo', 'higienista']);
+  if (denied) return denied;
   const db = c.env.DB;
   const { id } = c.req.param();
   await ensureControlDataTables(db);
@@ -1372,6 +1442,8 @@ app.get('/api/pacientes/:id/odontograma', async (c) => {
 });
 
 app.post('/api/pacientes/:id/odontograma', async (c) => {
+  const denied = requireRoles(c, ['superadmin', 'directora_clinica', 'odontologo', 'higienista']);
+  if (denied) return denied;
   const db = c.env.DB;
   const { id: pacienteId } = c.req.param();
 
@@ -1449,6 +1521,8 @@ app.post('/api/pacientes/:id/odontograma', async (c) => {
 
 // 3.1. Evoluciones Clínicas del Paciente (Política Append-Only Inmutable + Sello Forense SHA-256)
 app.get('/api/pacientes/:id/evoluciones', async (c) => {
+  const denied = requireRoles(c, ['superadmin', 'directora_clinica', 'odontologo', 'higienista']);
+  if (denied) return denied;
   const db = c.env.DB;
   const { id } = c.req.param();
   await ensureControlDataTables(db);
@@ -1486,6 +1560,8 @@ app.get('/api/pacientes/:id/evoluciones', async (c) => {
 });
 
 app.post('/api/pacientes/:id/evoluciones', async (c) => {
+  const denied = requireRoles(c, ['superadmin', 'directora_clinica', 'odontologo', 'higienista']);
+  if (denied) return denied;
   const db = c.env.DB;
   const { id: pacienteId } = c.req.param();
   await ensureControlDataTables(db);
@@ -1553,6 +1629,8 @@ app.post('/api/pacientes/:id/evoluciones', async (c) => {
 
 // 3.2. Radiografías Digitales e Imágenes Intraorales del Paciente (Cloudflare R2 + Sello SHA-256)
 app.get('/api/pacientes/:id/radiografias', async (c) => {
+  const denied = requireRoles(c, ['superadmin', 'directora_clinica', 'odontologo', 'higienista']);
+  if (denied) return denied;
   const db = c.env.DB;
   const { id } = c.req.param();
   await ensureControlDataTables(db);
@@ -1597,6 +1675,8 @@ app.get('/api/pacientes/:id/radiografias', async (c) => {
 });
 
 app.post('/api/pacientes/:id/radiografias', async (c) => {
+  const denied = requireRoles(c, ['superadmin', 'directora_clinica', 'odontologo', 'higienista']);
+  if (denied) return denied;
   const db = c.env.DB;
   const { id: pacienteId } = c.req.param();
   const authUser = c.get('authUser');
@@ -1686,6 +1766,8 @@ app.post('/api/pacientes/:id/radiografias', async (c) => {
 
 // 4. Módulo de Presupuestos Clínicos y Cobros en Box (Cloudflare D1)
 app.get('/api/presupuestos', async (c) => {
+  const denied = requireRoles(c, ['superadmin', 'directora_clinica', 'odontologo', 'recepcion']);
+  if (denied) return denied;
   const db = c.env.DB;
   await ensureControlDataTables(db);
   const sedeId = c.req.query('sedeId') || c.get('sedeId');
@@ -1739,6 +1821,8 @@ app.get('/api/presupuestos', async (c) => {
 });
 
 app.get('/api/presupuestos/resumen', async (c) => {
+  const denied = requireBillingAccess(c);
+  if (denied) return denied;
   const db = c.env.DB;
   const cache = c.env.CACHE;
   await ensureControlDataTables(db);
@@ -1855,6 +1939,8 @@ app.get('/api/presupuestos/resumen', async (c) => {
 });
 
 app.post('/api/presupuestos', async (c) => {
+  const denied = requireRoles(c, ['superadmin', 'directora_clinica', 'odontologo', 'recepcion']);
+  if (denied) return denied;
   const db = c.env.DB;
   await ensureControlDataTables(db);
   const body = await c.req.json();
@@ -2169,6 +2255,8 @@ app.post('/api/cobros/xpress', async (c) => {
     odontologoId,
     odontologoNombre,
     montoUsd,
+    tipoPago,
+    montoTotalTratamientoUsd,
     metodo,
     referencia,
     tasaBcv,
@@ -2211,6 +2299,23 @@ app.post('/api/cobros/xpress', async (c) => {
   if (!montoNum || isNaN(montoNum) || montoNum <= 0) {
     return c.json({ success: false, error: 'El monto a cobrar en USD debe ser mayor a 0' }, 400);
   }
+
+  const esAbonoParcial = tipoPago === 'abono';
+  const costoTotalNum = esAbonoParcial
+    ? Number(montoTotalTratamientoUsd || 0)
+    : montoNum;
+  if (esAbonoParcial && (!costoTotalNum || isNaN(costoTotalNum) || costoTotalNum < montoNum)) {
+    return c.json(
+      {
+        success: false,
+        error: 'En Abono Parcial, el Costo Total del Tratamiento debe ser mayor o igual al monto a cobrar.',
+      },
+      400
+    );
+  }
+  const saldoPendienteUsd = Number(Math.max(0, costoTotalNum - montoNum).toFixed(2));
+  const estadoPresupuesto = saldoPendienteUsd > 0 ? 'aprobado_parcial' : 'pagado';
+  const tipoPagoFinal = saldoPendienteUsd > 0 ? 'abono' : 'completo';
 
   const esEfectivo = metodo === 'efectivo_usd' || metodo === 'efectivo_bs' || metodo === 'divisas_efectivo';
   const refClean = typeof referencia === 'string' ? referencia.trim() : '';
@@ -2295,26 +2400,27 @@ app.post('/api/cobros/xpress', async (c) => {
         `INSERT INTO presupuestos (
           id, codigo, paciente_id, sede_id, monto_total_usd, monto_abonado_usd,
           tasa_bcv_referencia, procedimiento, odontologo_id, odontologo_nombre, estado
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pagado')`
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .bind(
         presupuestoId,
         presupuestoCodigo,
         pacienteId,
         sedeDestino,
-        montoNum,
+        costoTotalNum,
         montoNum,
         tasa,
         tratamientoClean,
         odontologoIdClean,
-        odontologoNombreClean
+        odontologoNombreClean,
+        estadoPresupuesto
       ),
     db
       .prepare(
         `INSERT INTO pagos (
           id, presupuesto_id, monto_usd, monto_bs, tasa_bcv, metodo, referencia,
           tipo_pago, foto_comprobante_data, sha256_hash, sellado_utc, ubicacion_sede, ubicacion_metodo, estado
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'completo', ?, ?, ?, ?, ?, 'confirmado')`
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'confirmado')`
       )
       .bind(
         pagoId,
@@ -2324,6 +2430,7 @@ app.post('/api/cobros/xpress', async (c) => {
         tasa,
         metodo,
         refClean,
+        tipoPagoFinal,
         fotoComprobanteData || null,
         sha256Hash,
         selladoUtc,
@@ -2372,14 +2479,17 @@ app.post('/api/cobros/xpress', async (c) => {
     sha256Hash,
     selladoUtc,
     nuevoAbonadoUsd: montoNum,
-    saldoPendienteUsd: 0,
-    estadoPresupuesto: 'pagado',
+    saldoPendienteUsd,
+    montoTotalTratamientoUsd: costoTotalNum,
+    estadoPresupuesto,
     xpress: true,
   });
 });
 
 // Endpoint de Historial de Pagos Realizados en Box
 app.get('/api/pagos', async (c) => {
+  const denied = requireBillingAccess(c);
+  if (denied) return denied;
   const db = c.env.DB;
   await ensureControlDataTables(db);
   const sedeId = c.req.query('sedeId') || c.get('sedeId');
@@ -2945,6 +3055,8 @@ app.delete('/api/egresos/:id', async (c) => {
 
 // Endpoints de Cierres Diarios de Caja en Cloudflare D1
 app.get('/api/cierres-diarios', async (c) => {
+  const denied = requireBillingAccess(c);
+  if (denied) return denied;
   const db = c.env.DB;
   await ensureControlDataTables(db);
   const sedeId = c.req.query('sedeId') || c.get('sedeId');
@@ -3153,74 +3265,108 @@ app.get('/api/analytics/box-productivity', async (c) => {
   const periodo = c.req.query('periodo') || 'mes';
 
   try {
-    // 1. Obtener tratamientos agrupados por doctor y procedimientos
-    const tratamientosQuery = `
-      SELECT 
-        COUNT(*) as total_procedimientos,
-        COALESCE(SUM(costo_total_usd), 0) as facturacion_total_usd,
-        odontologo_id
-      FROM registro_tratamientos_realizados
-      WHERE odontologo_id IS NOT NULL
-      GROUP BY odontologo_id
-    `;
-    const resTratamientos = await db.prepare(tratamientosQuery).all();
+    const filtroFechaPagos =
+      periodo === 'hoy'
+        ? `date(pg.fecha_pago) = date('now', '-4 hours')`
+        : periodo === 'semana'
+        ? `date(pg.fecha_pago) >= date('now', '-4 hours', '-6 days')`
+        : `strftime('%Y-%m', pg.fecha_pago) = strftime('%Y-%m', 'now', '-4 hours')`;
 
-    // 2. Mapear datos por sillón / box según la sede (Capacidad real: Victoria 2 boxes, Tovar 1 box)
-    const boxesVictoria = [
-      {
-        boxNumero: 1,
-        nombre: 'Box 01 (Principal / Rx)',
-        especialidad: 'Operatoria, Diagnóstico & Radiología RVG',
-        doctorAsignado: 'Dra. María Alejandra Domínguez',
-        ocupacionPorcentaje: 82,
-        horasOcupadas: 36,
-        horasDisponibles: 44,
-        facturacionTotalUsd: 1850.0,
-        ingresoPorHoraUsd: 51.38,
-        procedimientosAtendidos: 38,
-        estado: 'operativo',
-      },
-      {
-        boxNumero: 2,
-        nombre: 'Box 02 (Ortodoncia & Integral)',
-        especialidad: 'Ortodoncia, Prótesis & Estética',
-        doctorAsignado: 'Dra. Carmen Elena Silva',
-        ocupacionPorcentaje: 76,
-        horasOcupadas: 33,
-        horasDisponibles: 44,
-        facturacionTotalUsd: 1420.0,
-        ingresoPorHoraUsd: 43.03,
-        procedimientosAtendidos: 35,
-        estado: 'operativo',
-      },
-    ];
+    const filtroFechaCitas =
+      periodo === 'hoy'
+        ? `c.fecha_cita = date('now', '-4 hours')`
+        : periodo === 'semana'
+        ? `c.fecha_cita >= date('now', '-4 hours', '-6 days')`
+        : `strftime('%Y-%m', c.fecha_cita) = strftime('%Y-%m', 'now', '-4 hours')`;
 
-    const boxesTovar = [
-      {
-        boxNumero: 1,
-        nombre: 'Box 01 (Atención Integral)',
-        especialidad: 'Odontología General, Prótesis & Operatoria',
-        doctorAsignado: 'Dra. María Alejandra Domínguez',
-        ocupacionPorcentaje: 78,
-        horasOcupadas: 34,
-        horasDisponibles: 44,
-        facturacionTotalUsd: 1280.0,
-        ingresoPorHoraUsd: 37.65,
-        procedimientosAtendidos: 24,
-        estado: 'operativo',
-      },
-    ];
+    const [pagosRes, citasRes, staffRes]: any = await Promise.all([
+      db
+        .prepare(
+          `SELECT COALESCE(SUM(pg.monto_usd), 0) AS total_usd, COUNT(*) AS cnt
+           FROM pagos pg
+           JOIN presupuestos pr ON pg.presupuesto_id = pr.id
+           WHERE pr.sede_id = ? AND ${filtroFechaPagos}`
+        )
+        .bind(sede)
+        .first(),
+      db
+        .prepare(
+          `SELECT box_numero, COUNT(*) AS citas_cnt,
+                  SUM(CASE WHEN estado IN ('completada', 'en_sillon', 'confirmada') THEN 1 ELSE 0 END) AS activas_cnt
+           FROM citas c
+           WHERE c.sede_id = ? AND c.estado != 'cancelada' AND ${filtroFechaCitas}
+           GROUP BY box_numero`
+        )
+        .bind(sede)
+        .all(),
+      db
+        .prepare(
+          `SELECT nombres, especialidad, box_asignado FROM staff_odontologos
+           WHERE estado = 'activo' AND (sede_id = ? OR sede_id = 'ambas')
+           ORDER BY box_asignado ASC`
+        )
+        .bind(sede)
+        .all(),
+    ]);
 
-    const boxes = sede === 'tovar' ? boxesTovar : boxesVictoria;
-    const facturacionTotal = boxes.reduce((acc, b) => acc + b.facturacionTotalUsd, 0);
-    const ocupacionPromedio = Math.round(boxes.reduce((acc, b) => acc + b.ocupacionPorcentaje, 0) / boxes.length);
+    const totalBoxes = sede === 'tovar' ? 1 : 2;
+    const totalFacturacionSede = Number(Number(pagosRes?.total_usd || 0).toFixed(2));
+    const totalPagosSede = Number(pagosRes?.cnt || 0);
+    const citasByBox = new Map<number, { citas: number; activas: number }>();
+    for (const row of citasRes?.results || []) {
+      citasByBox.set(Number(row.box_numero || 1), {
+        citas: Number(row.citas_cnt || 0),
+        activas: Number(row.activas_cnt || 0),
+      });
+    }
+    const totalCitasSede = Array.from(citasByBox.values()).reduce((s, v) => s + v.citas, 0);
+    const horasDisponibles = periodo === 'hoy' ? 8 : periodo === 'semana' ? 44 : 176;
+
+    const boxes = Array.from({ length: totalBoxes }, (_, idx) => {
+      const boxNumero = idx + 1;
+      const docMatch = (staffRes?.results || []).find((d: any) => Number(d.box_asignado || 1) === boxNumero);
+      const boxCitas = citasByBox.get(boxNumero) || { citas: 0, activas: 0 };
+      const pesoBox =
+        totalCitasSede > 0
+          ? boxCitas.citas / totalCitasSede
+          : boxNumero === 1
+          ? 1
+          : 0;
+      const facturacionBox = Number((totalFacturacionSede * pesoBox).toFixed(2));
+      const procedimientosBox = Math.round(totalPagosSede * pesoBox) || boxCitas.activas;
+      const horasOcupadas = Math.min(horasDisponibles, Math.round((boxCitas.citas * 45) / 60));
+      const ocupacionPorcentaje =
+        horasDisponibles > 0 ? Math.min(100, Math.round((horasOcupadas / horasDisponibles) * 100)) : 0;
+
+      return {
+        boxNumero,
+        nombre:
+          sede === 'tovar'
+            ? 'Box 01 (Atención Integral)'
+            : boxNumero === 1
+            ? 'Box 01 (Principal / Rx)'
+            : 'Box 02 (Ortodoncia & Integral)',
+        especialidad: docMatch?.especialidad || 'Odontología Integral',
+        doctorAsignado: docMatch?.nombres || 'Sin asignar',
+        ocupacionPorcentaje,
+        horasOcupadas,
+        horasDisponibles,
+        facturacionTotalUsd: facturacionBox,
+        ingresoPorHoraUsd: horasOcupadas > 0 ? Number((facturacionBox / horasOcupadas).toFixed(2)) : 0,
+        procedimientosAtendidos: procedimientosBox,
+        estado: 'operativo',
+      };
+    });
+
+    const ocupacionPromedio =
+      boxes.length > 0 ? Math.round(boxes.reduce((acc, b) => acc + b.ocupacionPorcentaje, 0) / boxes.length) : 0;
 
     return c.json({
       success: true,
       sede,
       periodo,
       ocupacionPromedio,
-      facturacionTotalUsd: facturacionTotal,
+      facturacionTotalUsd: totalFacturacionSede,
       boxes,
     });
   } catch (err: any) {
@@ -3363,51 +3509,7 @@ async function sanearBaseDeDatos(db: D1Database) {
       }
     }
 
-    // C. Deduplicación canónica de Raymond Gilbonio (Cédula V-16.762.319)
-    await db.prepare(`
-      INSERT OR IGNORE INTO pacientes (id, cedula, nombres, apellidos, telefono, email, sexo, fecha_nacimiento, condicion_medica_id)
-      VALUES ('pac-raymond', 'V-16.762.319', 'Raymond', 'Gilbonio', '04126841381', 'raymond.gilbonio@odontosaludlv.com', 'Masculino', '1982-10-15', 'med-1')
-    `).run();
-
-    // Re-vincular cualquier registro que estuviese atado al id temporal duplicado pac-1793418048527
-    await db.prepare(`UPDATE citas SET paciente_id = 'pac-raymond' WHERE paciente_id = 'pac-1793418048527'`).run();
-    await db.prepare(`UPDATE registro_tratamientos_realizados SET paciente_id = 'pac-raymond' WHERE paciente_id = 'pac-1793418048527'`).run();
-    await db.prepare(`UPDATE presupuestos SET paciente_id = 'pac-raymond' WHERE paciente_id = 'pac-1793418048527'`).run();
-    await db.prepare(`UPDATE odontograma_piezas SET paciente_id = 'pac-raymond' WHERE paciente_id = 'pac-1793418048527'`).run();
-    await db.prepare(`UPDATE radiografias SET paciente_id = 'pac-raymond' WHERE paciente_id = 'pac-1793418048527'`).run();
-    await db.prepare(`DELETE FROM pacientes WHERE id = 'pac-1793418048527'`).run();
-    await db.prepare(`DELETE FROM registro_pacientes_reserva WHERE id = 'pac-1793418048527'`).run();
-
-    // D. Relleno seguro SOLO si faltan campos base (nunca sobrescribir ediciones hechas en #Data)
-    const seedPatches: Array<[string, string, string, string, string, string, string, string]> = [
-      ['pac-raymond', 'V-16.762.319', 'Raymond', 'Gilbonio', 'Masculino', '1982-10-15', '04126841381', 'raymond.gilbonio@odontosaludlv.com'],
-      ['pac-carlos', 'V-17.654.321', 'Carlos', 'Mendoza', 'Masculino', '1988-04-12', '+58 412-1234567', 'carlos.mendoza@email.com'],
-      ['pac-marcos', 'V-22.113.890', 'Marcos', 'Ramos', 'Masculino', '1998-11-05', '+58 424-7890123', 'marcos.ramos@email.com'],
-      ['pac-patricia', 'V-19.845.221', 'Patricia', 'Velásquez', 'Femenino', '1992-09-24', '+58 414-5550921', 'patricia.v@email.com'],
-    ];
-    for (const [id, ced, nom, ape, sex, fnac, tel, eml] of seedPatches) {
-      await db.prepare(`
-        UPDATE pacientes SET
-          sexo = COALESCE(NULLIF(TRIM(sexo), ''), ?),
-          fecha_nacimiento = COALESCE(NULLIF(TRIM(fecha_nacimiento), ''), ?),
-          telefono = COALESCE(NULLIF(TRIM(telefono), ''), ?),
-          email = COALESCE(NULLIF(TRIM(email), ''), ?),
-          nombres = COALESCE(NULLIF(TRIM(nombres), ''), ?),
-          apellidos = COALESCE(NULLIF(TRIM(apellidos), ''), ?)
-        WHERE id = ? OR cedula = ?
-      `).bind(sex, fnac, tel, eml, nom, ape, id, ced).run();
-    }
-
-    // Sincronizar también registro_pacientes_reserva
-    await db.prepare(`
-      INSERT OR IGNORE INTO registro_pacientes_reserva (id, nombres, cedula, telefono, email, sexo, fecha_nacimiento, condicion_medica_id, motivo, fecha_cita, hora_inicio, doctor_nombre, sede_id, estado)
-      VALUES 
-      ('pac-raymond', 'Raymond Gilbonio', 'V-16.762.319', '04126841381', 'raymond.gilbonio@odontosaludlv.com', 'Masculino', '1982-10-15', 'med-1', 'Evaluación Integral Odontológica', '2024-10-25', '09:00 AM', 'Dra. Maria Alejandra Dominguez Hernández', 'victoria', 'confirmada'),
-      ('pac-carlos', 'Carlos Mendoza', 'V-17.654.321', '+58 412-1234567', 'carlos.mendoza@email.com', 'Masculino', '1988-04-12', 'ninguna', 'Endodoncia Molar #16', '2024-10-24', '10:30 AM', 'Dr. Carlos Mendoza Rivas', 'victoria', 'confirmada'),
-      ('pac-patricia', 'Patricia Velásquez', 'V-19.845.221', '+58 414-5550921', 'patricia.v@email.com', 'Femenino', '1992-09-24', 'ninguna', 'Profilaxis & Limpieza', '2024-10-24', '09:00 AM', 'Dra. María Alejandra Domínguez', 'victoria', 'pendiente')
-    `).run();
-
-    // E. Deduplicación inteligente de citas
+    // C. Deduplicación inteligente de citas (sin sembrar PII ni pacientes ficticios en código)
     const citasRepetidasRes: any = await db.prepare(`
       SELECT paciente_id, fecha_cita, hora_inicio, COUNT(*) as cnt
       FROM citas
@@ -3424,24 +3526,13 @@ async function sanearBaseDeDatos(db: D1Database) {
         `).bind(rep.paciente_id, rep.fecha_cita, rep.hora_inicio).all();
 
         if (todas?.results && todas.results.length > 1) {
-          const [mantener, ...aBorrar] = todas.results;
+          const [, ...aBorrar] = todas.results;
           for (const b of aBorrar) {
             await db.prepare(`DELETE FROM citas WHERE id = ?`).bind(b.id).run();
           }
         }
       }
     }
-
-    // F. Sembrado y Aseguramiento de Presupuestos Reales
-    await db.prepare(`
-      INSERT OR IGNORE INTO presupuestos (id, codigo, paciente_id, sede_id, monto_total_usd, monto_abonado_usd, tasa_bcv_referencia, procedimiento, estado)
-      VALUES 
-      ('pre-carlos-01', 'PRE-2026-001', 'pac-carlos', 'victoria', 280.0, 140.0, 49.85, 'Endodoncia Molar #16 + Perno y Corona', 'aprobado_parcial'),
-      ('pre-patricia-01', 'PRE-2026-002', 'pac-patricia', 'victoria', 120.0, 0.0, 49.85, 'Profilaxis Profunda + Resina Fotocurado #24', 'en_espera'),
-      ('pre-raymond-01', 'PRE-2026-003', 'pac-raymond', 'victoria', 250.0, 100.0, 49.85, 'Evaluación Integral RVG + Corona Estética Zirconio', 'aprobado_parcial'),
-      ('pre-marcos-01', 'PRE-2026-004', 'pac-marcos', 'victoria', 60.0, 60.0, 49.85, 'Tratamiento Ortodoncia Brackets MBT Mensualidad #4', 'pagado'),
-      ('pre-mariale-01', 'PRE-2026-005', 'pac-1793421420156', 'victoria', 45.0, 0.0, 49.85, 'Profilaxis Ultrasónica & Pulido Coronario', 'en_espera')
-    `).run();
 
     await db.prepare(`
       INSERT INTO configuracion_clinica (clave, valor)
@@ -3456,13 +3547,13 @@ async function sanearBaseDeDatos(db: D1Database) {
 // 8. Endpoints de Control de Data (Odontólogos, Higienistas y Catálogo de Tratamientos)
 let controlTablesInitPromise: Promise<void> | null = null;
 
-async function ensureControlDataTables(db: D1Database) {
+async function ensureControlDataTables(db: D1Database, env?: Bindings) {
   if (controlTablesInitPromise) {
     return controlTablesInitPromise;
   }
   controlTablesInitPromise = (async () => {
     try {
-      await _initControlDataTablesInternal(db);
+      await _initControlDataTablesInternal(db, env);
     } catch (err) {
       controlTablesInitPromise = null;
       throw err;
@@ -3471,7 +3562,7 @@ async function ensureControlDataTables(db: D1Database) {
   return controlTablesInitPromise;
 }
 
-async function _initControlDataTablesInternal(db: D1Database) {
+async function _initControlDataTablesInternal(db: D1Database, env?: Bindings) {
   await db
     .prepare(
       `CREATE TABLE IF NOT EXISTS staff_odontologos (
@@ -3950,30 +4041,7 @@ async function _initControlDataTablesInternal(db: D1Database) {
     console.error('Error inicializando catalogo_tratamientos:', err);
   }
 
-  // Semilla de Tratamientos Realizados si está vacío
-  try {
-    const trCount = (await db.prepare(`SELECT COUNT(*) as count FROM registro_tratamientos_realizados`).first()) as any;
-    if (!trCount || trCount.count === 0) {
-      const initialRealizados = [
-        ['tr-1', 'pac-patricia', 'odo-1793412770808', 'trat-2', null, null, null, 'Completa', 'K05.0', 'Profilaxis ultrasónica supragingival y subgingival. Sin complicaciones.', 35, 50, 17.5, 42.5, 743.75, 'pendiente', null, null, 1, 'victoria', '2026-10-25 10:30:00'],
-        ['tr-2', 'pac-carlos', 'odo-2', 'trat-3', null, null, 26, 'Oclusal (O)', 'K02.1', 'Restauración resina nanohíbrida 3M Z350 XT en diente 26. Aislamiento absoluto.', 40, 50, 20.0, 42.5, 850.0, 'liquidado', '2026-10-29', 'LIQ-HON-2026-001', 2, 'victoria', '2026-10-27 15:00:00'],
-        ['tr-3', 'pac-1793421420156', 'odo-2', 'trat-1', null, null, null, 'General', 'Z01.2', 'Evaluación integral diagnóstica y serie de radiovisiografía periapical.', 25, 50, 12.5, 42.5, 531.25, 'pendiente', null, null, 2, 'victoria', '2026-10-30 11:15:00'],
-      ];
-      for (const r of initialRealizados) {
-        await db.prepare(`
-          INSERT OR IGNORE INTO registro_tratamientos_realizados (
-            id, paciente_id, odontologo_id, tratamiento_id, presupuesto_id, cita_id,
-            diente_numero, superficie, diagnostico_cie, observaciones, costo_total_usd,
-            porcentaje_honorario, monto_honorario_usd, tasa_bcv_aplicada, monto_honorario_bs,
-            estado_pago_honorario, fecha_liquidacion, referencia_liquidacion,
-            box_numero, sede_id, fecha_realizacion
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        `).bind(...r).run();
-      }
-    }
-  } catch (err) {
-    console.error('Error inicializando registro_tratamientos_realizados:', err);
-  }
+  // Sin auto-sembrado ficticio en registro_tratamientos_realizados (solo registros clínicos reales)
 
   // 10. Tabla D1 de Configuración Maestra de Sedes, Horarios, Boxes y Redes (Fuente de la Verdad)
   await db
@@ -4122,157 +4190,34 @@ async function _initControlDataTablesInternal(db: D1Database) {
     )
     .run();
 
+  // Bootstrap seguro de administrador inicial EXCLUSIVAMENTE desde variables secretas de entorno (cero credenciales hardcodeadas)
   try {
     const usrCount = (await db.prepare(`SELECT COUNT(*) AS total FROM usuarios_sistema`).first()) as any;
-    if (usrCount && Number(usrCount.total) === 0) {
-      const seedUsers: Array<{
-        id: string;
-        nombres: string;
-        cedula: string;
-        email: string;
-        telefono: string;
-        rol: RolUsuarioSistema;
-        sedeAsignada: string;
-        pin: string;
-        permisos: string[];
-        ultimoAcceso: string;
-      }> = [
-        {
-          id: 'usr-1',
-          nombres: 'Dra. María Alejandra Domínguez Hernández',
-          cedula: 'V-14.376.191',
-          email: 'mariadominguez1911@gmail.com',
-          telefono: '+58 424-3119937',
-          rol: 'directora_clinica',
-          sedeAsignada: 'ambas',
-          pin: '1911',
-          permisos: ['dashboard', 'agenda', 'coordinacion', 'odontograma', 'cobros', 'data', 'superadmin', 'reserva'],
-          ultimoAcceso: 'Hoy • Sesión Activa',
-        },
-        {
-          id: 'usr-2',
-          nombres: 'Od. Julianny Rebolledo',
-          cedula: 'V-29.882.418',
-          email: 'rebolledojulianny@gmail.com',
-          telefono: '+58 412-8941313',
-          rol: 'odontologo',
-          sedeAsignada: 'ambas',
-          pin: '2418',
-          permisos: ['dashboard', 'agenda', 'coordinacion', 'odontograma', 'reserva'],
-          ultimoAcceso: 'Hoy • Sede La Victoria',
-        },
-        {
-          id: 'usr-3',
-          nombres: 'Od. Sandra Carreño',
-          cedula: 'V-29.744.716',
-          email: 'carrenosandra254@gmail.com',
-          telefono: '+58 412-0396608',
-          rol: 'odontologo',
-          sedeAsignada: 'tovar',
-          pin: '4716',
-          permisos: ['dashboard', 'agenda', 'coordinacion', 'odontograma', 'reserva'],
-          ultimoAcceso: 'Hoy • Sede Colonia Tovar',
-        },
-        {
-          id: 'usr-4',
-          nombres: 'Hig. Karla Méndez',
-          cedula: 'V-24.119.832',
-          email: 'karla.mendez@odontosalud.ve',
-          telefono: '+58 412-4419021',
-          rol: 'higienista',
-          sedeAsignada: 'victoria',
-          pin: '9832',
-          permisos: ['dashboard', 'agenda', 'coordinacion', 'odontograma'],
-          ultimoAcceso: 'Ayer • Esterilización & Box 01',
-        },
-        {
-          id: 'usr-5',
-          nombres: 'Hig. Daniela Rojas',
-          cedula: 'V-26.401.550',
-          email: 'daniela.rojas@odontosalud.ve',
-          telefono: '+58 414-3328109',
-          rol: 'higienista',
-          sedeAsignada: 'tovar',
-          pin: '1550',
-          permisos: ['dashboard', 'agenda', 'coordinacion', 'odontograma', 'cobros'],
-          ultimoAcceso: 'Ayer • Recepción & Asistencia',
-        },
-        {
-          id: 'usr-6',
-          nombres: 'Ing. Gobernanza SIGMA (SuperAdmin)',
-          cedula: 'V-15.880.001',
-          email: 'admin@odontosalud.ve',
-          telefono: '+58 412-3445491',
-          rol: 'superadmin',
-          sedeAsignada: 'ambas',
-          pin: '2026',
-          permisos: ['dashboard', 'agenda', 'coordinacion', 'odontograma', 'cobros', 'data', 'superadmin', 'reserva'],
-          ultimoAcceso: 'Hoy • Telemetría Edge',
-        },
-        {
-          id: 'usr-7',
-          nombres: 'Recepción & Caja (Prueba)',
-          cedula: 'V-99.000.007',
-          email: 'recepcion@odontosalud.ve',
-          telefono: '+58 412-0000007',
-          rol: 'recepcion',
-          sedeAsignada: 'ambas',
-          pin: '0000',
-          permisos: ['dashboard', 'agenda', 'coordinacion', 'cobros', 'reserva'],
-          ultimoAcceso: 'Cuenta de Prueba • Recepción',
-        },
-      ];
-
-      for (const u of seedUsers) {
-        const { hashHex, saltHex } = await hashPinPbkdf2(u.pin);
-        await db
-          .prepare(
-            `INSERT OR IGNORE INTO usuarios_sistema (
-              id, nombres, cedula, email, telefono, rol, sede_asignada,
-              pin_hash, pin_salt, avatar, activo, permisos_modulos, ultimo_acceso
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 1, ?, ?)`
-          )
-          .bind(
-            u.id,
-            u.nombres,
-            u.cedula,
-            u.email,
-            u.telefono,
-            u.rol,
-            u.sedeAsignada,
-            hashHex,
-            saltHex,
-            JSON.stringify(u.permisos),
-            u.ultimoAcceso
-          )
-          .run();
-      }
-    } else if (usrCount && Number(usrCount.total) > 0) {
-      const hasRec = await db.prepare(`SELECT id FROM usuarios_sistema WHERE id = 'usr-7'`).first();
-      if (!hasRec) {
-        const { hashHex, saltHex } = await hashPinPbkdf2('0000');
-        await db
-          .prepare(
-            `INSERT OR IGNORE INTO usuarios_sistema (
-              id, nombres, cedula, email, telefono, rol, sede_asignada,
-              pin_hash, pin_salt, avatar, activo, permisos_modulos, ultimo_acceso
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 1, ?, ?)`
-          )
-          .bind(
-            'usr-7',
-            'Recepción & Caja (Prueba)',
-            'V-99.000.007',
-            'recepcion@odontosalud.ve',
-            '+58 412-0000007',
-            'recepcion',
-            'ambas',
-            hashHex,
-            saltHex,
-            JSON.stringify(['dashboard', 'agenda', 'coordinacion', 'cobros', 'reserva']),
-            'Cuenta de Prueba • Recepción'
-          )
-          .run();
-      }
+    const bootEmail = env?.BOOTSTRAP_ADMIN_EMAIL?.trim().toLowerCase();
+    const bootPin = env?.BOOTSTRAP_ADMIN_PIN?.trim();
+    if (usrCount && Number(usrCount.total) === 0 && bootEmail && bootPin && bootPin.length >= 8) {
+      const bootCedula = formatearCedulaVenezolana(env?.BOOTSTRAP_ADMIN_CEDULA || 'V-00.000.001').canonical;
+      const bootNombres = env?.BOOTSTRAP_ADMIN_NOMBRES?.trim() || 'Administrador Clínico';
+      const { hashHex, saltHex } = await hashPinPbkdf2(bootPin);
+      await db
+        .prepare(
+          `INSERT OR IGNORE INTO usuarios_sistema (
+            id, nombres, cedula, email, telefono, rol, sede_asignada,
+            pin_hash, pin_salt, avatar, activo, permisos_modulos, ultimo_acceso
+          ) VALUES (?, ?, ?, ?, ?, 'superadmin', 'ambas', ?, ?, NULL, 1, ?, ?)`
+        )
+        .bind(
+          'usr-bootstrap-admin',
+          bootNombres,
+          bootCedula,
+          bootEmail,
+          '',
+          hashHex,
+          saltHex,
+          JSON.stringify(['dashboard', 'agenda', 'coordinacion', 'odontograma', 'cobros', 'data', 'superadmin', 'reserva']),
+          'Bootstrap Seguro'
+        )
+        .run();
     }
   } catch (err) {
     console.warn('Advertencia inicializando usuarios_sistema:', err);
@@ -4364,7 +4309,7 @@ app.get('/api/auth/profiles', async (c) => {
 app.post('/api/auth/login', async (c) => {
   const db = c.env.DB;
   const cache = c.env.CACHE;
-  await ensureControlDataTables(db);
+  await ensureControlDataTables(db, c.env);
 
   const clientIp = c.req.header('cf-connecting-ip') || c.req.header('x-forwarded-for') || '127.0.0.1';
   const cfCountry = (
@@ -4379,15 +4324,15 @@ app.post('/api/auth/login', async (c) => {
   const isLocalReq = clientIp === '127.0.0.1' || clientIp === '::1' || !c.req.header('cf-connecting-ip');
   const requireVe = c.env?.ENVIRONMENT === 'production' || (cfCountry !== '' && cfCountry !== 'XX' && cfCountry !== 'T1');
   if (requireVe && (!isLocalReq || cfCountry !== '') && cfCountry !== 'VE') {
-    try {
-      await db
-        .prepare(
-          `INSERT INTO auditoria_acciones (id, usuario_id, usuario_nombre, rol, sede_id, modulo, accion, detalle)
-           VALUES (?, 'anon', 'Acceso Bloqueado Geo', 'seguridad', 'victoria', 'auth', 'GEO_BLOCK_LOGIN', ?)`
-        )
-        .bind(`aud-${Date.now()}`, `Intento desde país=${cfCountry || 'DESCONOCIDO'} IP=${clientIp}`)
-        .run();
-    } catch {}
+    await registrarAuditoria(db, {
+      modulo: 'seguridad_forense',
+      accion: 'GEO_BLOCK_LOGIN',
+      actor: 'Acceso Bloqueado Geo',
+      sedeId: c.get('sedeId'),
+      entidadId: 'auth-login',
+      detalle: `Intento de login bloqueado fuera de VE (país=${cfCountry || 'DESCONOCIDO'})`,
+      ipCliente: clientIp,
+    });
     return c.json(
       {
         success: false,
@@ -4480,23 +4425,6 @@ app.post('/api/auth/login', async (c) => {
       await cache.delete(loginRlKey);
     } catch {}
   }
-
-  try {
-    await db
-      .prepare(
-        `INSERT INTO auditoria_acciones (id, usuario_id, usuario_nombre, rol, sede_id, modulo, accion, detalle)
-         VALUES (?, ?, ?, ?, ?, 'auth', 'LOGIN_OK', ?)`
-      )
-      .bind(
-        `aud-${Date.now()}`,
-        row.id,
-        row.nombres,
-        row.rol,
-        row.sede_asignada || 'victoria',
-        `Login exitoso país=${cfCountry || 'LOCAL'} IP=${clientIp}`
-      )
-      .run();
-  } catch {}
 
   const user = mapUsuarioDbRow(row);
   const jti = `ses-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`;
@@ -4612,14 +4540,45 @@ app.post('/api/auth/usuarios', async (c) => {
   const id = b.id || `usr-${Date.now()}`;
   const existing: any = await db.prepare(`SELECT * FROM usuarios_sistema WHERE id = ?`).bind(id).first();
   const rawPin = typeof b.pinAcceso === 'string' ? b.pinAcceso.trim() : '';
+  const targetRol: RolUsuarioSistema = (b.rol || 'odontologo') as RolUsuarioSistema;
+  const minPinLen = targetRol === 'superadmin' || targetRol === 'directora_clinica' ? 8 : 6;
+  const weakPins = new Set(['0000', '000000', '1111', '111111', '1234', '123456', '12345678', '2025', '2026', 'admin', 'password', 'odontosalud']);
+  const cedulaDigits = String(b.cedula || '').replace(/\D/g, '');
+  const cedulaLast4 = cedulaDigits.length >= 4 ? cedulaDigits.slice(-4) : '';
 
-  if (!existing && rawPin.length < 4) {
-    return c.json({ success: false, error: 'El PIN clínico debe tener al menos 4 caracteres' }, 400);
+  if (!existing && rawPin.length < minPinLen) {
+    return c.json(
+      {
+        success: false,
+        error: `La clave clínica para ${targetRol} debe tener al menos ${minPinLen} caracteres.`,
+      },
+      400
+    );
+  }
+  if (rawPin.length > 0) {
+    if (rawPin.length < minPinLen) {
+      return c.json(
+        {
+          success: false,
+          error: `La nueva clave clínica para ${targetRol} debe tener al menos ${minPinLen} caracteres.`,
+        },
+        400
+      );
+    }
+    if (weakPins.has(rawPin.toLowerCase()) || (cedulaLast4 && rawPin === cedulaLast4)) {
+      return c.json(
+        {
+          success: false,
+          error: 'Clave demasiado débil o predecible (evita secuencias simples o dígitos de tu cédula).',
+        },
+        400
+      );
+    }
   }
 
   let pinHash = existing?.pin_hash || '';
   let pinSalt = existing?.pin_salt || '';
-  if (rawPin.length >= 4) {
+  if (rawPin.length >= minPinLen) {
     const hashed = await hashPinPbkdf2(rawPin);
     pinHash = hashed.hashHex;
     pinSalt = hashed.saltHex;
@@ -4665,6 +4624,9 @@ app.post('/api/auth/usuarios', async (c) => {
     .run();
 
   const saved: any = await db.prepare(`SELECT * FROM usuarios_sistema WHERE id = ?`).bind(id).first();
+  if (existing && (rawPin.length > 0 || b.activo === false || existing.rol !== targetRol || existing.permisos_modulos !== JSON.stringify(permisos))) {
+    await revokeUserSessions(c.env.CACHE, id);
+  }
   await registrarAuditoria(db, {
     modulo: 'seguridad_forense',
     accion: existing ? 'USUARIO_RBAC_ACTUALIZADO' : 'USUARIO_RBAC_CREADO',
@@ -4691,6 +4653,9 @@ app.patch('/api/auth/usuarios/:id/estado', async (c) => {
   }
 
   await db.prepare(`UPDATE usuarios_sistema SET activo = ? WHERE id = ?`).bind(activo, id).run();
+  if (activo === 0) {
+    await revokeUserSessions(c.env.CACHE, id);
+  }
   await registrarAuditoria(db, {
     modulo: 'seguridad_forense',
     accion: activo ? 'USUARIO_REACTIVADO' : 'USUARIO_SUSPENDIDO',
@@ -4726,6 +4691,7 @@ app.delete('/api/auth/usuarios/:id', async (c) => {
   }
 
   await db.prepare(`DELETE FROM usuarios_sistema WHERE id = ?`).bind(id).run();
+  await revokeUserSessions(c.env.CACHE, id);
   await registrarAuditoria(db, {
     modulo: 'seguridad_forense',
     accion: 'USUARIO_RBAC_ELIMINADO',
@@ -4916,9 +4882,6 @@ app.post('/api/public/pacientes/autoregistro', async (c) => {
     .first();
 
   if (existing && !authUser) {
-    if (typeof b.avatarUrl === 'string' && b.avatarUrl.trim()) {
-      await db.prepare(`UPDATE pacientes SET avatar_url = ? WHERE id = ?`).bind(b.avatarUrl.trim(), existing.id).run();
-    }
     return c.json({ success: true, id: existing.id, cedula: cedulaCanonica, existing: true });
   }
 
@@ -5099,6 +5062,16 @@ app.get('/api/control-data', async (c) => {
     `).all(),
   ]);
 
+  const authUser = c.get('authUser');
+  const canViewClinicalPhi = Boolean(
+    authUser &&
+      (isAdminRole(authUser) ||
+        authUser.rol === 'odontologo' ||
+        authUser.rol === 'higienista' ||
+        authUser.permisosModulos.includes('odontograma') ||
+        authUser.permisosModulos.includes('data'))
+  );
+
   return c.json({
     odontologos: (odontologosRes.results || []).map((r: any) => {
       let diasVictoria: string[] | undefined;
@@ -5183,11 +5156,11 @@ app.get('/api/control-data', async (c) => {
       nombres: r.nombres,
       cedula: r.cedula,
       telefono: r.telefono || '',
-      email: r.email || '',
-      sexo: r.sexo || 'Femenino',
-      fechaNacimiento: r.fecha_nacimiento || '',
-      condicionMedicaId: r.condicion_medica_id || 'ninguna',
-      avatarUrl: r.avatar_url || undefined,
+      email: canViewClinicalPhi ? r.email || '' : '',
+      sexo: canViewClinicalPhi ? r.sexo || 'Femenino' : 'Femenino',
+      fechaNacimiento: canViewClinicalPhi ? r.fecha_nacimiento || '' : '',
+      condicionMedicaId: canViewClinicalPhi ? r.condicion_medica_id || 'ninguna' : 'ninguna',
+      avatarUrl: canViewClinicalPhi ? r.avatar_url || undefined : undefined,
     })),
     citas: (citasRes?.results || []).map((r: any) => ({
       id: r.id,
@@ -5196,10 +5169,10 @@ app.get('/api/control-data', async (c) => {
       pacienteNombre: r.paciente_nombre || 'Paciente',
       pacienteCedula: r.paciente_cedula || '',
       pacienteTelefono: r.paciente_telefono || '',
-      pacienteEmail: r.paciente_email || '',
-      pacienteSexo: r.paciente_sexo || 'Femenino',
-      pacienteFechaNacimiento: r.paciente_fecha_nacimiento || '',
-      condicionMedicaId: r.condicion_medica_id || 'ninguna',
+      pacienteEmail: canViewClinicalPhi ? r.paciente_email || '' : '',
+      pacienteSexo: canViewClinicalPhi ? r.paciente_sexo || 'Femenino' : 'Femenino',
+      pacienteFechaNacimiento: canViewClinicalPhi ? r.paciente_fecha_nacimiento || '' : '',
+      condicionMedicaId: canViewClinicalPhi ? r.condicion_medica_id || 'ninguna' : 'ninguna',
       doctorNombre: r.doctor_nombre || 'Dra. María Alejandra Domínguez',
       boxNumero: Number(r.box_numero || 1),
       fechaCita: r.fecha_cita,
@@ -5809,6 +5782,8 @@ app.get('/api/tratamientos-realizados', async (c) => {
 
 // POST /api/tratamientos-realizados
 app.post('/api/tratamientos-realizados', async (c) => {
+  const denied = requireRoles(c, ['superadmin', 'directora_clinica', 'odontologo', 'higienista']);
+  if (denied) return denied;
   const db = c.env.DB;
   const cache = c.env.CACHE;
   await ensureControlDataTables(db);
@@ -5965,6 +5940,14 @@ app.put('/api/storage/r2/:key', async (c) => {
     return c.json({ success: false, error: 'Ruta R2 no permitida' }, 400);
   }
 
+  if (rawKey.startsWith('radiografias/')) {
+    const denied = requireRoles(c, ['superadmin', 'directora_clinica', 'odontologo', 'higienista']);
+    if (denied) return denied;
+  } else if (rawKey.startsWith('comprobantes/') || rawKey.startsWith('egresos/')) {
+    const denied = requireBillingAccess(c);
+    if (denied) return denied;
+  }
+
   const rawContentType = (c.req.header('content-type') || '').split(';')[0].trim().toLowerCase();
   if (!ALLOWED_R2_MIME_TYPES.has(rawContentType)) {
     return c.json({ success: false, error: 'Tipo MIME no permitido para almacenamiento clínico' }, 415);
@@ -6030,7 +6013,17 @@ app.get('/api/storage/r2/:key', async (c) => {
     return c.json({ error: 'Ruta R2 no permitida' }, 400);
   }
 
-  const hasAuthUser = Boolean(c.get('authUser'));
+  const authUser = c.get('authUser');
+  const hasAuthUser = Boolean(authUser);
+  if (hasAuthUser) {
+    if (rawKey.startsWith('radiografias/')) {
+      const denied = requireRoles(c, ['superadmin', 'directora_clinica', 'odontologo', 'higienista']);
+      if (denied) return denied;
+    } else if (rawKey.startsWith('comprobantes/') || rawKey.startsWith('egresos/')) {
+      const denied = requireBillingAccess(c);
+      if (denied) return denied;
+    }
+  }
   const hasValidSig = hasAuthUser
     ? true
     : await verifyR2AccessSignature(rawKey, c.req.query('exp'), c.req.query('sig'), c.env);
@@ -6338,6 +6331,8 @@ app.post('/api/config/palette', async (c) => {
 
 // 9.4. Métricas de Salud Operativa Edge en Vivo (< 50 ms SLA) (AGENTS.md §3.1)
 app.get('/api/system/edge-health', async (c) => {
+  const denied = requireRoles(c, ['superadmin', 'directora_clinica']);
+  if (denied) return denied;
   const db = c.env.DB;
   const cache = c.env.CACHE;
   const storage = c.env.STORAGE;

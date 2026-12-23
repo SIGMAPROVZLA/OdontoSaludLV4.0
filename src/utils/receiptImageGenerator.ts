@@ -285,3 +285,318 @@ export async function shareOrDownloadReceiptImage(
   window.setTimeout(() => URL.revokeObjectURL(url), 1500);
   return 'downloaded';
 }
+
+export interface DebtorPaymentHistoryEntry {
+  fechaHora: string;
+  metodo: string;
+  referencia?: string;
+  montoUsd: number;
+}
+
+export interface DebtorBalanceSharePayload {
+  codigo: string;
+  sedeNombre: string;
+  paciente: string;
+  cedula: string;
+  procedimiento: string;
+  costoTotalUsd: number;
+  abonadoUsd: number;
+  saldoPendienteUsd: number;
+  saldoPendienteBs: string;
+  tasaBcv: number;
+  pagos: DebtorPaymentHistoryEntry[];
+}
+
+export function buildDebtorWhatsappMessage(payload: DebtorBalanceSharePayload): string {
+  const historialTexto =
+    payload.pagos.length > 0
+      ? payload.pagos
+          .map(
+            (p, idx) =>
+              `   ${idx + 1}. ${p.fechaHora} — *$${p.montoUsd.toFixed(2)} USD* (${p.metodo}${p.referencia ? `, Ref: ${p.referencia}` : ''})`
+          )
+          .join('\n')
+      : `   • Abono acumulado: *$${payload.abonadoUsd.toFixed(2)} USD*`;
+
+  return (
+    `Hola *${payload.paciente}* 😊, te saludamos cordialmente desde *OdontoSalud ${payload.sedeNombre}*.\n\n` +
+    `Compartimos contigo el resumen actualizado de tu plan odontológico para tu control y tranquilidad:\n\n` +
+    `🦷 *Tratamiento:* ${payload.procedimiento}\n` +
+    `🪪 *Cédula:* ${payload.cedula}  •  *Ref:* ${payload.codigo}\n` +
+    `💵 *Costo Total:* $${payload.costoTotalUsd.toFixed(2)} USD\n` +
+    `✅ *Total Abonado:* $${payload.abonadoUsd.toFixed(2)} USD\n\n` +
+    `🗓️ *Detalle de pagos registrados (Fecha y Hora):*\n${historialTexto}\n\n` +
+    `📌 *Saldo Pendiente por Liquidar:*\n` +
+    `👉 *$${payload.saldoPendienteUsd.toFixed(2)} USD* _(≈ Bs. ${payload.saldoPendienteBs} a tasa BCV ${payload.tasaBcv.toFixed(2)} Bs/$)_\n\n` +
+    `Quedamos a tu entera disposición para agendar tu próxima sesión o coordinar tu abono. ¡Gracias por confiar tu sonrisa en nuestras manos! ✨`
+  );
+}
+
+export async function generateDebtorBalancePngBlob(payload: DebtorBalanceSharePayload): Promise<Blob> {
+  const width = 820;
+  const height = 1160;
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('No se pudo inicializar el lienzo 2D para generar el estado de cuenta.');
+  }
+
+  ctx.fillStyle = '#F1F5F9';
+  ctx.fillRect(0, 0, width, height);
+
+  const pad = 38;
+  const cardX = pad;
+  const cardY = 34;
+  const cardW = width - pad * 2;
+  const cardH = height - 68;
+
+  ctx.save();
+  ctx.shadowColor = 'rgba(15, 23, 42, 0.14)';
+  ctx.shadowBlur = 28;
+  ctx.shadowOffsetY = 10;
+  ctx.fillStyle = '#FFFFFF';
+  drawRoundedRect(ctx, cardX, cardY, cardW, cardH, 28);
+  ctx.fill();
+  ctx.restore();
+
+  ctx.strokeStyle = '#E2E8F0';
+  ctx.lineWidth = 2;
+  drawRoundedRect(ctx, cardX, cardY, cardW, cardH, 28);
+  ctx.stroke();
+
+  // Banda superior elegante (Slate + Teal + Amber accent)
+  ctx.save();
+  drawRoundedRect(ctx, cardX, cardY, cardW, 134, 28);
+  ctx.clip();
+  const grad = ctx.createLinearGradient(cardX, cardY, cardX + cardW, cardY + 134);
+  grad.addColorStop(0, '#17121D');
+  grad.addColorStop(0.55, '#51405F');
+  grad.addColorStop(1, '#D97706');
+  ctx.fillStyle = grad;
+  ctx.fillRect(cardX, cardY, cardW, 134);
+  ctx.restore();
+
+  const logo = await loadLogoImage('/brand/logo-odontosalud-vertical.png');
+  ctx.fillStyle = '#FFFFFF';
+  drawRoundedRect(ctx, cardX + 28, cardY + 26, 82, 82, 18);
+  ctx.fill();
+  if (logo) {
+    ctx.drawImage(logo, cardX + 36, cardY + 32, 66, 70);
+  } else {
+    ctx.fillStyle = '#51405F';
+    ctx.font = '800 28px system-ui, -apple-system, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('OS', cardX + 69, cardY + 76);
+  }
+
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#FDE68A';
+  ctx.font = '700 13px ui-monospace, SFMono-Regular, monospace';
+  ctx.fillText('ESTADO DE CUENTA • SALDO PENDIENTE', cardX + 128, cardY + 48);
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = '800 26px system-ui, -apple-system, sans-serif';
+  ctx.fillText('OdontoSalud La Victoria', cardX + 128, cardY + 80);
+
+  ctx.fillStyle = '#E2E8F0';
+  ctx.font = '600 15px system-ui, -apple-system, sans-serif';
+  ctx.fillText(`Sede ${payload.sedeNombre} • Ref. ${payload.codigo}`, cardX + 128, cardY + 106);
+
+  const innerX = cardX + 32;
+  const innerW = cardW - 64;
+  let y = cardY + 172;
+
+  // Datos del Paciente y Tratamiento
+  ctx.fillStyle = '#64748B';
+  ctx.font = '700 12px system-ui, -apple-system, sans-serif';
+  ctx.fillText('PACIENTE', innerX, y);
+  ctx.textAlign = 'right';
+  ctx.fillText('CÉDULA', innerX + innerW, y);
+
+  y += 24;
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#0F172A';
+  ctx.font = '800 21px system-ui, -apple-system, sans-serif';
+  ctx.fillText(payload.paciente, innerX, y);
+  ctx.textAlign = 'right';
+  ctx.font = '700 17px ui-monospace, SFMono-Regular, monospace';
+  ctx.fillText(payload.cedula, innerX + innerW, y);
+
+  y += 28;
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#64748B';
+  ctx.font = '700 12px system-ui, -apple-system, sans-serif';
+  ctx.fillText('TRATAMIENTO ODONTOLÓGICO', innerX, y);
+
+  y += 22;
+  ctx.fillStyle = '#1E293B';
+  ctx.font = '700 16px system-ui, -apple-system, sans-serif';
+  const tratLines = wrapCanvasText(ctx, payload.procedimiento, innerW).slice(0, 2);
+  tratLines.forEach((ln) => {
+    ctx.fillText(ln, innerX, y);
+    y += 22;
+  });
+
+  // 3 Cajas KPI: Costo Total | Abonado | Saldo Pendiente
+  y += 8;
+  const gap = 14;
+  const boxW = (innerW - gap * 2) / 3;
+  const boxes = [
+    { label: 'COSTO TOTAL', val: `$${payload.costoTotalUsd.toFixed(2)}`, sub: 'Presupuesto', bg: '#F8FAFC', border: '#CBD5E1', color: '#0F172A' },
+    { label: 'ABONADO', val: `$${payload.abonadoUsd.toFixed(2)}`, sub: `${payload.pagos.length || 1} pago(s)`, bg: '#ECFDF5', border: '#6EE7B7', color: '#047857' },
+    { label: 'SALDO PENDIENTE', val: `$${payload.saldoPendienteUsd.toFixed(2)}`, sub: `≈ ${payload.saldoPendienteBs} Bs.`, bg: '#FFFBEB', border: '#FCD34D', color: '#B45309' },
+  ];
+
+  boxes.forEach((b, idx) => {
+    const bx = innerX + idx * (boxW + gap);
+    ctx.fillStyle = b.bg;
+    drawRoundedRect(ctx, bx, y, boxW, 102, 16);
+    ctx.fill();
+    ctx.strokeStyle = b.border;
+    ctx.lineWidth = 1.5;
+    drawRoundedRect(ctx, bx, y, boxW, 102, 16);
+    ctx.stroke();
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#475569';
+    ctx.font = '800 11px system-ui, -apple-system, sans-serif';
+    ctx.fillText(b.label, bx + 14, y + 26);
+
+    ctx.fillStyle = b.color;
+    ctx.font = '900 24px system-ui, -apple-system, sans-serif';
+    ctx.fillText(b.val, bx + 14, y + 60);
+
+    ctx.fillStyle = '#475569';
+    ctx.font = '700 12px system-ui, -apple-system, sans-serif';
+    ctx.fillText(b.sub, bx + 14, y + 84);
+  });
+
+  // Tabla de Historial Detallado (Fecha y Hora)
+  y += 130;
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#0F172A';
+  ctx.font = '800 14px system-ui, -apple-system, sans-serif';
+  ctx.fillText('HISTORIAL DETALLADO DE PAGOS (FECHA Y HORA)', innerX, y);
+  ctx.textAlign = 'right';
+  ctx.fillStyle = '#64748B';
+  ctx.font = '700 12px ui-monospace, SFMono-Regular, monospace';
+  ctx.fillText(`Tasa BCV: ${payload.tasaBcv.toFixed(2)} Bs/$`, innerX + innerW, y);
+
+  y += 16;
+  const rowsToShow = payload.pagos.slice(0, 5);
+  const tableH = Math.max(88, rowsToShow.length * 52 + 24);
+  ctx.fillStyle = '#F8FAFC';
+  drawRoundedRect(ctx, innerX, y, innerW, tableH, 16);
+  ctx.fill();
+  ctx.strokeStyle = '#E2E8F0';
+  ctx.lineWidth = 1.5;
+  drawRoundedRect(ctx, innerX, y, innerW, tableH, 16);
+  ctx.stroke();
+
+  if (rowsToShow.length === 0) {
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#64748B';
+    ctx.font = '600 14px system-ui, -apple-system, sans-serif';
+    ctx.fillText(`Abono inicial registrado: $${payload.abonadoUsd.toFixed(2)} USD`, width / 2, y + 50);
+  } else {
+    let rowY = y + 32;
+    rowsToShow.forEach((pg, idx) => {
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#0F172A';
+      ctx.font = '700 14px ui-monospace, SFMono-Regular, monospace';
+      ctx.fillText(`${idx + 1}. ${pg.fechaHora}`, innerX + 18, rowY);
+
+      ctx.fillStyle = '#64748B';
+      ctx.font = '600 13px system-ui, -apple-system, sans-serif';
+      ctx.fillText(`${pg.metodo}${pg.referencia ? ` • Ref: ${pg.referencia}` : ''}`, innerX + 18, rowY + 18);
+
+      ctx.textAlign = 'right';
+      ctx.fillStyle = '#047857';
+      ctx.font = '800 16px ui-monospace, SFMono-Regular, monospace';
+      ctx.fillText(`+$${pg.montoUsd.toFixed(2)} USD`, innerX + innerW - 18, rowY + 8);
+
+      if (idx < rowsToShow.length - 1) {
+        ctx.strokeStyle = '#E2E8F0';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(innerX + 16, rowY + 28);
+        ctx.lineTo(innerX + innerW - 16, rowY + 28);
+        ctx.stroke();
+      }
+      rowY += 50;
+    });
+  }
+
+  // Nota cordial al pie
+  const noteY = cardY + cardH - 134;
+  ctx.fillStyle = '#EEF2FF';
+  drawRoundedRect(ctx, innerX, noteY, innerW, 74, 14);
+  ctx.fill();
+  ctx.strokeStyle = '#C7D2FE';
+  ctx.lineWidth = 1.5;
+  drawRoundedRect(ctx, innerX, noteY, innerW, 74, 14);
+  ctx.stroke();
+
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#3730A3';
+  ctx.font = '800 13px system-ui, -apple-system, sans-serif';
+  ctx.fillText('Agradecemos coordinar su próximo abono o liquidación en recepción.', width / 2, noteY + 30);
+  ctx.fillStyle = '#4338CA';
+  ctx.font = '600 12px system-ui, -apple-system, sans-serif';
+  ctx.fillText('Estado de cuenta informativo y de control clínico • OdontoSalud La Victoria & Colonia Tovar', width / 2, noteY + 52);
+
+  ctx.fillStyle = '#64748B';
+  ctx.font = '600 13px system-ui, -apple-system, sans-serif';
+  ctx.fillText('Tecnología SIGMA LABS • ¡Gracias por confiar tu sonrisa en nuestras manos!', width / 2, cardY + cardH - 26);
+
+  return new Promise<Blob>((resolve, reject) => {
+    canvas.toBlob((blob) => {
+      if (!blob) {
+        reject(new Error('No se pudo codificar la imagen PNG del saldo pendiente.'));
+        return;
+      }
+      resolve(blob);
+    }, 'image/png');
+  });
+}
+
+export async function shareOrDownloadDebtorBalance(
+  payload: DebtorBalanceSharePayload
+): Promise<{ status: 'shared' | 'downloaded' | 'cancelled'; message: string }> {
+  const mensaje = buildDebtorWhatsappMessage(payload);
+  const blob = await generateDebtorBalancePngBlob(payload);
+  const safeId = (payload.codigo || 'saldo').replace(/[^a-zA-Z0-9_-]/g, '_');
+  const fileName = `EstadoCuenta_OdontoSalud_${safeId}.png`;
+  const file = new File([blob], fileName, { type: 'image/png' });
+
+  const nav = typeof navigator !== 'undefined' ? (navigator as Navigator & { canShare?: (data: ShareData) => boolean }) : null;
+  if (nav && typeof nav.share === 'function' && (!nav.canShare || nav.canShare({ files: [file] }))) {
+    try {
+      await nav.share({
+        title: `Estado de Cuenta OdontoSalud • ${payload.paciente}`,
+        text: mensaje,
+        files: [file],
+      });
+      return { status: 'shared', message: mensaje };
+    } catch (err) {
+      if ((err as Error)?.name === 'AbortError') {
+        return { status: 'cancelled', message: mensaje };
+      }
+    }
+  }
+
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = fileName;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+  if (typeof navigator !== 'undefined' && navigator.clipboard) {
+    await navigator.clipboard.writeText(mensaje).catch(() => {});
+  }
+  return { status: 'downloaded', message: mensaje };
+}

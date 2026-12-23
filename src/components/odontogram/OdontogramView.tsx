@@ -19,6 +19,7 @@ import { generateForensicSeal } from '../../utils/forensicHash';
 import { DeterministicIdenticon } from '../../utils/identicon';
 import { triggerClinicalConfetti } from '../../utils/confetti';
 import { exportClinicalEvolutionVideo } from '../../utils/clinicalVideoExporter';
+import { ToothLoadingOverlay, type ToothOverlayState } from '../booking/ToothLoadingOverlay';
 
 export interface CitaAprobadaConsulta {
   id: string;
@@ -142,12 +143,34 @@ export const OdontogramView: React.FC<OdontogramViewProps> = ({ onNavigateTab })
     }
   };
 
+  const [savingOverlay, setSavingOverlay] = useState<ToothOverlayState>({
+    open: false,
+    status: 'loading',
+    title: '',
+    subtitle: '',
+  });
+  const showToothSuccess = (title: string, subtitle: string) => {
+    setSavingOverlay({ open: true, status: 'success', title, subtitle });
+    setTimeout(() => {
+      setSavingOverlay((prev) => (prev.status === 'success' ? { ...prev, open: false } : prev));
+    }, 1150);
+  };
+  const showToothError = (title: string, subtitle: string) => {
+    setSavingOverlay({ open: true, status: 'error', title, subtitle });
+  };
+
   // Guardado manual del Odontograma FDI en lote atómico
   const handleGuardarOdontogramaManual = async () => {
     if (!selectedCita) return;
+    setSavingOverlay({
+      open: true,
+      status: 'loading',
+      title: 'Guardando Odontograma FDI...',
+      subtitle: 'Sincronizando piezas dentales en Cloudflare D1',
+    });
     try {
       const nowIso = new Date().toISOString();
-      await ApiClient.sincronizarConsultaCita({
+      const res = await ApiClient.sincronizarConsultaCita({
         pacienteId: selectedCita.pacienteId,
         sedeId: (selectedCita.sedeId as any) || sedeId,
         doctorNombre: selectedCita.doctorNombre || doctorActivo,
@@ -157,8 +180,14 @@ export const OdontogramView: React.FC<OdontogramViewProps> = ({ onNavigateTab })
           actualizadoPor: doctorActivo,
         })),
       });
-    } catch (err) {
+      if (res?.success === false) {
+        showToothError('No se pudo guardar', 'Verifica tu conexión e intenta nuevamente.');
+        return;
+      }
+      showToothSuccess('¡Guardado completado!', 'Odontograma FDI guardado en Cloudflare D1.');
+    } catch (err: any) {
       console.error('Error al guardar odontograma manual:', err);
+      showToothError('Error al guardar', err?.message || 'Error de conexión con Cloudflare D1.');
     }
   };
 
@@ -175,6 +204,12 @@ export const OdontogramView: React.FC<OdontogramViewProps> = ({ onNavigateTab })
   const handleConfirmarYGuardarTodo = async () => {
     if (!selectedCita) return;
     setIsGuardandoTodo(true);
+    setSavingOverlay({
+      open: true,
+      status: 'loading',
+      title: 'Guardando consulta clínica...',
+      subtitle: 'Sincronizando odontograma, presupuesto y evolución en D1',
+    });
     try {
       const nowIso = new Date().toISOString();
       const targetSede = (selectedCita.sedeId as any) || sedeId;
@@ -277,6 +312,7 @@ export const OdontogramView: React.FC<OdontogramViewProps> = ({ onNavigateTab })
 
       triggerClinicalConfetti();
       setShowModalConfirmarCierre(false);
+      showToothSuccess('¡Guardado completado!', 'Consulta clínica sincronizada íntegramente en D1.');
       setMensajeCierreExito(
         `¡Atención clínica de ${selectedCita.pacienteNombre} cerrada y archivada en Cloudflare D1 (${syncRes.totalOperacionesBatch || 1} ops batch)!`
       );
@@ -617,6 +653,12 @@ export const OdontogramView: React.FC<OdontogramViewProps> = ({ onNavigateTab })
     if (!selectedCita?.pacienteId || itemsPresupuesto.length === 0) return;
     setIsSavingPresupuesto(true);
     setMensajePresupuestoExito(null);
+    setSavingOverlay({
+      open: true,
+      status: 'loading',
+      title: 'Guardando presupuesto clínico...',
+      subtitle: 'Habilitando cobro en recepción y caja D1',
+    });
 
     try {
       const resumenProcedimientos = itemsPresupuesto
@@ -637,9 +679,13 @@ export const OdontogramView: React.FC<OdontogramViewProps> = ({ onNavigateTab })
         setMensajePresupuestoExito(
           `¡Presupuesto ${res.codigo || 'definitivo'} ($${totalPresupuestoUsd.toFixed(2)} USD) fijado y guardado en D1! Quedó habilitado para cobro en recepción.`
         );
+        showToothSuccess('¡Guardado completado!', `Presupuesto ${res.codigo || ''} ($${totalPresupuestoUsd.toFixed(2)} USD) guardado en D1.`);
+      } else {
+        showToothError('No se pudo guardar', 'No se pudo registrar el presupuesto en D1.');
       }
     } catch (err: any) {
       console.error('Error fijando presupuesto:', err);
+      showToothError('Error de conexión', err?.message || 'Error al guardar el presupuesto.');
     } finally {
       setIsSavingPresupuesto(false);
     }
@@ -666,6 +712,12 @@ export const OdontogramView: React.FC<OdontogramViewProps> = ({ onNavigateTab })
 
     setIsSavingEvolucion(true);
     setMensajeEvolucionExito(null);
+    setSavingOverlay({
+      open: true,
+      status: 'loading',
+      title: 'Sellando evolución clínica...',
+      subtitle: 'Aplicando sello forense SHA-256 en Cloudflare D1',
+    });
 
     try {
       const doctorFirmante = doctorEvolucionSeleccionado || doctorActivo;
@@ -716,9 +768,13 @@ export const OdontogramView: React.FC<OdontogramViewProps> = ({ onNavigateTab })
         setFotoPrescripcion(null);
         setModoNuevaEvolucion(false);
         setMensajeEvolucionExito('¡Evolución clínica y prescripción selladas forensemente en D1 con éxito!');
+        showToothSuccess('¡Guardado completado!', 'Evolución clínica sellada y guardada en D1.');
+      } else {
+        showToothError('No se pudo guardar', 'No se pudo registrar la evolución clínica.');
       }
     } catch (err: any) {
       console.error('Error guardando evolución:', err);
+      showToothError('Error de conexión', err?.message || 'Error al guardar evolución.');
     } finally {
       setIsSavingEvolucion(false);
     }
@@ -755,6 +811,12 @@ export const OdontogramView: React.FC<OdontogramViewProps> = ({ onNavigateTab })
     setIsSavingRx(true);
     setMensajeRxExito(null);
     setMensajeRxError(null);
+    setSavingOverlay({
+      open: true,
+      status: 'loading',
+      title: 'Subiendo radiografía RVG...',
+      subtitle: 'Transmitiendo por streaming a Cloudflare R2 con sello SHA-256',
+    });
     try {
       const doctorFirmante = selectedCita.doctorNombre || doctorActivo;
       const seal = await generateForensicSeal(rxPendienteGuardar, {
@@ -809,12 +871,17 @@ export const OdontogramView: React.FC<OdontogramViewProps> = ({ onNavigateTab })
         setRadiografias((prev) => [nuevaRx, ...prev]);
         setRxPendienteGuardar(null);
         setMensajeRxExito('¡Radiografía digital RVG 2.0 transmitida por streaming a R2 y sellada con SHA-256!');
+        showToothSuccess('¡Guardado completado!', 'Radiografía RVG resguardada en Cloudflare R2 y D1.');
       } else {
-        setMensajeRxError(res.error || 'No se pudo registrar la radiografía en D1.');
+        const msg = res.error || 'No se pudo registrar la radiografía en D1.';
+        setMensajeRxError(msg);
+        showToothError('No se pudo guardar', msg);
       }
     } catch (err: any) {
       console.error('Error guardando radiografía:', err);
-      setMensajeRxError(err?.message || 'Error inesperado al guardar la radiografía.');
+      const msg = err?.message || 'Error inesperado al guardar la radiografía.';
+      setMensajeRxError(msg);
+      showToothError('Error de conexión', msg);
     } finally {
       setIsSavingRx(false);
     }
@@ -2250,6 +2317,14 @@ export const OdontogramView: React.FC<OdontogramViewProps> = ({ onNavigateTab })
           </div>
         </div>
       )}
+
+      <ToothLoadingOverlay
+        open={savingOverlay.open}
+        status={savingOverlay.status}
+        title={savingOverlay.title}
+        subtitle={savingOverlay.subtitle}
+        onClose={() => setSavingOverlay((prev) => ({ ...prev, open: false }))}
+      />
     </div>
   );
 };

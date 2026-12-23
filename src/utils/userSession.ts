@@ -44,11 +44,7 @@ export function clearAuthSession(): void {
   }
 }
 
-export const AVATAR_FALLBACK_BY_CEDULA: Record<string, string> = {
-  '14376191': 'https://images.unsplash.com/photo-1559839734-2b71ea197ec2?auto=format&fit=crop&w=150&q=80',
-  '29882418': 'https://images.unsplash.com/photo-1614608682850-e0d6ed316d47?auto=format&fit=crop&w=150&fm=webp&q=75',
-  '29744716': 'https://images.unsplash.com/photo-1551836022-d5d88e9218df?auto=format&fit=crop&w=150&q=80',
-};
+export const AVATAR_FALLBACK_BY_CEDULA: Record<string, string> = {};
 
 export function getInitials(nombres: string): string {
   const clean = (nombres || 'US')

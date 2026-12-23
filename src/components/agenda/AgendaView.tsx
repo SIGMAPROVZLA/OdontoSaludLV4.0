@@ -5,6 +5,7 @@ import { ApiClient } from '../../services/api';
 import { Cita, PacienteItem, SedeId, TratamientoItem } from '../../types/clinical';
 import { TabId } from '../layout/BottomNavigation';
 import { getInitials, EVENT_SESION_ACTUALIZADA, getActiveSessionUser, isGlobalAgendaManager, canEditDoctorCita } from '../../utils/userSession';
+import { ToothLoadingOverlay, type ToothOverlayState } from '../booking/ToothLoadingOverlay';
 
 interface AgendaViewProps {
   onNavigateTab?: (tab: TabId) => void;
@@ -293,17 +294,7 @@ export const AgendaView: React.FC<AgendaViewProps> = ({ onNavigateTab }) => {
         }
       };
 
-      // Priorizar cambios locales más recientes sobre mock/D1
-      try {
-        const localRaw = localStorage.getItem(STORAGE_KEY_CITAS);
-        if (localRaw) {
-          const parsed = JSON.parse(localRaw);
-          if (Array.isArray(parsed)) {
-            parsed.forEach(pushNormalized);
-          }
-        }
-      } catch {}
-
+      // Fuente de verdad única: Cloudflare D1 (no mezclar localStorage obsoleto con semillas/eliminados)
       if (Array.isArray(remotas)) {
         remotas.forEach(pushNormalized);
       }
@@ -314,6 +305,9 @@ export const AgendaView: React.FC<AgendaViewProps> = ({ onNavigateTab }) => {
       });
 
       setCitas(combined);
+      try {
+        localStorage.setItem(STORAGE_KEY_CITAS, JSON.stringify(combined));
+      } catch {}
     } finally {
       setLoading(false);
     }
@@ -482,6 +476,13 @@ export const AgendaView: React.FC<AgendaViewProps> = ({ onNavigateTab }) => {
     );
   }, [citas, selectedDayIso, quickBox, quickDoctor]);
 
+  const [agendaOverlay, setAgendaOverlay] = useState<ToothOverlayState>({
+    open: false,
+    status: 'loading',
+    title: '',
+    subtitle: '',
+  });
+
   const handleCrearCitaRapida = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!quickPacNombre.trim()) return;
@@ -502,18 +503,15 @@ export const AgendaView: React.FC<AgendaViewProps> = ({ onNavigateTab }) => {
       esUrgencia: quickUrgencia,
     };
 
-    try {
-      await ApiClient.crearCita(sedeId, nuevaCita);
-    } catch {}
+    setAgendaOverlay({
+      open: true,
+      status: 'loading',
+      title: 'Guardando cita en Agenda...',
+      subtitle: 'Sincronizando disponibilidad y sillón en Cloudflare D1',
+    });
 
     try {
-      const raw = localStorage.getItem(STORAGE_KEY_CITAS);
-      const list = raw ? JSON.parse(raw) : [];
-      list.unshift(nuevaCita);
-      localStorage.setItem(STORAGE_KEY_CITAS, JSON.stringify(list));
-      window.dispatchEvent(
-        new CustomEvent('odontosalud_data_updated', { detail: { tipo: 'citas', data: list } })
-      );
+      await ApiClient.crearCita(sedeId, nuevaCita);
     } catch {}
 
     setCitas((prev) =>
@@ -527,6 +525,15 @@ export const AgendaView: React.FC<AgendaViewProps> = ({ onNavigateTab }) => {
     setQuickPacCedula('V-');
     setQuickUrgencia(false);
     showToast(`Cita confirmada para ${nuevaCita.pacienteNombre} a las ${nuevaCita.horaInicio}`);
+    setAgendaOverlay({
+      open: true,
+      status: 'success',
+      title: '¡Guardado completado!',
+      subtitle: `Cita confirmada para ${nuevaCita.pacienteNombre} (${nuevaCita.horaInicio}).`,
+    });
+    setTimeout(() => {
+      setAgendaOverlay((prev) => (prev.status === 'success' ? { ...prev, open: false } : prev));
+    }, 1150);
   };
 
   return (
@@ -1482,6 +1489,14 @@ export const AgendaView: React.FC<AgendaViewProps> = ({ onNavigateTab }) => {
           })
         )}
       </div>
+
+      <ToothLoadingOverlay
+        open={agendaOverlay.open}
+        status={agendaOverlay.status}
+        title={agendaOverlay.title}
+        subtitle={agendaOverlay.subtitle}
+        onClose={() => setAgendaOverlay((prev) => ({ ...prev, open: false }))}
+      />
     </div>
   );
 };

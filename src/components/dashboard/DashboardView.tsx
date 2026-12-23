@@ -192,7 +192,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigateTab }) =
             </div>
             <div className="mt-1.5 sm:mt-2.5">
               <span className="font-display font-black text-sm sm:text-2xl text-dental-deep-navy leading-none block tracking-tight truncate">
-                {pulse?.metricas.citasTotal || 12}
+                {pulse?.metricas.citasTotal ?? 0}
               </span>
               <span className="text-[9px] sm:text-xs text-secondary block mt-0.5 truncate font-medium">
                 Citas Hoy
@@ -218,7 +218,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigateTab }) =
             </div>
             <div className="mt-1.5 sm:mt-2.5">
               <span className="font-display font-black text-sm sm:text-2xl text-dental-deep-navy leading-none block tracking-tight truncate">
-                {pulse?.metricas.ocupacionPorcentaje || 85}%
+                {pulse?.metricas.ocupacionPorcentaje ?? 0}%
               </span>
               <span className="text-[9px] sm:text-xs text-secondary block mt-0.5 truncate font-medium">
                 Ocupación
@@ -244,7 +244,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigateTab }) =
             </div>
             <div className="mt-1.5 sm:mt-2.5">
               <span className="font-display font-black text-sm sm:text-2xl text-dental-deep-navy leading-none block tracking-tight truncate">
-                ${pulse?.metricas.presupuestosPendientesUsd || 1420}
+                ${(pulse?.metricas.presupuestosPendientesUsd ?? 0).toFixed(0)}
               </span>
               <span className="text-[9px] sm:text-xs text-secondary block mt-0.5 truncate font-medium">
                 Presupuestos
@@ -270,7 +270,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigateTab }) =
             </div>
             <div className="mt-1.5 sm:mt-2.5">
               <span className="font-display font-black text-sm sm:text-2xl text-dental-deep-navy leading-none block tracking-tight truncate">
-                ${pulse?.metricas.cobradoHoyUsd || 680}
+                ${(pulse?.metricas.cobradoHoyUsd ?? 0).toFixed(0)}
               </span>
               <span className="text-[9px] sm:text-xs text-secondary block mt-0.5 truncate font-medium">
                 Cobrado Hoy

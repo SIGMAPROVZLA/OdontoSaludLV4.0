@@ -6,7 +6,7 @@ import { ApiClient } from '../../services/api';
 import { normalizarFechaInput } from '../../utils/dateNormalization';
 import { compressImage } from '../../utils/imageCompression';
 import { SquarePhotoAdjusterModal } from '../common/SquarePhotoAdjusterModal';
-import { ToothLoadingOverlay } from '../booking/ToothLoadingOverlay';
+import { ToothLoadingOverlay, type ToothOverlayState } from '../booking/ToothLoadingOverlay';
 import { emitSessionUpdated, getActiveSessionUser } from '../../utils/userSession';
 import {
   DIAS_SEMANA_CLINICOS,
@@ -164,86 +164,7 @@ const INITIAL_INVENTARIO: InventarioItem[] = [
   },
 ];
 
-const INITIAL_LABORATORIOS: LaboratorioItem[] = [
-  {
-    id: 'lab-1',
-    ordenCodigo: 'LAB-2026-081',
-    laboratorioNombre: 'DentalTech Protesistas La Victoria',
-    tecnicoResponsable: 'T.D. Roberto Benítez',
-    telefonoContacto: '+58 412-8819022',
-    pacienteNombre: 'Patricia Velásquez',
-    pacienteCedula: 'V-18.490.112',
-    doctorTratante: 'Dra. María Alejandra Domínguez',
-    tipoTrabajo: 'Corona Zirconio Monolítico',
-    piezaDiente: '16',
-    colorGuiaVita: 'A2 (Vita Classical)',
-    costoLaboratorioUsd: 65.0,
-    fechaEnvio: '2026-11-02',
-    fechaPrometidaEntrega: '2026-11-09',
-    fechaPruebaBoca: '2026-11-07',
-    estado: 'en_prueba_bizcocho',
-    sedeId: 'victoria',
-    observaciones: 'Estructura ajustada en modelo digital, requiere prueba de punto de contacto',
-  },
-  {
-    id: 'lab-2',
-    ordenCodigo: 'LAB-2026-082',
-    laboratorioNombre: 'Laboratorio Protésico El Ávila',
-    tecnicoResponsable: 'T.D. Luisana Morales',
-    telefonoContacto: '+58 414-2390119',
-    pacienteNombre: 'Elena Blanco',
-    pacienteCedula: 'V-15.892.401',
-    doctorTratante: 'Dr. Carlos Mendoza Rivas',
-    tipoTrabajo: 'Prótesis Parcial Removible',
-    piezaDiente: '34-37',
-    colorGuiaVita: 'A3 (Vita Classical)',
-    costoLaboratorioUsd: 90.0,
-    fechaEnvio: '2026-10-28',
-    fechaPrometidaEntrega: '2026-11-08',
-    estado: 'listo_en_clinica',
-    sedeId: 'victoria',
-    observaciones: 'Estructura metálica cromo-cobalto con dientes acrílicos prensados',
-  },
-  {
-    id: 'lab-3',
-    ordenCodigo: 'LAB-2026-083',
-    laboratorioNombre: 'Centro Dental DentArt Caracas',
-    tecnicoResponsable: 'T.D. Marcos Padrón',
-    telefonoContacto: '+58 424-1198421',
-    pacienteNombre: 'Carlos Mendoza',
-    pacienteCedula: 'V-21.309.845',
-    doctorTratante: 'Dra. Valentina Páez Gómez',
-    tipoTrabajo: 'Carilla Cerámica E-Max',
-    piezaDiente: '21',
-    colorGuiaVita: 'BL2 (Bleach)',
-    costoLaboratorioUsd: 75.0,
-    fechaEnvio: '2026-11-04',
-    fechaPrometidaEntrega: '2026-11-11',
-    estado: 'en_laboratorio',
-    sedeId: 'tovar',
-    observaciones: 'Carilla estética ultra delgada 0.3mm con estratificación de esmalte',
-  },
-  {
-    id: 'lab-4',
-    ordenCodigo: 'LAB-2026-084',
-    laboratorioNombre: 'OrthoLab Express Maracay',
-    tecnicoResponsable: 'T.D. Jenny Rangel',
-    telefonoContacto: '+58 412-5501923',
-    pacienteNombre: 'Sofía Valentina Gómez',
-    pacienteCedula: 'V-27.104.992',
-    doctorTratante: 'Dr. Carlos Mendoza Rivas',
-    tipoTrabajo: 'Retenedor Essix / Hawley',
-    piezaDiente: 'Arcada Superior',
-    colorGuiaVita: 'Transparente',
-    costoLaboratorioUsd: 35.0,
-    fechaEnvio: '2026-10-25',
-    fechaPrometidaEntrega: '2026-10-31',
-    fechaPruebaBoca: '2026-10-31',
-    estado: 'instalado_al_paciente',
-    sedeId: 'victoria',
-    observaciones: 'Retenedor termoplástico 1mm post-tratamiento de ortodoncia',
-  },
-];
+const INITIAL_LABORATORIOS: LaboratorioItem[] = [];
 
 const INITIAL_ODONTOLOGOS: OdontologoItem[] = INITIAL_ODONTOLOGOS_MASTER;
 
@@ -398,115 +319,9 @@ const CATEGORIAS_TRATAMIENTO: TratamientoItem['categoria'][] = [
   'Prótesis & Implantes',
 ];
 
-const INITIAL_PACIENTES: PacienteItem[] = [
-  {
-    id: 'pac-raymond',
-    nombres: 'Raymond Gilbonio',
-    cedula: 'V-16.762.319',
-    telefono: '04126841381',
-    email: 'raymond.gilbonio@odontosaludlv.com',
-    sexo: 'Masculino',
-    fechaNacimiento: '1982-10-15',
-    condicionMedicaId: 'med-1',
-    sedeId: 'victoria',
-  },
-  {
-    id: 'pac-1',
-    nombres: 'Patricia Velásquez',
-    cedula: 'V-19.845.221',
-    telefono: '+58 412-9876543',
-    email: 'patricia.velasquez@gmail.com',
-    sexo: 'Femenino',
-    fechaNacimiento: '1989-06-14',
-    condicionMedicaId: 'ninguna',
-    sedeId: 'victoria',
-  },
-  {
-    id: 'pac-2',
-    nombres: 'Carlos Mendoza',
-    cedula: 'V-17.902.311',
-    telefono: '+58 414-5550921',
-    email: 'carlos.mendoza@hotmail.com',
-    sexo: 'Masculino',
-    fechaNacimiento: '1986-11-20',
-    condicionMedicaId: 'ninguna',
-    sedeId: 'victoria',
-  },
-  {
-    id: 'pac-3',
-    nombres: 'Marcos Ramos',
-    cedula: 'V-22.109.833',
-    telefono: '+58 424-3341122',
-    email: 'marcos.ramos@gmail.com',
-    sexo: 'Masculino',
-    fechaNacimiento: '1994-03-05',
-    condicionMedicaId: 'ninguna',
-    sedeId: 'ambas',
-  },
-];
+const INITIAL_PACIENTES: PacienteItem[] = [];
 
-const INITIAL_CITAS: Cita[] = [
-  {
-    id: 'cita-1',
-    sedeId: 'victoria',
-    pacienteId: 'pac-1',
-    pacienteNombre: 'Patricia Velásquez',
-    pacienteCedula: 'V-19.845.221',
-    pacienteTelefono: '+58 412-9876543',
-    doctorNombre: 'Dra. María Alejandra Domínguez',
-    boxNumero: 1,
-    fechaCita: '2024-10-24',
-    horaInicio: '09:00 AM',
-    motivo: 'Evaluación Inicial & Dolor molar superior',
-    estado: 'pendiente',
-    esUrgencia: true,
-  },
-  {
-    id: 'cita-2',
-    sedeId: 'victoria',
-    pacienteId: 'pac-2',
-    pacienteNombre: 'Carlos Mendoza',
-    pacienteCedula: 'V-17.902.311',
-    pacienteTelefono: '+58 414-5550921',
-    doctorNombre: 'Dr. Carlos Mendoza Rivas',
-    boxNumero: 2,
-    fechaCita: '2024-10-24',
-    horaInicio: '10:30 AM',
-    motivo: 'Control Mensual de Ortodoncia Brackets',
-    estado: 'confirmada',
-    esUrgencia: false,
-  },
-  {
-    id: 'cita-3',
-    sedeId: 'victoria',
-    pacienteId: 'pac-raymond',
-    pacienteNombre: 'Raymond Gilbonio',
-    pacienteCedula: 'V-16.762.319',
-    pacienteTelefono: '04126841381',
-    doctorNombre: 'Dra. María Alejandra Domínguez',
-    boxNumero: 1,
-    fechaCita: '2024-10-25',
-    horaInicio: '09:00 AM',
-    motivo: 'Evaluación Integral Odontológica',
-    estado: 'confirmada',
-    esUrgencia: false,
-  },
-  {
-    id: 'cita-4',
-    sedeId: 'tovar',
-    pacienteId: 'pac-3',
-    pacienteNombre: 'Marcos Ramos',
-    pacienteCedula: 'V-22.109.833',
-    pacienteTelefono: '+58 424-3341122',
-    doctorNombre: 'Dra. Valentina Páez Gómez',
-    boxNumero: 1,
-    fechaCita: '2024-10-25',
-    horaInicio: '02:00 PM',
-    motivo: 'Profilaxis Ultrasónica & Pulido Coronario',
-    estado: 'completada',
-    esUrgencia: false,
-  },
-];
+const INITIAL_CITAS: Cita[] = [];
 
 function calcularEdad(fechaNac?: string): string {
   if (!fechaNac) return '';
@@ -894,18 +709,45 @@ export const ControlDataView: React.FC = () => {
     setTimeout(() => setToast(null), 3200);
   };
 
-  const [d1SavingOverlay, setD1SavingOverlay] = useState<{ open: boolean; title: string; subtitle: string }>({
+  const [d1SavingOverlay, setD1SavingOverlay] = useState<ToothOverlayState>({
     open: false,
+    status: 'loading',
     title: '',
     subtitle: '',
   });
 
   const withD1Loading = async <T,>(title: string, subtitle: string, fn: () => Promise<T>): Promise<T> => {
-    setD1SavingOverlay({ open: true, title, subtitle });
+    setD1SavingOverlay({ open: true, status: 'loading', title, subtitle });
     try {
-      return await fn();
-    } finally {
-      setD1SavingOverlay((prev) => ({ ...prev, open: false }));
+      const result = await fn();
+      const maybeObj = result as any;
+      if (maybeObj && typeof maybeObj === 'object' && maybeObj.success === false) {
+        setD1SavingOverlay({
+          open: true,
+          status: 'error',
+          title: 'No se pudo completar el guardado',
+          subtitle: maybeObj.error || maybeObj.message || 'Verifica tu conexión o sesión e intenta de nuevo.',
+        });
+      } else {
+        setD1SavingOverlay({
+          open: true,
+          status: 'success',
+          title: '¡Guardado completado!',
+          subtitle: 'Cambios sincronizados correctamente en Cloudflare D1',
+        });
+        setTimeout(() => {
+          setD1SavingOverlay((prev) => (prev.status === 'success' ? { ...prev, open: false } : prev));
+        }, 1050);
+      }
+      return result;
+    } catch (err: any) {
+      setD1SavingOverlay({
+        open: true,
+        status: 'error',
+        title: 'Error de conexión con D1',
+        subtitle: err?.message || 'No se pudo completar la operación.',
+      });
+      throw err;
     }
   };
 
@@ -1985,10 +1827,15 @@ export const ControlDataView: React.FC = () => {
     setGuardandoSede(true);
     try {
       const totalBoxes = sedeEditandoId === 'victoria' ? 2 : 1;
-      const res = await actualizarConfigSede(sedeEditandoId, {
-        ...sedeFormData,
-        totalBoxes,
-      });
+      const res = await withD1Loading(
+        'Guardando configuración de sede...',
+        'Actualizando Fuente de Verdad en Cloudflare D1',
+        () =>
+          actualizarConfigSede(sedeEditandoId, {
+            ...sedeFormData,
+            totalBoxes,
+          })
+      );
       if (res.success) {
         showToast(`¡Configuración de ${sedeFormData.nombre || sedeEditandoId} guardada exitosamente en Cloudflare D1!`);
         await recargarConfigSedes();
@@ -8245,8 +8092,10 @@ export const ControlDataView: React.FC = () => {
 
       <ToothLoadingOverlay
         open={d1SavingOverlay.open}
+        status={d1SavingOverlay.status}
         title={d1SavingOverlay.title}
         subtitle={d1SavingOverlay.subtitle}
+        onClose={() => setD1SavingOverlay((prev) => ({ ...prev, open: false }))}
       />
     </div>
   );

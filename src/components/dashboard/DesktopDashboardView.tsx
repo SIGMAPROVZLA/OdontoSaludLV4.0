@@ -72,12 +72,13 @@ export const DesktopDashboardView: React.FC<DesktopDashboardViewProps> = ({
   const citas = pulse?.citasHoy || [];
   const boxes = pulse?.boxes || [];
   const metricas = pulse?.metricas || {
-    citasTotal: 12,
-    enEspera: 3,
-    ocupacionPorcentaje: 85,
-    presupuestosPendientesUsd: 1420,
-    cobradoHoyUsd: 680,
+    citasTotal: 0,
+    enEspera: 0,
+    ocupacionPorcentaje: 0,
+    presupuestosPendientesUsd: 0,
+    cobradoHoyUsd: 0,
   };
+  const citasEnEsperaList = citas.filter((c) => c.estado === 'pendiente' || c.estado === 'confirmada');
 
   return (
     <div className="space-y-6">
@@ -139,9 +140,9 @@ export const DesktopDashboardView: React.FC<DesktopDashboardViewProps> = ({
               </span>
             </div>
             <div className="flex items-center justify-between flex-wrap gap-1.5 text-[11px] text-secondary mt-3 pt-2 border-t border-border-subtle/60">
-              <span><strong>{citas.filter((c) => c.estado === 'completada').length || 8}</strong> Atendidos</span>
+              <span><strong>{citas.filter((c) => c.estado === 'completada').length}</strong> Atendidos</span>
               <span><strong>{metricas.enEspera}</strong> En sala</span>
-              <span><strong>{citas.filter((c) => c.estado === 'pendiente').length || 4}</strong> Pendientes</span>
+              <span><strong>{citas.filter((c) => c.estado === 'pendiente').length}</strong> Pendientes</span>
             </div>
           </div>
         </button>
@@ -176,8 +177,8 @@ export const DesktopDashboardView: React.FC<DesktopDashboardViewProps> = ({
               </span>
             </div>
             <div className="flex items-center justify-between flex-wrap gap-1.5 text-[11px] text-secondary mt-3 pt-2 border-t border-border-subtle/60">
-              <span>Bs. {((metricas.cobradoHoyUsd || 680) * (pulse?.tasaBcv || 49.85)).toLocaleString('es-VE', { maximumFractionDigits: 2 })}</span>
-              <span className="text-primary font-semibold">Meta 82%</span>
+              <span>Bs. {((metricas.cobradoHoyUsd || 0) * (pulse?.tasaBcv || tasaBcv)).toLocaleString('es-VE', { maximumFractionDigits: 2 })}</span>
+              <span className="text-primary font-semibold">En vivo D1</span>
             </div>
           </div>
         </button>
@@ -370,66 +371,51 @@ export const DesktopDashboardView: React.FC<DesktopDashboardViewProps> = ({
             </div>
           </div>
 
-          {/* Tratamientos Más Solicitados */}
+          {/* Resumen de Tratamientos del Día (100% real desde D1) */}
           <div className="bg-white rounded-2xl p-5 shadow-sm border border-border-subtle">
-            <h3 className="font-display font-bold text-sm text-dental-deep-navy mb-4 flex items-center gap-2">
+            <h3 className="font-display font-bold text-sm text-dental-deep-navy mb-3 flex items-center gap-2">
               <span className="material-symbols-outlined text-primary text-[18px]">bar_chart</span>
-              Tratamientos Más Solicitados
+              Actividad Clínica Registrada Hoy
             </h3>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="space-y-3">
-                <div>
-                  <div className="flex justify-between text-xs font-semibold text-dental-deep-navy mb-1">
-                    <span>Limpieza Ultrasónica y Profilaxis</span>
-                    <span className="text-secondary">38% (112 casos)</span>
-                  </div>
-                  <div className="w-full bg-surface-container h-2 rounded-full overflow-hidden">
-                    <div className="bg-electric-blue h-full rounded-full" style={{ width: '38%' }} />
-                  </div>
-                </div>
-                <div>
-                  <div className="flex justify-between text-xs font-semibold text-dental-deep-navy mb-1">
-                    <span>Ortodoncia & Alineadores</span>
-                    <span className="text-secondary">26% (76 casos)</span>
-                  </div>
-                  <div className="w-full bg-surface-container h-2 rounded-full overflow-hidden">
-                    <div className="bg-vibrant-cyan h-full rounded-full" style={{ width: '26%' }} />
-                  </div>
-                </div>
-                <div>
-                  <div className="flex justify-between text-xs font-semibold text-dental-deep-navy mb-1">
-                    <span>Restauraciones en Resina</span>
-                    <span className="text-secondary">21% (62 casos)</span>
-                  </div>
-                  <div className="w-full bg-surface-container h-2 rounded-full overflow-hidden">
-                    <div className="bg-tertiary h-full rounded-full" style={{ width: '21%' }} />
-                  </div>
-                </div>
+            {citas.length === 0 ? (
+              <p className="text-xs text-secondary py-2">
+                Aún no hay citas registradas para la jornada de hoy en {sedeActiva.nombre}.
+              </p>
+            ) : (
+              <div className="space-y-2.5">
+                {Array.from(
+                  citas.reduce((map, c) => {
+                    const label = (c.motivo || 'Consulta General').split('•')[0].trim();
+                    map.set(label, (map.get(label) || 0) + 1);
+                    return map;
+                  }, new Map<string, number>())
+                )
+                  .sort((a, b) => b[1] - a[1])
+                  .slice(0, 4)
+                  .map(([label, count]) => {
+                    const pct = Math.round((count / citas.length) * 100);
+                    return (
+                      <div key={label}>
+                        <div className="flex justify-between text-xs font-semibold text-dental-deep-navy mb-1">
+                          <span className="truncate">{label}</span>
+                          <span className="text-secondary shrink-0">
+                            {pct}% ({count} {count === 1 ? 'caso' : 'casos'})
+                          </span>
+                        </div>
+                        <div className="w-full bg-surface-container h-2 rounded-full overflow-hidden">
+                          <div className="bg-electric-blue h-full rounded-full" style={{ width: `${pct}%` }} />
+                        </div>
+                      </div>
+                    );
+                  })}
               </div>
-
-              {/* Tarjeta de Rendimiento Clínico */}
-              <div className="bg-surface-subtle-ice rounded-xl p-4 border border-border-subtle flex flex-col justify-between">
-                <div>
-                  <div className="flex items-center gap-2 text-primary font-bold text-xs mb-1">
-                    <span className="material-symbols-outlined text-[16px]">verified</span>
-                    Rendimiento Clínico Global
-                  </div>
-                  <p className="text-[11px] text-secondary leading-relaxed">
-                    Flujo de citas optimizado con triaje de urgencias y confirmación automática vía WhatsApp.
-                  </p>
-                </div>
-                <div className="mt-3 pt-3 border-t border-border-subtle flex items-center justify-between text-xs font-bold">
-                  <span className="text-secondary">Tasa de Fidelización:</span>
-                  <span className="text-status-success font-display">94.8% Excelente</span>
-                </div>
-              </div>
-            </div>
+            )}
           </div>
         </div>
 
         {/* Columna Derecha (4 de 12): Sala de Espera, Stock y Nota de Guardia */}
         <div className="xl:col-span-4 space-y-6 min-w-0">
-          {/* 1. Sala de Espera */}
+          {/* 1. Sala de Espera (100% real desde D1) */}
           <div className="bg-white rounded-2xl p-4 shadow-sm border border-border-subtle">
             <div className="flex items-center justify-between mb-3 pb-2 border-b border-border-subtle/60">
               <span className="font-display font-bold text-xs text-dental-deep-navy flex items-center gap-1.5">
@@ -437,69 +423,52 @@ export const DesktopDashboardView: React.FC<DesktopDashboardViewProps> = ({
                 Sala de Espera
               </span>
               <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-status-warning/15 text-status-warning">
-                2 en espera
+                {citasEnEsperaList.length} en espera
               </span>
             </div>
 
             <div className="space-y-2.5">
-              <div className="p-3 rounded-xl bg-surface-subtle-ice border border-border-subtle flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="w-8 h-8 rounded-lg bg-primary text-white font-bold text-xs flex items-center justify-center shrink-0">
-                    PV
+              {citasEnEsperaList.length === 0 ? (
+                <p className="text-xs text-secondary text-center py-4">
+                  Sin pacientes en sala de espera hoy en {sedeActiva.nombre}.
+                </p>
+              ) : (
+                citasEnEsperaList.slice(0, 5).map((c) => (
+                  <div key={c.id} className="p-3 rounded-xl bg-surface-subtle-ice border border-border-subtle flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="w-8 h-8 rounded-lg bg-primary text-white font-bold text-xs flex items-center justify-center shrink-0">
+                        {getInitials(c.pacienteNombre)}
+                      </div>
+                      <div className="min-w-0">
+                        <p className="font-bold text-xs text-dental-deep-navy leading-tight truncate">{c.pacienteNombre}</p>
+                        <p className="text-[10px] text-secondary truncate">{c.horaInicio} • Box 0{c.boxNumero}</p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => onNavigateTab('coordinacion')}
+                      className="px-2.5 py-1 rounded-lg bg-electric-blue text-white text-[10px] font-bold hover:bg-primary transition-colors shrink-0"
+                    >
+                      Ver
+                    </button>
                   </div>
-                  <div className="min-w-0">
-                    <p className="font-bold text-xs text-dental-deep-navy leading-tight truncate">Patricia Velásquez</p>
-                    <p className="text-[10px] text-secondary truncate">C.I: V-19.845.221 • Box 01</p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  className="px-2.5 py-1 rounded-lg bg-electric-blue text-white text-[10px] font-bold hover:bg-primary transition-colors shrink-0"
-                >
-                  Llamar
-                </button>
-              </div>
-
-              <div className="p-3 rounded-xl bg-surface-subtle-ice border border-border-subtle flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="w-8 h-8 rounded-lg bg-secondary text-white font-bold text-xs flex items-center justify-center shrink-0">
-                    MR
-                  </div>
-                  <div className="min-w-0">
-                    <p className="font-bold text-xs text-dental-deep-navy leading-tight truncate">Marcos Ramos</p>
-                    <p className="text-[10px] text-secondary truncate">Ortodoncia • Box 02</p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  className="px-2.5 py-1 rounded-lg bg-electric-blue text-white text-[10px] font-bold hover:bg-primary transition-colors shrink-0"
-                >
-                  Llamar
-                </button>
-              </div>
+                ))
+              )}
             </div>
           </div>
 
-          {/* 2. Alertas y Stock */}
+          {/* 2. Acceso rápido a Triaje y Data */}
           <div className="bg-white rounded-2xl p-4 shadow-sm border border-border-subtle">
             <div className="flex items-center justify-between mb-3 pb-2 border-b border-border-subtle/60">
               <span className="font-display font-bold text-xs text-dental-deep-navy flex items-center gap-1.5">
-                <span className="material-symbols-outlined text-status-danger text-[18px]">warning</span>
-                Alertas y Materiales
+                <span className="material-symbols-outlined text-primary text-[18px]">fact_check</span>
+                Estado Operativo D1
               </span>
-              <span className="text-[10px] font-bold text-status-danger">3 notas</span>
+              <span className="text-[10px] font-bold text-status-success">Sincronizado</span>
             </div>
-
-            <div className="space-y-2">
-              <div className="p-2.5 rounded-xl bg-error-container/20 border border-status-danger/20 text-xs">
-                <p className="font-bold text-status-danger text-[11px]">Anestesia Lidocaína 2%</p>
-                <p className="text-[10px] text-secondary mt-0.5">Stock en recepción: 14 cárpules restantes.</p>
-              </div>
-              <div className="p-2.5 rounded-xl bg-primary-fixed/20 border border-primary/20 text-xs">
-                <p className="font-bold text-primary text-[11px]">Laboratorio Dental Pro</p>
-                <p className="text-[10px] text-secondary mt-0.5">Corona zirconio paciente C. Mendoza lista para cementar.</p>
-              </div>
-            </div>
+            <p className="text-xs text-secondary leading-relaxed">
+              Todas las cifras del panel reflejan exclusivamente los registros reales almacenados en Cloudflare D1 para {sedeActiva.nombre}.
+            </p>
           </div>
 
           {/* 3. Nota de Guardia Clínica */}

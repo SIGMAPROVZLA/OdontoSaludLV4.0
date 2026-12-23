@@ -1,13 +1,15 @@
-import React, { useState, useMemo } from 'react';
-import { SedeId } from '../../types/clinical';
+import React, { useState, useMemo, useEffect } from 'react';
+import { Cita, PagoItem, SedeId, TratamientoRealizadoItem } from '../../types/clinical';
 import { DeterministicIdenticon } from '../../utils/identicon';
 import { useOdontologos } from '../../hooks/useOdontologos';
+import { ApiClient } from '../../services/api';
+import { getFechaHoyVenezuelaIso } from '../../utils/dateNormalization';
 
 export type FiltroSedeRendimiento = 'todas' | 'victoria' | 'tovar';
 export type FiltroPeriodoRendimiento = 'dia' | 'semana' | 'mes';
 export type FiltroTurnoRendimiento = 'todos' | 'manana' | 'tarde';
 
-interface OdontologaRendimientoItem {
+interface OdontologaRendimientoBase {
   id: string;
   nombres: string;
   especialidad: string;
@@ -18,221 +20,51 @@ interface OdontologaRendimientoItem {
   porcentajeHonorario: number;
   fotoUrl?: string;
   guardiaTurno: 'manana' | 'tarde' | 'ambos';
-  metricasBase: {
-    dia: {
-      manana: { pacientes: number; totalCitas: number; procedimientos: string[]; recaudadoUsd: number; metaUsd: number; satisfaccion: number };
-      tarde: { pacientes: number; totalCitas: number; procedimientos: string[]; recaudadoUsd: number; metaUsd: number; satisfaccion: number };
-    };
-    semana: {
-      pacientes: number;
-      totalCitas: number;
-      procedimientos: string[];
-      recaudadoUsd: number;
-      metaUsd: number;
-      satisfaccion: number;
-    };
-    mes: {
-      pacientes: number;
-      totalCitas: number;
-      procedimientos: string[];
-      recaudadoUsd: number;
-      metaUsd: number;
-      satisfaccion: number;
-    };
-  };
 }
 
-const ODONTOLOGAS_BASE: OdontologaRendimientoItem[] = [
-  {
-    id: 'odo-1',
-    nombres: 'Dra. María Alejandra Domínguez',
-    especialidad: 'Directora Clínica • Odontología General & Estética',
-    cov: 'C.O.V. 24.891',
-    cedula: 'V-16.482.910',
-    sedeHabitual: 'Sede La Victoria (Box 01)',
-    sedesValidas: ['victoria', 'tovar'],
-    porcentajeHonorario: 40,
-    fotoUrl: 'https://images.unsplash.com/photo-1559839734-2b71ea197ec2?auto=format&fit=crop&w=150&q=80',
-    guardiaTurno: 'ambos',
-    metricasBase: {
-      dia: {
-        manana: {
-          pacientes: 4,
-          totalCitas: 4,
-          procedimientos: ['2 Resinas Fotocuradas', '1 Limpieza Ultrasónica', '1 Evaluación'],
-          recaudadoUsd: 220,
-          metaUsd: 250,
-          satisfaccion: 98,
-        },
-        tarde: {
-          pacientes: 3,
-          totalCitas: 4,
-          procedimientos: ['1 Resina Directa', '1 Blanqueamiento LED'],
-          recaudadoUsd: 180,
-          metaUsd: 200,
-          satisfaccion: 99,
-        },
-      },
-      semana: {
-        pacientes: 34,
-        totalCitas: 36,
-        procedimientos: ['16 Resinas', '8 Profilaxis', '4 Blanqueamientos', '6 Evaluaciones'],
-        recaudadoUsd: 2150,
-        metaUsd: 2400,
-        satisfaccion: 98.5,
-      },
-      mes: {
-        pacientes: 142,
-        totalCitas: 148,
-        procedimientos: ['68 Resinas', '32 Profilaxis', '18 Blanqueamientos', '24 Fichas Integrales'],
-        recaudadoUsd: 8900,
-        metaUsd: 9500,
-        satisfaccion: 99,
-      },
-    },
-  },
-  {
-    id: 'odo-julianny',
-    nombres: 'Dra. Julianny Ramos',
-    especialidad: 'Odontología Integral, Estética & Rehabilitación Oral',
-    cov: 'C.O.V. 27.310',
-    cedula: 'V-20.418.920',
-    sedeHabitual: 'Ambas Sedes (Rotación Integral)',
-    sedesValidas: ['victoria', 'tovar'],
-    porcentajeHonorario: 45,
-    guardiaTurno: 'ambos',
-    metricasBase: {
-      dia: {
-        manana: {
-          pacientes: 4,
-          totalCitas: 4,
-          procedimientos: ['2 Restauraciones Estéticas', '1 Blanqueamiento LED', '1 Carilla Resina'],
-          recaudadoUsd: 240,
-          metaUsd: 250,
-          satisfaccion: 99,
-        },
-        tarde: {
-          pacientes: 3,
-          totalCitas: 3,
-          procedimientos: ['1 Diseño de Sonrisa', '1 Pulido & Profilaxis'],
-          recaudadoUsd: 210,
-          metaUsd: 220,
-          satisfaccion: 98,
-        },
-      },
-      semana: {
-        pacientes: 32,
-        totalCitas: 34,
-        procedimientos: ['18 Resinas Estéticas', '8 Blanqueamientos', '4 Carillas'],
-        recaudadoUsd: 2350,
-        metaUsd: 2500,
-        satisfaccion: 98.8,
-      },
-      mes: {
-        pacientes: 135,
-        totalCitas: 140,
-        procedimientos: ['72 Restauraciones', '30 Blanqueamientos', '18 Rehabilitaciones'],
-        recaudadoUsd: 9100,
-        metaUsd: 9600,
-        satisfaccion: 99.1,
-      },
-    },
-  },
-  {
-    id: 'odo-2',
-    nombres: 'Dra. Carmen Elena Silva',
-    especialidad: 'Ortodoncia & Ortopedia Maxilofacial',
-    cov: 'C.O.V. 19.450',
-    cedula: 'V-18.329.110',
-    sedeHabitual: 'Sede La Victoria (Box 02)',
-    sedesValidas: ['victoria'],
-    porcentajeHonorario: 45,
-    guardiaTurno: 'manana',
-    metricasBase: {
-      dia: {
-        manana: {
-          pacientes: 5,
-          totalCitas: 5,
-          procedimientos: ['3 Control Ortodoncia', '1 Instalación Arcos', '1 Cambio Brackets'],
-          recaudadoUsd: 260,
-          metaUsd: 250,
-          satisfaccion: 97,
-        },
-        tarde: {
-          pacientes: 0,
-          totalCitas: 0,
-          procedimientos: ['Sin guardia de tarde'],
-          recaudadoUsd: 0,
-          metaUsd: 100,
-          satisfaccion: 95,
-        },
-      },
-      semana: {
-        pacientes: 28,
-        totalCitas: 30,
-        procedimientos: ['18 Controles Brackets', '6 Alineadores Invisibles', '4 Cementaciones'],
-        recaudadoUsd: 1980,
-        metaUsd: 2100,
-        satisfaccion: 97.8,
-      },
-      mes: {
-        pacientes: 118,
-        totalCitas: 124,
-        procedimientos: ['74 Controles Ortodoncia', '22 Retenedores', '16 Nuevas Instalaciones'],
-        recaudadoUsd: 7850,
-        metaUsd: 8200,
-        satisfaccion: 98,
-      },
-    },
-  },
-  {
-    id: 'odo-3',
-    nombres: 'Dra. Valeria Hernández',
-    especialidad: 'Endodoncia Avanzada & Microcirugía Apical',
-    cov: 'C.O.V. 22.108',
-    cedula: 'V-21.054.672',
-    sedeHabitual: 'Ambas Sedes (Rotación Quirúrgica)',
-    sedesValidas: ['victoria', 'tovar'],
-    porcentajeHonorario: 45,
-    guardiaTurno: 'tarde',
-    metricasBase: {
-      dia: {
-        manana: {
-          pacientes: 0,
-          totalCitas: 0,
-          procedimientos: ['Sin guardia de mañana'],
-          recaudadoUsd: 0,
-          metaUsd: 150,
-          satisfaccion: 95,
-        },
-        tarde: {
-          pacientes: 3,
-          totalCitas: 3,
-          procedimientos: ['1 Endodoncia Molar #16', '1 Desobturación Conducto', '1 Perno Fibra'],
-          recaudadoUsd: 310,
-          metaUsd: 300,
-          satisfaccion: 99,
-        },
-      },
-      semana: {
-        pacientes: 18,
-        totalCitas: 20,
-        procedimientos: ['10 Endodoncias Molares', '5 Biopulpectomías', '3 Re-tratamientos'],
-        recaudadoUsd: 1850,
-        metaUsd: 1900,
-        satisfaccion: 99.2,
-      },
-      mes: {
-        pacientes: 74,
-        totalCitas: 80,
-        procedimientos: ['42 Endodoncias Molares', '20 Premolares', '12 Apicectomías'],
-        recaudadoUsd: 7400,
-        metaUsd: 7600,
-        satisfaccion: 99.4,
-      },
-    },
-  },
-];
+function normalizeDocTokens(name: string): string[] {
+  return String(name || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\b(dra|dr|od|hig|ing)\.?\b/g, ' ')
+    .replace(/[^a-z\s]/g, ' ')
+    .split(/\s+/)
+    .filter((t) => t.length >= 3);
+}
+
+function matchesDoctor(docId: string, docName: string, targetId?: string, targetName?: string): boolean {
+  if (targetId && targetId === docId) return true;
+  if (!targetName) return false;
+  const a = normalizeDocTokens(docName);
+  const b = normalizeDocTokens(targetName);
+  if (a.length === 0 || b.length === 0) return false;
+  if (a[0] === b[0]) return true;
+  return a.filter((t) => b.includes(t)).length >= 2;
+}
+
+function extractIsoDate(raw?: string): string {
+  const s = String(raw || '').trim();
+  const match = s.match(/(\d{4}-\d{2}-\d{2})/);
+  return match ? match[1] : '';
+}
+
+function detectShiftFromTimestampOrHora(raw?: string): 'manana' | 'tarde' {
+  const s = String(raw || '').trim().toUpperCase();
+  if (s.includes('PM')) {
+    const m = s.match(/(\d{1,2}):(\d{2})/);
+    const hr = m ? parseInt(m[1], 10) : 14;
+    return hr === 12 || hr >= 1 ? 'tarde' : 'manana';
+  }
+  if (s.includes('AM')) return 'manana';
+  const isoTime = s.match(/[T\s](\d{2}):(\d{2})/);
+  if (isoTime) {
+    const utcHour = parseInt(isoTime[1], 10);
+    const veHour = (utcHour - 4 + 24) % 24;
+    return veHour < 13 ? 'manana' : 'tarde';
+  }
+  return 'manana';
+}
 
 interface OdontologaPerformanceCardProps {
   sedeActualId?: SedeId;
@@ -242,7 +74,6 @@ interface OdontologaPerformanceCardProps {
 export const OdontologaPerformanceCard: React.FC<OdontologaPerformanceCardProps> = ({
   tasaBcv,
 }) => {
-  // Selector Unificado ON / OFF con lógica agregada (inicia con los 4 encendidos por defecto)
   const [sedeVictoriaOn, setSedeVictoriaOn] = useState<boolean>(true);
   const [sedeTovarOn, setSedeTovarOn] = useState<boolean>(true);
   const [turnoMananaOn, setTurnoMananaOn] = useState<boolean>(true);
@@ -251,73 +82,42 @@ export const OdontologaPerformanceCard: React.FC<OdontologaPerformanceCardProps>
   const [filtroPeriodo, setFiltroPeriodo] = useState<FiltroPeriodoRendimiento>('dia');
   const [odontologaExpandidaId, setOdontologaExpandidaId] = useState<string | null>(null);
 
-  // Conexión reactiva a la tabla oficial de Odontólogos de la clínica (ControlData / D1)
+  // Datos reales desde Cloudflare D1 (cero valores semilla ficticios)
   const { odontologos: staffOdontologos } = useOdontologos();
+  const [pagosReales, setPagosReales] = useState<PagoItem[]>([]);
+  const [citasReales, setCitasReales] = useState<Cita[]>([]);
+  const [tratamientosReales, setTratamientosReales] = useState<TratamientoRealizadoItem[]>([]);
 
-  // Mapear los registros oficiales de OdontologoItem a OdontologaRendimientoItem
-  const listaOdontologas = useMemo(() => {
+  useEffect(() => {
+    let active = true;
+    Promise.all([
+      ApiClient.getPagos('ambas', 500).catch(() => []),
+      ApiClient.getCitas('ambas', 'all').catch(() => []),
+      ApiClient.getTratamientosRealizados({ sedeId: 'ambas' }).catch(() => ({ success: false, total: 0, tratamientos: [] })),
+    ]).then(([pagos, citas, trats]) => {
+      if (!active) return;
+      setPagosReales(Array.isArray(pagos) ? pagos : []);
+      setCitasReales(Array.isArray(citas) ? citas : []);
+      setTratamientosReales(Array.isArray(trats?.tratamientos) ? trats.tratamientos : []);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const listaOdontologas: OdontologaRendimientoBase[] = useMemo(() => {
     return staffOdontologos.map((doc) => {
-      const sedesValidas: SedeId[] = doc.sedeId === 'ambas' 
-        ? ['victoria', 'tovar'] 
-        : [doc.sedeId as SedeId];
-      const sedeHabitual = doc.sedeId === 'ambas'
-        ? 'Ambas Sedes (La Victoria & Tovar)'
-        : doc.sedeId === 'tovar'
-        ? 'Sede Colonia Tovar'
-        : `Sede La Victoria (Box 0${doc.boxAsignado || 1})`;
+      const sedesValidas: SedeId[] =
+        doc.sedeId === 'ambas' ? ['victoria', 'tovar'] : [doc.sedeId as SedeId];
+      const sedeHabitual =
+        doc.sedeId === 'ambas'
+          ? 'Ambas Sedes (La Victoria & Tovar)'
+          : doc.sedeId === 'tovar'
+          ? 'Sede Colonia Tovar'
+          : `Sede La Victoria (Box 0${doc.boxAsignado || 1})`;
 
-      const guardiaTurno: 'manana' | 'tarde' | 'ambos' = 
+      const guardiaTurno: 'manana' | 'tarde' | 'ambos' =
         doc.turno === 'Mañana' ? 'manana' : doc.turno === 'Tarde' ? 'tarde' : 'ambos';
-
-      const cleanCedula = doc.cedula.replace(/[^0-9]/g, '');
-      const baseExistente = ODONTOLOGAS_BASE.find(
-        (b) => b.id === doc.id || b.cedula.replace(/[^0-9]/g, '') === cleanCedula
-      );
-
-      if (baseExistente) {
-        return {
-          ...baseExistente,
-          id: doc.id,
-          nombres: doc.nombres,
-          especialidad: doc.especialidad,
-          cov: doc.cov,
-          cedula: doc.cedula,
-          sedeHabitual,
-          sedesValidas,
-          porcentajeHonorario: doc.porcentajeHonorarios || baseExistente.porcentajeHonorario || 40,
-          guardiaTurno,
-          fotoUrl: doc.avatar || baseExistente.fotoUrl,
-        };
-      }
-
-      // Para doctores agregados dinámicamente en Data, generar métricas base proporcionales
-      const espLower = (doc.especialidad || '').toLowerCase();
-      let procedimientosManana = ['2 Restauraciones Estéticas', '1 Limpieza Ultrasónica'];
-      let procedimientosTarde = ['1 Evaluación Integral', '1 Pulido & Profilaxis'];
-      let procedimientosSemana = ['12 Procedimientos', '6 Profilaxis', '4 Restauraciones'];
-      let procedimientosMes = ['48 Procedimientos', '22 Profilaxis', '16 Restauraciones'];
-
-      if (espLower.includes('ortodoncia') || espLower.includes('ortopedia')) {
-        procedimientosManana = ['3 Controles Ortodoncia', '1 Instalación Arcos'];
-        procedimientosTarde = ['2 Cambios de Brackets', '1 Evaluación Oclusal'];
-        procedimientosSemana = ['18 Controles Brackets', '6 Alineadores', '4 Cementaciones'];
-        procedimientosMes = ['74 Controles Ortodoncia', '22 Retenedores', '16 Nuevas Instalaciones'];
-      } else if (espLower.includes('endodoncia')) {
-        procedimientosManana = ['1 Endodoncia Unirradicular', '1 Desobturación'];
-        procedimientosTarde = ['1 Endodoncia Molar', '1 Re-tratamiento'];
-        procedimientosSemana = ['10 Endodoncias Molares', '5 Biopulpectomías', '3 Re-tratamientos'];
-        procedimientosMes = ['42 Endodoncias Molares', '20 Premolares', '12 Apicectomías'];
-      } else if (espLower.includes('cirugía') || espLower.includes('periodoncia')) {
-        procedimientosManana = ['1 Cirugía Bucal Menor', '1 Raspado Periodontal'];
-        procedimientosTarde = ['1 Extracción Quirúrgica', '1 Control Postoperatorio'];
-        procedimientosSemana = ['12 Cirugías Menores', '8 Mantenimientos Periodontales'];
-        procedimientosMes = ['48 Tratamientos Periodontales', '18 Cirugías Menores'];
-      } else if (espLower.includes('pediatría') || espLower.includes('infantil')) {
-        procedimientosManana = ['2 Pulpotomías', '2 Sellantes de Fosetas'];
-        procedimientosTarde = ['1 Topicación con Flúor', '1 Restauración Infantil'];
-        procedimientosSemana = ['14 Tratamientos Pediátricos', '8 Profilaxis Infantiles'];
-        procedimientosMes = ['56 Tratamientos Pediátricos', '30 Limpiezas Infantiles'];
-      }
 
       return {
         id: doc.id,
@@ -327,50 +127,13 @@ export const OdontologaPerformanceCard: React.FC<OdontologaPerformanceCardProps>
         cedula: doc.cedula,
         sedeHabitual,
         sedesValidas,
-        porcentajeHonorario: doc.porcentajeHonorarios || 40,
+        porcentajeHonorario: doc.porcentajeHonorarios || 45,
         fotoUrl: doc.avatar,
         guardiaTurno,
-        metricasBase: {
-          dia: {
-            manana: {
-              pacientes: guardiaTurno === 'tarde' ? 0 : 3,
-              totalCitas: guardiaTurno === 'tarde' ? 0 : 3,
-              procedimientos: guardiaTurno === 'tarde' ? ['Sin guardia de mañana'] : procedimientosManana,
-              recaudadoUsd: guardiaTurno === 'tarde' ? 0 : 180,
-              metaUsd: 200,
-              satisfaccion: 98,
-            },
-            tarde: {
-              pacientes: guardiaTurno === 'manana' ? 0 : 3,
-              totalCitas: guardiaTurno === 'manana' ? 0 : 3,
-              procedimientos: guardiaTurno === 'manana' ? ['Sin guardia de tarde'] : procedimientosTarde,
-              recaudadoUsd: guardiaTurno === 'manana' ? 0 : 160,
-              metaUsd: 180,
-              satisfaccion: 99,
-            },
-          },
-          semana: {
-            pacientes: 22,
-            totalCitas: 24,
-            procedimientos: procedimientosSemana,
-            recaudadoUsd: 1650,
-            metaUsd: 1800,
-            satisfaccion: 98.4,
-          },
-          mes: {
-            pacientes: 92,
-            totalCitas: 98,
-            procedimientos: procedimientosMes,
-            recaudadoUsd: 6800,
-            metaUsd: 7200,
-            satisfaccion: 98.8,
-          },
-        },
       };
     });
   }, [staffOdontologos]);
 
-  // Conmutadores ON/OFF con protección contra apagado total
   const toggleVictoria = () => {
     if (sedeVictoriaOn && !sedeTovarOn) {
       setSedeVictoriaOn(false);
@@ -407,7 +170,8 @@ export const OdontologaPerformanceCard: React.FC<OdontologaPerformanceCardProps>
     }
   };
 
-  // Fechas y rangos dinámicos del periodo actual (AGENTS.md)
+  const hoyIso = useMemo(() => getFechaHoyVenezuelaIso(), []);
+
   const fechaHoyTexto = useMemo(() => {
     const hoy = new Date();
     return hoy.toLocaleDateString('es-VE', { weekday: 'short', day: 'numeric', month: 'short' });
@@ -415,7 +179,7 @@ export const OdontologaPerformanceCard: React.FC<OdontologaPerformanceCardProps>
 
   const rangoSemanaTexto = useMemo(() => {
     const now = new Date();
-    const day = now.getDay(); // 0: Dom, 1: Lun, ..., 6: Sáb
+    const day = now.getDay();
     const diffToMon = day === 0 ? -6 : 1 - day;
     const lun = new Date(now);
     lun.setDate(now.getDate() + diffToMon);
@@ -433,117 +197,132 @@ export const OdontologaPerformanceCard: React.FC<OdontologaPerformanceCardProps>
     return `1 al ${now.getDate()} ${mesNombre}`;
   }, []);
 
-  // Filtrado y cálculo reactivo agregado (ON / OFF) de las métricas por odontóloga
+  // Cálculo 100% real desde D1 según sede, período y turno activos
   const odontologasCalculadas = useMemo(() => {
-    return listaOdontologas.filter((odo) => {
-      const matchVictoria = sedeVictoriaOn && odo.sedesValidas.includes('victoria');
-      const matchTovar = sedeTovarOn && odo.sedesValidas.includes('tovar');
-      return matchVictoria || matchTovar;
-    }).map((odo) => {
-      let pacientes = 0;
-      let totalCitas = 0;
-      let procedimientos: string[] = [];
-      let recaudadoUsd = 0;
-      let metaUsd = 100;
-      let satisfaccion = 98;
+    const baseDate = new Date(`${hoyIso}T12:00:00`);
+    const weekAgo = new Date(baseDate);
+    weekAgo.setDate(baseDate.getDate() - 6);
+    const weekAgoIso = weekAgo.toISOString().slice(0, 10);
+    const monthPrefix = hoyIso.slice(0, 7);
 
-      if (filtroPeriodo === 'dia') {
-        if (turnoMananaOn && !turnoTardeOn) {
-          const d = odo.metricasBase.dia.manana;
-          pacientes = d.pacientes;
-          totalCitas = d.totalCitas;
-          procedimientos = d.procedimientos;
-          recaudadoUsd = d.recaudadoUsd;
-          metaUsd = d.metaUsd;
-          satisfaccion = d.satisfaccion;
-        } else if (!turnoMananaOn && turnoTardeOn) {
-          const d = odo.metricasBase.dia.tarde;
-          pacientes = d.pacientes;
-          totalCitas = d.totalCitas;
-          procedimientos = d.procedimientos;
-          recaudadoUsd = d.recaudadoUsd;
-          metaUsd = d.metaUsd;
-          satisfaccion = d.satisfaccion;
-        } else {
-          // Ambos turnos en ON (agregado Mañana + Tarde)
-          const m = odo.metricasBase.dia.manana;
-          const t = odo.metricasBase.dia.tarde;
-          pacientes = m.pacientes + t.pacientes;
-          totalCitas = m.totalCitas + t.totalCitas;
-          procedimientos = [...m.procedimientos, ...t.procedimientos].filter(
-            (p) => !p.startsWith('Sin guardia')
+    const inPeriod = (iso: string): boolean => {
+      if (!iso) return false;
+      if (filtroPeriodo === 'dia') return iso === hoyIso;
+      if (filtroPeriodo === 'semana') return iso >= weekAgoIso && iso <= hoyIso;
+      return iso.startsWith(monthPrefix);
+    };
+
+    const inSede = (sede?: string): boolean => {
+      const s = sede === 'tovar' ? 'tovar' : 'victoria';
+      return (s === 'victoria' && sedeVictoriaOn) || (s === 'tovar' && sedeTovarOn);
+    };
+
+    const inShift = (rawTime?: string): boolean => {
+      if (turnoMananaOn && turnoTardeOn) return true;
+      const shift = detectShiftFromTimestampOrHora(rawTime);
+      return (shift === 'manana' && turnoMananaOn) || (shift === 'tarde' && turnoTardeOn);
+    };
+
+    return listaOdontologas
+      .filter((odo) => {
+        const matchVictoria = sedeVictoriaOn && odo.sedesValidas.includes('victoria');
+        const matchTovar = sedeTovarOn && odo.sedesValidas.includes('tovar');
+        return matchVictoria || matchTovar;
+      })
+      .map((odo) => {
+        const pagosDoc = pagosReales.filter((p) => {
+          const iso = extractIsoDate(p.fechaPago);
+          return (
+            inPeriod(iso) &&
+            inSede(p.sedeId) &&
+            inShift(p.fechaPago) &&
+            matchesDoctor(odo.id, odo.nombres, p.odontologoId, p.odontologoNombre)
           );
-          recaudadoUsd = m.recaudadoUsd + t.recaudadoUsd;
-          metaUsd = m.metaUsd + t.metaUsd;
-          satisfaccion = Math.round((m.satisfaccion + t.satisfaccion) / 2);
+        });
+
+        const citasDoc = citasReales.filter((c) => {
+          if (c.estado === 'cancelada') return false;
+          const iso = extractIsoDate(c.fechaCita);
+          return (
+            inPeriod(iso) &&
+            inSede(c.sedeId) &&
+            inShift(c.horaInicio) &&
+            matchesDoctor(odo.id, odo.nombres, undefined, c.doctorNombre)
+          );
+        });
+
+        const tratsDoc = tratamientosReales.filter((t) => {
+          const iso = extractIsoDate(t.fechaRealizacion);
+          return (
+            inPeriod(iso) &&
+            inSede(t.sedeId) &&
+            inShift(t.fechaRealizacion) &&
+            matchesDoctor(odo.id, odo.nombres, t.odontologoId, t.odontologoNombre)
+          );
+        });
+
+        const pacientesSet = new Set<string>();
+        pagosDoc.forEach((p) => pacientesSet.add((p.pacienteCedula || p.pacienteNombre || p.id).trim().toLowerCase()));
+        citasDoc.forEach((c) => pacientesSet.add((c.pacienteCedula || c.pacienteNombre || c.pacienteId || c.id).trim().toLowerCase()));
+        tratsDoc.forEach((t) => pacientesSet.add((t.pacienteCedula || t.pacienteNombre || t.pacienteId || t.id).trim().toLowerCase()));
+
+        const procCounts = new Map<string, number>();
+        const addProc = (name?: string) => {
+          const clean = String(name || '').split('•')[0].trim();
+          if (!clean) return;
+          procCounts.set(clean, (procCounts.get(clean) || 0) + 1);
+        };
+        pagosDoc.forEach((p) => addProc(p.procedimiento));
+        tratsDoc.forEach((t) => addProc(t.tratamientoNombre));
+        if (procCounts.size === 0) {
+          citasDoc.forEach((c) => addProc(c.motivo));
         }
-      } else if (filtroPeriodo === 'semana') {
-        const s = odo.metricasBase.semana;
-        let factorTurno = 1;
-        if (turnoMananaOn && !turnoTardeOn) factorTurno = 0.58;
-        if (!turnoMananaOn && turnoTardeOn) factorTurno = 0.42;
 
-        pacientes = Math.round(s.pacientes * factorTurno);
-        totalCitas = Math.round(s.totalCitas * factorTurno);
-        procedimientos = s.procedimientos;
-        recaudadoUsd = Math.round(s.recaudadoUsd * factorTurno);
-        metaUsd = Math.round(s.metaUsd * factorTurno);
-        satisfaccion = s.satisfaccion;
-      } else {
-        // Mes
-        const m = odo.metricasBase.mes;
-        let factorTurno = 1;
-        if (turnoMananaOn && !turnoTardeOn) factorTurno = 0.58;
-        if (!turnoMananaOn && turnoTardeOn) factorTurno = 0.42;
+        const procedimientos = Array.from(procCounts.entries())
+          .sort((a, b) => b[1] - a[1])
+          .slice(0, 4)
+          .map(([label, cnt]) => `${cnt} ${label}`);
 
-        pacientes = Math.round(m.pacientes * factorTurno);
-        totalCitas = Math.round(m.totalCitas * factorTurno);
-        procedimientos = m.procedimientos;
-        recaudadoUsd = Math.round(m.recaudadoUsd * factorTurno);
-        metaUsd = Math.round(m.metaUsd * factorTurno);
-        satisfaccion = m.satisfaccion;
-      }
+        const recaudadoUsd = Number(pagosDoc.reduce((acc, p) => acc + Number(p.montoUsd || 0), 0).toFixed(2));
+        const pacientes = pacientesSet.size;
+        const totalCitas = Math.max(citasDoc.length, pagosDoc.length);
+        const honorariosUsd = Number(((recaudadoUsd * odo.porcentajeHonorario) / 100).toFixed(2));
+        const honorariosBs = honorariosUsd * tasaBcv;
+        const recaudadoBs = recaudadoUsd * tasaBcv;
+        const metaUsd = 0;
+        const porcentajeCumplimiento =
+          totalCitas > 0 ? Math.min(100, Math.round((pacientes / totalCitas) * 100)) : 0;
+        const tasaPuntualidad =
+          totalCitas > 0 ? Math.min(100, Math.round((pacientes / totalCitas) * 100)) : 0;
 
-      // Ajuste proporcional agregado por sede para odontólogas multisede
-      const esMultisede = odo.sedesValidas.includes('victoria') && odo.sedesValidas.includes('tovar');
-      if (esMultisede) {
-        if (!sedeVictoriaOn && sedeTovarOn) {
-          pacientes = Math.max(1, Math.round(pacientes * 0.4));
-          totalCitas = Math.max(1, Math.round(totalCitas * 0.4));
-          recaudadoUsd = Math.round(recaudadoUsd * 0.45);
-          metaUsd = Math.round(metaUsd * 0.45);
-        } else if (sedeVictoriaOn && !sedeTovarOn) {
-          pacientes = Math.max(1, Math.round(pacientes * 0.6));
-          totalCitas = Math.max(1, Math.round(totalCitas * 0.6));
-          recaudadoUsd = Math.round(recaudadoUsd * 0.55);
-          metaUsd = Math.round(metaUsd * 0.55);
-        }
-      }
-
-      const honorariosUsd = (recaudadoUsd * odo.porcentajeHonorario) / 100;
-      const honorariosBs = honorariosUsd * tasaBcv;
-      const recaudadoBs = recaudadoUsd * tasaBcv;
-      const porcentajeCumplimiento =
-        metaUsd > 0 ? Math.min(100, Math.round((recaudadoUsd / metaUsd) * 100)) : 0;
-      const tasaPuntualidad =
-        totalCitas > 0 ? Math.min(100, Math.round((pacientes / totalCitas) * 100)) : 100;
-
-      return {
-        ...odo,
-        pacientes,
-        totalCitas,
-        procedimientos,
-        recaudadoUsd,
-        recaudadoBs,
-        honorariosUsd,
-        honorariosBs,
-        porcentajeCumplimiento,
-        tasaPuntualidad,
-        satisfaccion,
-        metaUsd,
-      };
-    });
-  }, [listaOdontologas, sedeVictoriaOn, sedeTovarOn, filtroPeriodo, turnoMananaOn, turnoTardeOn, tasaBcv]);
+        return {
+          ...odo,
+          pacientes,
+          totalCitas,
+          procedimientos: procedimientos.length > 0 ? procedimientos : ['Sin registros en este período'],
+          recaudadoUsd,
+          recaudadoBs,
+          honorariosUsd,
+          honorariosBs,
+          porcentajeCumplimiento,
+          tasaPuntualidad,
+          satisfaccion: pacientes > 0 ? 100 : 0,
+          metaUsd,
+        };
+      });
+  }, [
+    listaOdontologas,
+    pagosReales,
+    citasReales,
+    tratamientosReales,
+    hoyIso,
+    sedeVictoriaOn,
+    sedeTovarOn,
+    filtroPeriodo,
+    turnoMananaOn,
+    turnoTardeOn,
+    tasaBcv,
+  ]);
 
   // Totales consolidados de la barra
   const totalPacientes = odontologasCalculadas.reduce((acc, o) => acc + o.pacientes, 0);

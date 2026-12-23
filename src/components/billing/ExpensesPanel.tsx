@@ -9,6 +9,7 @@ import { ApiClient } from '../../services/api';
 import { scanExpenseReceipt, ExpenseOcrResult } from '../../utils/expenseOcrScanner';
 import { generateForensicSeal } from '../../utils/forensicHash';
 import { getFechaHoyVenezuelaIso } from '../../utils/dateNormalization';
+import { ToothLoadingOverlay, type ToothOverlayState } from '../booking/ToothLoadingOverlay';
 
 interface CategoriaGastoDef {
   codigo: string;
@@ -91,6 +92,12 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
   const [ocrResult, setOcrResult] = useState<ExpenseOcrResult | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [savingOverlay, setSavingOverlay] = useState<ToothOverlayState>({
+    open: false,
+    status: 'loading',
+    title: '',
+    subtitle: '',
+  });
   const [filtroAuditoria, setFiltroAuditoria] = useState<'todos' | 'pendiente_revision' | 'discrepancia' | 'sin_soporte' | 'conciliado_ok'>('todos');
 
   const cameraRef = useRef<HTMLInputElement | null>(null);
@@ -203,6 +210,12 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
     }
 
     setIsSaving(true);
+    setSavingOverlay({
+      open: true,
+      status: 'loading',
+      title: 'Guardando gasto fiscal en D1...',
+      subtitle: 'Calculando IVA/ISLR y sellando comprobante SHA-256',
+    });
     try {
       const baseBs = ivaAlicuota > 0 ? montoBsCalc / (1 + ivaAlicuota / 100) : 0;
       const ivaBs = ivaAlicuota > 0 ? montoBsCalc - baseBs : 0;
@@ -241,11 +254,22 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
       });
 
       if (!res.success || !res.egreso) {
-        setFeedback({ type: 'err', text: res.error || 'No se pudo registrar el gasto.' });
+        const msg = res.error || 'No se pudo registrar el gasto.';
+        setFeedback({ type: 'err', text: msg });
+        setSavingOverlay({ open: true, status: 'error', title: 'No se pudo guardar', subtitle: msg });
         return;
       }
 
       onEgresoCreated(res.egreso);
+      setSavingOverlay({
+        open: true,
+        status: 'success',
+        title: '¡Guardado completado!',
+        subtitle: `Gasto "${res.egreso.descripcion}" ($${res.egreso.montoUsd.toFixed(2)} USD) registrado en D1.`,
+      });
+      setTimeout(() => {
+        setSavingOverlay((prev) => (prev.status === 'success' ? { ...prev, open: false } : prev));
+      }, 1150);
       setDescripcion('');
       setMontoInput('');
       setMetodoPago('');
@@ -998,6 +1022,14 @@ export const ExpensesPanel: React.FC<ExpensesPanelProps> = ({
           </div>
         )}
       </section>
+
+      <ToothLoadingOverlay
+        open={savingOverlay.open}
+        status={savingOverlay.status}
+        title={savingOverlay.title}
+        subtitle={savingOverlay.subtitle}
+        onClose={() => setSavingOverlay((prev) => ({ ...prev, open: false }))}
+      />
     </div>
   );
 };

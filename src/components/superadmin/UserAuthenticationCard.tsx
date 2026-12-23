@@ -3,7 +3,7 @@ import { RolUsuarioSistema, UsuarioSistemaItem } from '../../types/clinical';
 import { TabId } from '../layout/BottomNavigation';
 import { ApiClient } from '../../services/api';
 import { SquarePhotoAdjusterModal } from '../common/SquarePhotoAdjusterModal';
-import { ToothLoadingOverlay } from '../booking/ToothLoadingOverlay';
+import { ToothLoadingOverlay, type ToothOverlayState } from '../booking/ToothLoadingOverlay';
 import {
   EVENT_SESION_ACTUALIZADA,
   getActiveSessionUser,
@@ -143,11 +143,22 @@ export const UserAuthenticationCard: React.FC<UserAuthenticationCardProps> = ({
   const [formPin, setFormPin] = useState('');
   const [formAvatar, setFormAvatar] = useState('');
   const [photoAdjustSource, setPhotoAdjustSource] = useState<string | null>(null);
-  const [savingOverlay, setSavingOverlay] = useState<{ open: boolean; title: string; subtitle: string }>({
+  const [savingOverlay, setSavingOverlay] = useState<ToothOverlayState>({
     open: false,
+    status: 'loading',
     title: '',
     subtitle: '',
   });
+  const closeOverlay = () => setSavingOverlay((prev) => ({ ...prev, open: false }));
+  const showOverlaySuccess = (title: string, subtitle: string, delayMs = 1150) => {
+    setSavingOverlay({ open: true, status: 'success', title, subtitle });
+    setTimeout(() => {
+      setSavingOverlay((prev) => (prev.status === 'success' ? { ...prev, open: false } : prev));
+    }, delayMs);
+  };
+  const showOverlayError = (title: string, subtitle: string) => {
+    setSavingOverlay({ open: true, status: 'error', title, subtitle });
+  };
   const [formActivo, setFormActivo] = useState(true);
   const [formPermisos, setFormPermisos] = useState<string[]>([
     'dashboard',
@@ -211,15 +222,22 @@ export const UserAuthenticationCard: React.FC<UserAuthenticationCardProps> = ({
 
   const handleGuardarUsuario = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (savingOverlay.open) return;
-    if (!formNombres.trim() || !formCedula.trim()) return;
-    if (!editUserId && formPin.trim().length < 4) {
-      setLoginFeedback({ type: 'error', message: 'El PIN debe tener al menos 4 caracteres.' });
+    if (savingOverlay.open && savingOverlay.status === 'loading') return;
+    if (!formNombres.trim() || !formCedula.trim()) {
+      showOverlayError('Datos incompletos', 'Ingresa el nombre completo y la cédula del usuario.');
+      return;
+    }
+    const minLen = formRol === 'superadmin' || formRol === 'directora_clinica' ? 8 : 6;
+    if ((!editUserId && formPin.trim().length < minLen) || (editUserId && formPin.trim().length > 0 && formPin.trim().length < minLen)) {
+      const msg = `La clave clínica para este rol debe tener al menos ${minLen} caracteres (o déjalo vacío si deseas conservar la clave actual).`;
+      setLoginFeedback({ type: 'error', message: msg });
+      showOverlayError('Clave demasiado corta', msg);
       return;
     }
 
     setSavingOverlay({
       open: true,
+      status: 'loading',
       title: editUserId ? 'Actualizando usuario en D1...' : 'Registrando usuario en D1...',
       subtitle: 'Sincronizando credenciales y permisos RBAC en Cloudflare',
     });
@@ -240,10 +258,9 @@ export const UserAuthenticationCard: React.FC<UserAuthenticationCardProps> = ({
       });
 
       if (!res.success || !res.user) {
-        setLoginFeedback({
-          type: 'error',
-          message: res.error || 'No se pudo guardar el usuario en D1.',
-        });
+        const errMsg = res.error || 'No se pudo guardar el usuario en D1.';
+        setLoginFeedback({ type: 'error', message: errMsg });
+        showOverlayError('No se pudo guardar', errMsg);
         return;
       }
 
@@ -252,22 +269,18 @@ export const UserAuthenticationCard: React.FC<UserAuthenticationCardProps> = ({
         const tok = getAuthToken();
         if (tok) setAuthSession(tok, res.user);
       }
-      setLoginFeedback({
-        type: 'success',
-        message: editUserId
-          ? `Credenciales y permisos de ${res.user.nombres} actualizados en D1.`
-          : `Usuario ${res.user.nombres} incorporado al padrón RBAC en D1.`,
-      });
+      const okMsg = editUserId
+        ? `Credenciales y permisos de ${res.user.nombres} actualizados en D1.`
+        : `Usuario ${res.user.nombres} incorporado al padrón RBAC en D1.`;
+      setLoginFeedback({ type: 'success', message: okMsg });
       limpiarFormulario();
       setShowUserForm(false);
       if (onAuditEvent) onAuditEvent();
+      showOverlaySuccess('¡Guardado completado!', okMsg);
     } catch (err: any) {
-      setLoginFeedback({
-        type: 'error',
-        message: err?.message || 'Error de conexión al guardar en D1.',
-      });
-    } finally {
-      setSavingOverlay((prev) => ({ ...prev, open: false }));
+      const errMsg = err?.message || 'Error de conexión al guardar en D1.';
+      setLoginFeedback({ type: 'error', message: errMsg });
+      showOverlayError('Error de conexión', errMsg);
     }
   };
 
@@ -299,48 +312,53 @@ export const UserAuthenticationCard: React.FC<UserAuthenticationCardProps> = ({
   };
 
   const handleToggleEstadoUsuario = async (u: UsuarioSistemaItem) => {
-    if (savingOverlay.open) return;
+    if (savingOverlay.open && savingOverlay.status === 'loading') return;
     setSavingOverlay({
       open: true,
+      status: 'loading',
       title: u.activo ? 'Suspendiendo usuario...' : 'Reactivando usuario...',
       subtitle: 'Actualizando estado de acceso en Cloudflare D1',
     });
     try {
       const res = await ApiClient.toggleEstadoUsuarioSistema(u.id, !u.activo);
       if (!res.success) {
-        setLoginFeedback({
-          type: 'error',
-          message: res.error || 'No se pudo cambiar el estado del usuario.',
-        });
+        const msg = res.error || 'No se pudo cambiar el estado del usuario.';
+        setLoginFeedback({ type: 'error', message: msg });
+        showOverlayError('Error al actualizar', msg);
         return;
       }
       await cargarUsuarios();
       if (onAuditEvent) onAuditEvent();
-    } finally {
-      setSavingOverlay((prev) => ({ ...prev, open: false }));
+      showOverlaySuccess(
+        '¡Guardado completado!',
+        `${u.nombres} quedó ${u.activo ? 'suspendido(a)' : 'activo(a)'} en Cloudflare D1.`
+      );
+    } catch (err: any) {
+      showOverlayError('Error de conexión', err?.message || 'No se pudo actualizar el estado.');
     }
   };
 
   const handleEliminarUsuario = async (u: UsuarioSistemaItem) => {
-    if (usuarios.length <= 1 || savingOverlay.open) return;
+    if (usuarios.length <= 1 || (savingOverlay.open && savingOverlay.status === 'loading')) return;
     setSavingOverlay({
       open: true,
+      status: 'loading',
       title: 'Eliminando usuario de D1...',
       subtitle: 'Actualizando padrón de seguridad RBAC',
     });
     try {
       const res = await ApiClient.eliminarUsuarioSistema(u.id);
       if (!res.success) {
-        setLoginFeedback({
-          type: 'error',
-          message: res.error || 'No se pudo eliminar el usuario.',
-        });
+        const msg = res.error || 'No se pudo eliminar el usuario.';
+        setLoginFeedback({ type: 'error', message: msg });
+        showOverlayError('No se pudo eliminar', msg);
         return;
       }
       await cargarUsuarios();
       if (onAuditEvent) onAuditEvent();
-    } finally {
-      setSavingOverlay((prev) => ({ ...prev, open: false }));
+      showOverlaySuccess('¡Guardado completado!', `Usuario ${u.nombres} eliminado de Cloudflare D1.`);
+    } catch (err: any) {
+      showOverlayError('Error de conexión', err?.message || 'No se pudo eliminar el usuario.');
     }
   };
 
@@ -530,15 +548,22 @@ export const UserAuthenticationCard: React.FC<UserAuthenticationCardProps> = ({
 
         <div className="sm:col-span-6 lg:col-span-2">
           <label className="text-[10px] font-bold text-dental-deep-navy uppercase block mb-1">
-            {editUserId ? 'Nuevo PIN (opcional)' : 'PIN / Clave *'}
+            {editUserId
+              ? `Nueva Clave (opcional, mín. ${formRol === 'superadmin' || formRol === 'directora_clinica' ? 8 : 6})`
+              : `Clave Clínica * (mín. ${formRol === 'superadmin' || formRol === 'directora_clinica' ? 8 : 6})`}
           </label>
           <input
             type="password"
+            autoComplete="new-password"
             required={!editUserId}
-            maxLength={16}
+            maxLength={32}
             value={formPin}
             onChange={(e) => setFormPin(e.target.value)}
-            placeholder={editUserId ? 'Conservar actual' : 'Mín. 4 dígitos'}
+            placeholder={
+              editUserId
+                ? 'Vacío = conservar actual'
+                : `Mín. ${formRol === 'superadmin' || formRol === 'directora_clinica' ? 8 : 6} caracteres`
+            }
             className="w-full h-10 px-3 rounded-xl bg-amber-50 border border-amber-300 font-mono text-xs font-black text-dental-deep-navy focus:bg-white focus:border-primary outline-none"
           />
         </div>
@@ -1060,8 +1085,10 @@ export const UserAuthenticationCard: React.FC<UserAuthenticationCardProps> = ({
 
       <ToothLoadingOverlay
         open={savingOverlay.open}
+        status={savingOverlay.status}
         title={savingOverlay.title}
         subtitle={savingOverlay.subtitle}
+        onClose={closeOverlay}
       />
     </section>
   );

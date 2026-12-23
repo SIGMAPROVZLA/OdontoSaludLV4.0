@@ -35,20 +35,19 @@ export const PulsoDetailModal: React.FC<PulsoDetailModalProps> = ({
   if (!kpiType) return null;
 
   const metricas = pulse?.metricas || {
-    citasTotal: sedeId === 'victoria' ? 12 : 6,
-    enEspera: sedeId === 'victoria' ? 3 : 1,
-    ocupacionPorcentaje: sedeId === 'victoria' ? 85 : 50,
-    presupuestosPendientesUsd: 1420,
-    cobradoHoyUsd: 680,
+    citasTotal: 0,
+    enEspera: 0,
+    ocupacionPorcentaje: 0,
+    presupuestosPendientesUsd: 0,
+    cobradoHoyUsd: 0,
   };
 
   const citas = pulse?.citasHoy || [];
   const boxes = pulse?.boxes || [];
 
-  const citasCompletadas = citas.filter((c) => c.estado === 'completada').length || (sedeId === 'victoria' ? 6 : 3);
-  const citasEnSillon = citas.filter((c) => c.estado === 'en_sillon').length || (sedeId === 'victoria' ? 2 : 1);
+  const citasCompletadas = citas.filter((c) => c.estado === 'completada').length;
+  const citasEnSillon = citas.filter((c) => c.estado === 'en_sillon').length;
   const citasEnEspera = metricas.enEspera;
-  const citasPendientes = citas.filter((c) => c.estado === 'pendiente' || !c.estado).length || (sedeId === 'victoria' ? 4 : 2);
 
   const cobradoBs = (metricas.cobradoHoyUsd * tasaBcv).toLocaleString('es-VE', {
     minimumFractionDigits: 2,
@@ -181,51 +180,12 @@ export const PulsoDetailModal: React.FC<PulsoDetailModalProps> = ({
                 </div>
 
                 <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
-                  {(citas.length > 0
-                    ? citas
-                    : [
-                        {
-                          id: 'mock-1',
-                          horaInicio: '08:30',
-                          pacienteNombre: 'Carlos Mendoza',
-                          pacienteCedula: 'V-18.421.902',
-                          doctorNombre: 'Dra. Domínguez',
-                          boxNumero: 1,
-                          motivo: 'Endodoncia Molar #16 (Sesión 2)',
-                          estado: 'en_sillon',
-                        },
-                        {
-                          id: 'mock-2',
-                          horaInicio: '09:15',
-                          pacienteNombre: 'Marcos Ramos',
-                          pacienteCedula: 'V-20.114.850',
-                          doctorNombre: 'Dra. Silva',
-                          boxNumero: 2,
-                          motivo: 'Control de Ortodoncia & Cambio Arcos',
-                          estado: 'pendiente',
-                        },
-                        {
-                          id: 'mock-3',
-                          horaInicio: '10:00',
-                          pacienteNombre: 'Patricia Velásquez',
-                          pacienteCedula: 'V-19.845.221',
-                          doctorNombre: 'Dra. Domínguez',
-                          boxNumero: 1,
-                          motivo: 'Profilaxis Ultrasónica & Resina #24',
-                          estado: 'pendiente',
-                        },
-                        {
-                          id: 'mock-4',
-                          horaInicio: '11:00',
-                          pacienteNombre: 'Elena Torres',
-                          pacienteCedula: 'V-23.771.045',
-                          doctorNombre: 'Dra. Hernández',
-                          boxNumero: 1,
-                          motivo: 'Evaluación Estética y Blanqueamiento',
-                          estado: 'completada',
-                        },
-                      ]
-                  ).map((c: any) => (
+                  {citas.length === 0 ? (
+                    <div className="p-4 rounded-2xl bg-surface-subtle-ice border border-border-subtle text-center text-xs text-secondary">
+                      Sin citas agendadas para hoy en {sedeNombre}.
+                    </div>
+                  ) : (
+                    citas.map((c: any) => (
                     <div
                       key={c.id}
                       className="p-3 rounded-2xl bg-surface-subtle-ice border border-border-subtle flex items-center justify-between gap-3 hover:bg-surface-container transition-colors"
@@ -257,7 +217,8 @@ export const PulsoDetailModal: React.FC<PulsoDetailModalProps> = ({
                         {c.estado === 'en_sillon' ? 'En Sillón' : c.estado === 'completada' ? 'Atendido' : 'En Espera'}
                       </span>
                     </div>
-                  ))}
+                  ))
+                  )}
                 </div>
               </div>
             </div>
@@ -300,29 +261,12 @@ export const PulsoDetailModal: React.FC<PulsoDetailModalProps> = ({
                   Estado en Vivo de Cubículos (Boxes)
                 </span>
                 <div className="space-y-2.5">
-                  {(boxes.length > 0
-                    ? boxes
-                    : [
-                        {
-                          boxNumero: 1,
-                          estado: 'ocupado',
-                          doctorNombre: 'Dra. María Alejandra Domínguez',
-                          pacienteNombre: 'Carlos Mendoza',
-                          procedimiento: 'Endodoncia Molar #16',
-                        },
-                        ...(sedeId === 'victoria'
-                          ? [
-                              {
-                                boxNumero: 2,
-                                estado: 'ocupado',
-                                doctorNombre: 'Dra. Carmen Elena Silva',
-                                pacienteNombre: 'Marcos Ramos',
-                                procedimiento: 'Control Ortodoncia & Ajuste',
-                              },
-                            ]
-                          : []),
-                      ]
-                  ).map((b: any) => (
+                  {boxes.length === 0 ? (
+                    <div className="p-4 rounded-2xl bg-surface-subtle-ice border border-border-subtle text-center text-xs text-secondary">
+                      Sin boxes ocupados en este momento en {sedeNombre}.
+                    </div>
+                  ) : (
+                    boxes.map((b: any) => (
                     <div
                       key={b.boxNumero}
                       className="p-3.5 rounded-2xl bg-surface-subtle-ice border border-border-subtle flex items-center justify-between gap-3"
@@ -352,10 +296,11 @@ export const PulsoDetailModal: React.FC<PulsoDetailModalProps> = ({
                         </div>
                       </div>
                       <span className="text-xs font-bold text-dental-deep-navy">
-                        {b.pacienteNombre || 'Paciente en turno'}
+                        {b.pacienteNombre || (b.estado === 'ocupado' ? 'En atención' : 'Libre')}
                       </span>
                     </div>
-                  ))}
+                  ))
+                  )}
                 </div>
               </div>
             </div>
@@ -397,37 +342,9 @@ export const PulsoDetailModal: React.FC<PulsoDetailModalProps> = ({
                 </button>
               </div>
 
-              {/* Casos clínicos de presupuestos representativos */}
-              <div>
-                <span className="text-xs font-black uppercase tracking-wider text-dental-deep-navy block mb-2">
-                  Planes de Tratamiento con Presupuesto Activo
-                </span>
-                <div className="space-y-2">
-                  {[
-                    { paciente: 'Elena Mendoza', plan: 'Rehabilitación Superior (Coronas Zirconio)', montoUsd: 480, estado: 'En Evaluación' },
-                    { paciente: 'Roberto Gómez', plan: 'Endodoncia Molar + Perno de Fibra + Corona', montoUsd: 320, estado: 'Aprobado 50%' },
-                    { paciente: 'Valeria Padrón', plan: 'Tratamiento Integral Periodontal & Profilaxis', montoUsd: 220, estado: 'Por Aprobar' },
-                    { paciente: 'Andrés Gil', plan: 'Ortodoncia Convencional (Inicial & Arcos)', montoUsd: 400, estado: 'Plan Abierto' },
-                  ].map((p, idx) => (
-                    <div
-                      key={idx}
-                      className="p-3 rounded-2xl bg-surface-subtle-ice border border-border-subtle flex items-center justify-between gap-3"
-                    >
-                      <div>
-                        <p className="font-bold text-xs text-dental-deep-navy">{p.paciente}</p>
-                        <p className="text-[11px] text-secondary">{p.plan}</p>
-                      </div>
-                      <div className="text-right">
-                        <span className="font-display font-black text-xs text-dental-deep-navy block">
-                          ${p.montoUsd} USD
-                        </span>
-                        <span className="text-[10px] text-amber-700 font-bold block">
-                          {p.estado}
-                        </span>
-                      </div>
-                    </div>
-                  ))}
-                </div>
+              {/* Información de presupuestos reales */}
+              <div className="p-3.5 rounded-2xl bg-surface-subtle-ice border border-border-subtle text-xs text-secondary">
+                Para ver el detalle individual de presupuestos pendientes o registrar un abono, presiona <strong>Gestionar en Cobros</strong>.
               </div>
             </div>
           )}
@@ -457,73 +374,13 @@ export const PulsoDetailModal: React.FC<PulsoDetailModalProps> = ({
                   </div>
 
                   <div className="px-3.5 py-1.5 rounded-xl bg-white border border-emerald-200 text-xs font-bold text-emerald-900 self-start sm:self-auto shadow-2xs">
-                    Meta Diaria: 85% Alcanzada
+                    Registros en vivo D1
                   </div>
                 </div>
               </div>
 
-              {/* Desglose por Método de Pago */}
-              <div>
-                <span className="text-xs font-black uppercase tracking-wider text-dental-deep-navy block mb-2">
-                  Desglose de Ingresos por Medio de Pago
-                </span>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <div className="p-3 rounded-2xl bg-surface-subtle-ice border border-border-subtle flex items-center justify-between">
-                    <div className="flex items-center gap-2.5">
-                      <div className="w-8 h-8 rounded-lg bg-emerald-100 text-emerald-800 flex items-center justify-center font-bold text-xs">
-                        $
-                      </div>
-                      <div>
-                        <span className="text-xs font-bold text-dental-deep-navy block">Efectivo USD</span>
-                        <span className="text-[10px] text-secondary">Caja de seguridad</span>
-                      </div>
-                    </div>
-                    <span className="font-display font-black text-xs text-dental-deep-navy">$320.00 USD</span>
-                  </div>
-
-                  <div className="p-3 rounded-2xl bg-surface-subtle-ice border border-border-subtle flex items-center justify-between">
-                    <div className="flex items-center gap-2.5">
-                      <div className="w-8 h-8 rounded-lg bg-indigo-100 text-indigo-800 flex items-center justify-center font-bold text-xs">
-                        Z
-                      </div>
-                      <div>
-                        <span className="text-xs font-bold text-dental-deep-navy block">Zelle / Transferencia USD</span>
-                        <span className="text-[10px] text-secondary">Cuenta digital</span>
-                      </div>
-                    </div>
-                    <span className="font-display font-black text-xs text-dental-deep-navy">$180.00 USD</span>
-                  </div>
-
-                  <div className="p-3 rounded-2xl bg-surface-subtle-ice border border-border-subtle flex items-center justify-between">
-                    <div className="flex items-center gap-2.5">
-                      <div className="w-8 h-8 rounded-lg bg-sky-100 text-sky-800 flex items-center justify-center font-bold text-xs">
-                        PM
-                      </div>
-                      <div>
-                        <span className="text-xs font-bold text-dental-deep-navy block">Pago Móvil (Bs.)</span>
-                        <span className="text-[10px] text-secondary">Verificación instantánea</span>
-                      </div>
-                    </div>
-                    <span className="font-display font-black text-xs text-dental-deep-navy">
-                      $110.00 USD <span className="text-[10px] text-secondary block font-normal">(Bs. {(110 * tasaBcv).toFixed(2)})</span>
-                    </span>
-                  </div>
-
-                  <div className="p-3 rounded-2xl bg-surface-subtle-ice border border-border-subtle flex items-center justify-between">
-                    <div className="flex items-center gap-2.5">
-                      <div className="w-8 h-8 rounded-lg bg-amber-100 text-amber-800 flex items-center justify-center font-bold text-xs">
-                        POS
-                      </div>
-                      <div>
-                        <span className="text-xs font-bold text-dental-deep-navy block">Punto de Venta / Débito</span>
-                        <span className="text-[10px] text-secondary">Lote bancario</span>
-                      </div>
-                    </div>
-                    <span className="font-display font-black text-xs text-dental-deep-navy">
-                      $70.00 USD <span className="text-[10px] text-secondary block font-normal">(Bs. {(70 * tasaBcv).toFixed(2)})</span>
-                    </span>
-                  </div>
-                </div>
+              <div className="p-3.5 rounded-2xl bg-surface-subtle-ice border border-border-subtle text-xs text-secondary">
+                Para ver el desglose exacto por método de pago (Efectivo USD, Pago Móvil, Punto de Venta, Transferencia, Binance) y generar arqueos o recibos, abre el <strong>Módulo de Cobros</strong>.
               </div>
             </div>
           )}

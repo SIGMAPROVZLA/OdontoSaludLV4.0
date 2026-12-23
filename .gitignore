@@ -31,6 +31,8 @@ dist-ssr
 # Environment variables
 .env
 .env.production
+.backup.env
+*.enc
 
 # Scratch & temporary downloads
 scratch/

@@ -49,6 +49,14 @@
     transition: background-color 0.25s ease, color 0.25s ease;
   }
 
+  select:not([multiple]):not([size]) {
+    padding-top: 0.5rem;
+    padding-bottom: 0.5rem;
+    line-height: 1.25rem;
+    vertical-align: middle;
+    align-content: center;
+  }
+
   .pb-safe {
     padding-bottom: env(safe-area-inset-bottom, 0px);
   }

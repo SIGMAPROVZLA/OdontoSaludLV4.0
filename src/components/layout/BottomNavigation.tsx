@@ -22,7 +22,7 @@ interface BottomNavigationProps {
 export const BottomNavigation: React.FC<BottomNavigationProps> = ({
   activeTab,
   onTabChange,
-  pendingCount = 4,
+  pendingCount = 0,
   permisosModulos,
 }) => {
   const tabs = [

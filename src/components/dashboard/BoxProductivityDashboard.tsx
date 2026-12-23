@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { SedeId } from '../../types/clinical';
 import { useSede } from '../../context/SedeContext';
+import { getAuthToken } from '../../utils/userSession';
 
 interface BoxProductivityItem {
   boxNumero: number;
@@ -36,7 +37,12 @@ export const BoxProductivityDashboard: React.FC<BoxProductivityDashboardProps> =
   const cargarDatos = async (sedeActual: SedeId) => {
     setIsLoading(true);
     try {
-      const res = await fetch(`/api/analytics/box-productivity?sede=${sedeActual}&periodo=${periodo}`);
+      const token = getAuthToken();
+      const headers: Record<string, string> = { 'x-sede-id': sedeActual };
+      if (token) headers['Authorization'] = `Bearer ${token}`;
+      const res = await fetch(`/api/analytics/box-productivity?sede=${sedeActual}&periodo=${periodo}`, {
+        headers,
+      });
       if (res.ok) {
         const json: any = await res.json();
         if (json.success) {
@@ -48,7 +54,7 @@ export const BoxProductivityDashboard: React.FC<BoxProductivityDashboardProps> =
         }
       }
     } catch (err) {
-      console.warn('Fallback a datos calculados locales para productividad de box:', err);
+      console.warn('No se pudo cargar productividad real de boxes:', err);
     } finally {
       setIsLoading(false);
     }
@@ -58,53 +64,9 @@ export const BoxProductivityDashboard: React.FC<BoxProductivityDashboardProps> =
     cargarDatos(sede);
   }, [sede, periodo]);
 
-  const boxes = data?.boxes || (sede === 'tovar'
-    ? [
-        {
-          boxNumero: 1,
-          nombre: 'Box 01 (Atención Integral)',
-          especialidad: 'Odontología General, Prótesis & Operatoria',
-          doctorAsignado: 'Dra. María Alejandra Domínguez',
-          ocupacionPorcentaje: 78,
-          horasOcupadas: 34,
-          horasDisponibles: 44,
-          facturacionTotalUsd: 1280.0,
-          ingresoPorHoraUsd: 37.65,
-          procedimientosAtendidos: 24,
-          estado: 'operativo',
-        },
-      ]
-    : [
-        {
-          boxNumero: 1,
-          nombre: 'Box 01 (Principal / Rx)',
-          especialidad: 'Operatoria, Diagnóstico & Radiología RVG',
-          doctorAsignado: 'Dra. María Alejandra Domínguez',
-          ocupacionPorcentaje: 82,
-          horasOcupadas: 36,
-          horasDisponibles: 44,
-          facturacionTotalUsd: 1850.0,
-          ingresoPorHoraUsd: 51.38,
-          procedimientosAtendidos: 38,
-          estado: 'operativo',
-        },
-        {
-          boxNumero: 2,
-          nombre: 'Box 02 (Ortodoncia & Integral)',
-          especialidad: 'Ortodoncia, Prótesis & Estética',
-          doctorAsignado: 'Dra. Carmen Elena Silva',
-          ocupacionPorcentaje: 76,
-          horasOcupadas: 33,
-          horasDisponibles: 44,
-          facturacionTotalUsd: 1420.0,
-          ingresoPorHoraUsd: 43.03,
-          procedimientosAtendidos: 35,
-          estado: 'operativo',
-        },
-      ]);
-
-  const ocupacionPromedio = data?.ocupacionPromedio ?? 71;
-  const facturacionTotal = data?.facturacionTotalUsd ?? boxes.reduce((acc, b) => acc + b.facturacionTotalUsd, 0);
+  const boxes = data?.boxes || [];
+  const ocupacionPromedio = data?.ocupacionPromedio ?? 0;
+  const facturacionTotal = data?.facturacionTotalUsd ?? 0;
 
   return (
     <section className="bg-surface-clean-white rounded-3xl p-4 sm:p-5 shadow-soft-elevated border border-border-subtle relative overflow-hidden flex flex-col gap-4">

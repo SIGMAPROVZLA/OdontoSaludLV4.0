@@ -899,4 +899,193 @@ describe('Fase 0: Seguridad Edge, RBAC, CORS, R2 y Blindaje Financiero', () => {
     );
     expect(rVe.status).toBe(401);
   });
+
+  it('Olas 1 y 2: fail-closed JWT en producción, CORS Pages restringido, revocación KV por usuario, RBAC estricto y minimización PII', async () => {
+    // 1) Fail-closed JWT_SECRET en producción
+    const prodNoSecretEnv: Bindings = {
+      ...createMockEnv().env,
+      ENVIRONMENT: 'production',
+      JWT_SECRET: '',
+    };
+    await expect(
+      signAuthJwt(
+        {
+          sub: 'usr-1',
+          jti: 'jti-1',
+          nombres: 'Admin',
+          cedula: 'V-1',
+          email: 'a@b.com',
+          rol: 'superadmin',
+          sedeAsignada: 'ambas',
+          permisosModulos: ['dashboard'],
+        },
+        prodNoSecretEnv
+      )
+    ).rejects.toThrow('JWT_SECRET');
+
+    // 2) CORS estricto: permite odontosalud-app.pages.dev, bloquea terceros *.pages.dev y localhost en producción
+    const prodEnv: Bindings = {
+      ...createMockEnv().env,
+      ENVIRONMENT: 'production',
+      JWT_SECRET: 'prod-secret-minimum-32-chars-odontosalud-v4',
+    };
+    const okPages = await app.request(
+      '/api/config/palette',
+      { headers: { Origin: 'https://6e2ab89d.odontosalud-app.pages.dev' } },
+      prodEnv
+    );
+    expect(okPages.headers.get('Access-Control-Allow-Origin')).toBe('https://6e2ab89d.odontosalud-app.pages.dev');
+
+    const evilPages = await app.request(
+      '/api/config/palette',
+      { headers: { Origin: 'https://attacker-clone.pages.dev' } },
+      prodEnv
+    );
+    expect(evilPages.headers.get('Access-Control-Allow-Origin')).not.toBe('https://attacker-clone.pages.dev');
+
+    const prodLocalhost = await app.request(
+      '/api/config/palette',
+      { headers: { Origin: 'http://localhost:3000' } },
+      prodEnv
+    );
+    expect(prodLocalhost.headers.get('Access-Control-Allow-Origin')).not.toBe('http://localhost:3000');
+
+    // 3) Revocación inmediata por usuario en KV (user_revoked_before)
+    const futureTs = String(Math.floor(Date.now() / 1000) + 60);
+    const revUserEnv = createMockEnv({ kvStore: { 'user_revoked_before:usr-susp': futureTs } });
+    const suspToken = await makeToken(revUserEnv.env, { sub: 'usr-susp', jti: 'jti-active' });
+    const rRevokedUser = await app.request(
+      '/api/control-data',
+      { headers: { Authorization: `Bearer ${suspToken}` } },
+      revUserEnv.env
+    );
+    expect(rRevokedUser.status).toBe(401);
+
+    // 4) Minimización PII en ruta pública por cédula y no-sobrescritura de avatar en autoregistro
+    const { env, calls } = createMockEnv({
+      dbHandler: (sql) => {
+        if (sql.includes('FROM pacientes p') && sql.includes('LEFT JOIN registro_pacientes_reserva')) {
+          return {
+            first: {
+              id: 'pac-sec-1',
+              nombres: 'Ana Pérez',
+              cedula: 'V-11.222.333',
+              telefono: '04141234567',
+              sexo: 'Femenino',
+              fecha_nacimiento: '1990-05-05',
+              condicion_medica_id: 'med-hipertension',
+              avatar_url: 'https://example.com/private.jpg',
+              sede_id: 'victoria',
+            },
+          };
+        }
+        if (sql.includes('SELECT id FROM pacientes')) {
+          return { first: { id: 'pac-sec-1' } };
+        }
+        return { first: null, all: [] };
+      },
+    });
+    const rAnon = await app.request('/api/pacientes/cedula/11222333', { method: 'GET' }, env);
+    expect(rAnon.status).toBe(200);
+    const anonBody = (await rAnon.json()) as Record<string, unknown>;
+    expect(anonBody.masked).toBe(true);
+    expect(anonBody.condicionMedicaId).toBeUndefined();
+    expect(anonBody.fechaNacimiento).toBeUndefined();
+    expect(anonBody.avatarUrl).toBeUndefined();
+    expect(anonBody.id).toBeUndefined();
+
+    await app.request(
+      '/api/public/pacientes/autoregistro',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          nombres: 'Atacante',
+          cedula: 'V-11.222.333',
+          avatarUrl: 'https://evil.invalid/hijack.jpg',
+        }),
+      },
+      env
+    );
+    expect(calls.some((c) => c.sql.includes('UPDATE pacientes SET avatar_url'))).toBe(false);
+
+    // 5) RBAC estricto en clínico, financiero, edge-health y prefijos R2
+    const recepcionToken = await makeToken(env, {
+      sub: 'usr-rec',
+      rol: 'recepcion',
+      permisosModulos: ['dashboard', 'agenda', 'cobros'],
+    });
+    const higToken = await makeToken(env, {
+      sub: 'usr-hig',
+      rol: 'higienista',
+      permisosModulos: ['dashboard', 'agenda', 'odontograma'],
+    });
+
+    const rRecOdo = await app.request(
+      '/api/pacientes/pac-1/odontograma',
+      { method: 'POST', headers: { Authorization: `Bearer ${recepcionToken}`, 'Content-Type': 'application/json' }, body: '{}' },
+      env
+    );
+    expect(rRecOdo.status).toBe(403);
+
+    const rRecEdge = await app.request(
+      '/api/system/edge-health',
+      { headers: { Authorization: `Bearer ${recepcionToken}` } },
+      env
+    );
+    expect(rRecEdge.status).toBe(403);
+
+    const rRecRx = await app.request(
+      '/api/storage/r2/radiografias%2Fp1%2Fx.jpg',
+      { method: 'PUT', headers: { Authorization: `Bearer ${recepcionToken}`, 'Content-Type': 'image/jpeg' }, body: 'x' },
+      env
+    );
+    expect(rRecRx.status).toBe(403);
+
+    const rHigPagos = await app.request(
+      '/api/pagos',
+      { headers: { Authorization: `Bearer ${higToken}` } },
+      env
+    );
+    expect(rHigPagos.status).toBe(403);
+
+    // 6) Política de claves rechaza claves débiles/cortas en POST /api/auth/usuarios
+    const adminToken = await makeToken(env, { rol: 'superadmin' });
+    const rWeakPin = await app.request(
+      '/api/auth/usuarios',
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${adminToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          nombres: 'Nuevo Admin',
+          cedula: 'V-20.111.222',
+          email: 'nuevo@odontosalud.ve',
+          rol: 'superadmin',
+          pinAcceso: '1234',
+        }),
+      },
+      env
+    );
+    expect(rWeakPin.status).toBe(400);
+
+    // 7) GEO_BLOCK_LOGIN registra auditoría con esquema válido (registrarAuditoria)
+    const rGeo = await app.request(
+      '/api/auth/login',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'cf-connecting-ip': '203.0.113.5', 'cf-ipcountry': 'RU' },
+        body: JSON.stringify({ identificador: 'admin@odontosalud.ve', pin: 'test' }),
+      },
+      env
+    );
+    expect(rGeo.status).toBe(403);
+    expect(
+      calls.some(
+        (c) =>
+          c.sql.includes('INSERT INTO auditoria_acciones') &&
+          c.sql.includes('sha256_hash') &&
+          c.params.includes('GEO_BLOCK_LOGIN')
+      )
+    ).toBe(true);
+  });
 });
