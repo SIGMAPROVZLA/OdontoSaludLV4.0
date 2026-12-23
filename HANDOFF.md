@@ -36,6 +36,7 @@
 
 ## 2. Exacto Paso 1 Para el Próximo Turno
 1. Ejecutar `git status -sb` y `git pull --rebase origin main`.
-2. **Acciones operativas recomendadas:** rotar las claves de los 7 usuarios activos en producción desde **Admin** (mín. 8 caracteres para Admin/Directora y 6+ para otros roles), revisar si se mantiene o desactiva `usr-7`, y verificar en `https://app.odontosaludlv.com` el escaneo OCR con la nueva `Content-Security-Policy`.
-3. **Nota local:** El registro de prueba `PRE-DEMO-ABONO` (`pac-demo-deudor`) existe **solo en D1 local** (no en producción) y puede eliminarse cuando ya no se necesite para pruebas.
-4. **Fase 3 (Facturación Legal SENIAT):** en espera de documentación oficial de la Imprenta Digital.
+2. **Próxima mejora solicitada (Vista Cobros):** Agregar una **ventana flotante con el resumen de Cierre Total y Cierre Parcial** que incluya botones para **Compartir** y **Descargar en formato imagen (PNG de alta calidad)**, reutilizando la arquitectura de `src/utils/receiptImageGenerator.ts`.
+3. **Acciones operativas recomendadas:** rotar las claves de los 7 usuarios activos en producción desde **Admin** (mín. 8 caracteres para Admin/Directora y 6+ para otros roles), revisar si se mantiene o desactiva `usr-7`, y verificar en `https://app.odontosaludlv.com` el escaneo OCR con la nueva `Content-Security-Policy`.
+4. **Nota local:** El registro de prueba `PRE-DEMO-ABONO` (`pac-demo-deudor`) existe **solo en D1 local** (no en producción) y puede eliminarse cuando ya no se necesite para pruebas.
+5. **Fase 3 (Facturación Legal SENIAT):** en espera de documentación oficial de la Imprenta Digital.
