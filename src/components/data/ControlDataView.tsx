@@ -657,27 +657,10 @@ export const ControlDataView: React.FC = () => {
     }
   });
 
-  const [pacientes, setPacientes] = useState<PacienteItem[]>(() => {
-    try {
-      const saved = localStorage.getItem('odontosalud_data_pacientes');
-      const list: PacienteItem[] = saved ? JSON.parse(saved) : INITIAL_PACIENTES;
-      return list.map((p) => ({
-        ...p,
-        fechaNacimiento: normalizarFechaInput(p.fechaNacimiento),
-      }));
-    } catch {
-      return INITIAL_PACIENTES;
-    }
-  });
+  // Pacientes y Citas cargan exclusivamente desde D1 (sin resucitar caché obsoleta de localStorage)
+  const [pacientes, setPacientes] = useState<PacienteItem[]>([]);
 
-  const [citas, setCitas] = useState<Cita[]>(() => {
-    try {
-      const saved = localStorage.getItem('odontosalud_data_citas');
-      return saved ? JSON.parse(saved) : INITIAL_CITAS;
-    } catch {
-      return INITIAL_CITAS;
-    }
-  });
+  const [citas, setCitas] = useState<Cita[]>([]);
 
   const [condicionesMedicas, setCondicionesMedicas] = useState<CondicionMedicaItem[]>(() => {
     try {

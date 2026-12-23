@@ -190,6 +190,35 @@ export const AppContent: React.FC = () => {
     };
   }, []);
 
+  // Auto-logout por inactividad (25 min) para proteger PCs compartidas de recepción y box
+  useEffect(() => {
+    if (!authUser) return;
+    const IDLE_LIMIT_MS = 25 * 60 * 1000;
+    let timerId = window.setTimeout(() => {
+      void ApiClient.logout().catch(() => {});
+      clearAuthSession();
+      setAuthUser(null);
+      window.location.hash = 'login';
+    }, IDLE_LIMIT_MS);
+
+    const resetIdleTimer = () => {
+      window.clearTimeout(timerId);
+      timerId = window.setTimeout(() => {
+        void ApiClient.logout().catch(() => {});
+        clearAuthSession();
+        setAuthUser(null);
+        window.location.hash = 'login';
+      }, IDLE_LIMIT_MS);
+    };
+
+    const events: (keyof WindowEventMap)[] = ['pointerdown', 'keydown', 'touchstart', 'scroll'];
+    events.forEach((ev) => window.addEventListener(ev, resetIdleTimer, { passive: true }));
+    return () => {
+      window.clearTimeout(timerId);
+      events.forEach((ev) => window.removeEventListener(ev, resetIdleTimer));
+    };
+  }, [authUser]);
+
   useEffect(() => {
     if (authUser && isAppHost()) {
       prefetchClinicalModules();

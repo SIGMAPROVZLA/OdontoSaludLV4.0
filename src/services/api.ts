@@ -766,6 +766,19 @@ export class ApiClient {
     }
   }
 
+  static async getPagosPorPresupuesto(presupuestoId: string): Promise<PagoItem[]> {
+    try {
+      const res = await fetch(`${API_BASE_URL}/presupuestos/${encodeURIComponent(presupuestoId)}/pagos`, {
+        headers: this.getHeaders(undefined, false),
+      });
+      if (!res.ok) return [];
+      const data = (await res.json()) as { pagos?: PagoItem[] };
+      return Array.isArray(data?.pagos) ? data.pagos : [];
+    } catch {
+      return [];
+    }
+  }
+
   static async getCierresDiarios(sedeId?: string): Promise<CierreDiarioItem[]> {
     try {
       const url = sedeId ? `${API_BASE_URL}/cierres-diarios?sedeId=${sedeId}` : `${API_BASE_URL}/cierres-diarios`;

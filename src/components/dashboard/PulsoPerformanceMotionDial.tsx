@@ -3,6 +3,7 @@ import { useOdontologos } from '../../hooks/useOdontologos';
 import { useSede } from '../../context/SedeContext';
 import { ApiClient } from '../../services/api';
 import { Cita, PagoItem } from '../../types/clinical';
+import { getActiveSessionUser } from '../../utils/userSession';
 
 interface OdontologaRankingItem {
   id: string;
@@ -49,11 +50,19 @@ export const PulsoPerformanceMotionDial: React.FC<PulsoPerformanceMotionDialProp
   const { odontologos: staffOdontologos } = useOdontologos();
   const [pagosReales, setPagosReales] = useState<PagoItem[]>([]);
   const [citasReales, setCitasReales] = useState<Cita[]>([]);
+  const activeUser = getActiveSessionUser();
+  const canViewBilling = Boolean(
+    activeUser &&
+      (activeUser.rol === 'superadmin' ||
+        activeUser.rol === 'directora_clinica' ||
+        activeUser.rol === 'recepcion' ||
+        activeUser.permisosModulos?.includes('cobros'))
+  );
 
   useEffect(() => {
     let active = true;
     Promise.all([
-      ApiClient.getPagos('ambas', 500).catch(() => []),
+      canViewBilling ? ApiClient.getPagos('ambas', 500).catch(() => []) : Promise.resolve([]),
       ApiClient.getCitas('ambas', 'all').catch(() => []),
     ]).then(([pagos, citas]) => {
       if (!active) return;
@@ -63,7 +72,7 @@ export const PulsoPerformanceMotionDial: React.FC<PulsoPerformanceMotionDialProp
     return () => {
       active = false;
     };
-  }, []);
+  }, [canViewBilling]);
 
   // Ranking 100% real calculado desde pagos y citas registradas en D1
   const rankingOdontologos: OdontologaRankingItem[] = useMemo(() => {
@@ -143,7 +152,7 @@ export const PulsoPerformanceMotionDial: React.FC<PulsoPerformanceMotionDialProp
               Ranking de Pacientes por Odontólogo
             </h3>
             <span className="text-[10px] text-secondary font-medium block truncate">
-              Datos reales en D1 • {rankingOdontologos.length} Odontólogas en Ranking
+              {canViewBilling ? 'Datos reales en D1' : 'Vista Clínica (sin montos)'} • {rankingOdontologos.length} Odontólogas en Ranking
             </span>
           </div>
         </div>

@@ -1480,6 +1480,31 @@ export const BillingView: React.FC = () => {
     );
   }, [carruselTab, itemsBoxHoy, reservasCitasPorConciliar, itemsSaldosPendientes, busquedaRapidaCobro]);
 
+  // Historial completo de pagos por cada presupuesto deudor (sin tope global de 300 pagos)
+  const [pagosPorDeudor, setPagosPorDeudor] = useState<Record<string, PagoItem[]>>({});
+  const idsDeudoresKey = itemsSaldosPendientes.map((d: any) => d.id).join('|');
+  useEffect(() => {
+    if (!idsDeudoresKey) {
+      setPagosPorDeudor({});
+      return;
+    }
+    let active = true;
+    const ids = idsDeudoresKey.split('|').filter(Boolean);
+    Promise.all(
+      ids.map(async (id) => [id, await ApiClient.getPagosPorPresupuesto(id)] as const)
+    ).then((entries) => {
+      if (!active) return;
+      const map: Record<string, PagoItem[]> = {};
+      entries.forEach(([id, list]) => {
+        if (list.length > 0) map[id] = list;
+      });
+      setPagosPorDeudor(map);
+    });
+    return () => {
+      active = false;
+    };
+  }, [idsDeudoresKey, pagosRealizados.length]);
+
   // Filtrado de tratamientos para honorarios
   const tratamientosFiltrados = tratamientosHonorarios.filter((t) => {
     if (selectedDoctorId !== 'todos' && t.odontologoId !== selectedDoctorId) return false;
@@ -3295,13 +3320,14 @@ export const BillingView: React.FC = () => {
                     );
                     const saldoBs = saldoUsd * tasaBcv;
 
-                    const historialPagos = pagosRealizados
-                      .filter((pg) => pg.presupuestoId === deudor.id)
-                      .sort((a, b) => {
-                        const ta = new Date((a.selladoUtc || a.fechaPago || '').replace(' ', 'T')).getTime() || 0;
-                        const tb = new Date((b.selladoUtc || b.fechaPago || '').replace(' ', 'T')).getTime() || 0;
-                        return tb - ta;
-                      });
+                    const historialPagos = [
+                      ...(pagosPorDeudor[deudor.id] ||
+                        pagosRealizados.filter((pg) => pg.presupuestoId === deudor.id)),
+                    ].sort((a, b) => {
+                      const ta = new Date((a.selladoUtc || a.fechaPago || '').replace(' ', 'T')).getTime() || 0;
+                      const tb = new Date((b.selladoUtc || b.fechaPago || '').replace(' ', 'T')).getTime() || 0;
+                      return tb - ta;
+                    });
 
                     const formatFechaHoraCaracas = (raw?: string) => {
                       if (!raw) return 'Sin fecha';

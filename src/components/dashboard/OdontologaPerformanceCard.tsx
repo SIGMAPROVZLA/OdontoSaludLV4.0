@@ -4,6 +4,7 @@ import { DeterministicIdenticon } from '../../utils/identicon';
 import { useOdontologos } from '../../hooks/useOdontologos';
 import { ApiClient } from '../../services/api';
 import { getFechaHoyVenezuelaIso } from '../../utils/dateNormalization';
+import { getActiveSessionUser } from '../../utils/userSession';
 
 export type FiltroSedeRendimiento = 'todas' | 'victoria' | 'tovar';
 export type FiltroPeriodoRendimiento = 'dia' | 'semana' | 'mes';
@@ -87,11 +88,19 @@ export const OdontologaPerformanceCard: React.FC<OdontologaPerformanceCardProps>
   const [pagosReales, setPagosReales] = useState<PagoItem[]>([]);
   const [citasReales, setCitasReales] = useState<Cita[]>([]);
   const [tratamientosReales, setTratamientosReales] = useState<TratamientoRealizadoItem[]>([]);
+  const activeUser = getActiveSessionUser();
+  const canViewBilling = Boolean(
+    activeUser &&
+      (activeUser.rol === 'superadmin' ||
+        activeUser.rol === 'directora_clinica' ||
+        activeUser.rol === 'recepcion' ||
+        activeUser.permisosModulos?.includes('cobros'))
+  );
 
   useEffect(() => {
     let active = true;
     Promise.all([
-      ApiClient.getPagos('ambas', 500).catch(() => []),
+      canViewBilling ? ApiClient.getPagos('ambas', 500).catch(() => []) : Promise.resolve([]),
       ApiClient.getCitas('ambas', 'all').catch(() => []),
       ApiClient.getTratamientosRealizados({ sedeId: 'ambas' }).catch(() => ({ success: false, total: 0, tratamientos: [] })),
     ]).then(([pagos, citas, trats]) => {
@@ -103,7 +112,7 @@ export const OdontologaPerformanceCard: React.FC<OdontologaPerformanceCardProps>
     return () => {
       active = false;
     };
-  }, []);
+  }, [canViewBilling]);
 
   const listaOdontologas: OdontologaRendimientoBase[] = useMemo(() => {
     return staffOdontologos.map((doc) => {

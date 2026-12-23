@@ -1820,6 +1820,52 @@ app.get('/api/presupuestos', async (c) => {
   return c.json(mapped);
 });
 
+app.get('/api/presupuestos/:id/pagos', async (c) => {
+  const denied = requireBillingAccess(c);
+  if (denied) return denied;
+  const db = c.env.DB;
+  await ensureControlDataTables(db);
+  const presupuestoId = c.req.param('id');
+  const res: any = await db
+    .prepare(
+      `SELECT
+        pg.id,
+        pg.presupuesto_id,
+        pg.monto_usd,
+        pg.monto_bs,
+        pg.tasa_bcv,
+        pg.metodo,
+        pg.referencia,
+        pg.tipo_pago,
+        pg.sha256_hash,
+        pg.sellado_utc,
+        pg.estado,
+        pg.fecha_pago
+       FROM pagos pg
+       WHERE pg.presupuesto_id = ?
+       ORDER BY COALESCE(pg.sellado_utc, pg.fecha_pago) DESC`
+    )
+    .bind(presupuestoId)
+    .all();
+
+  const items = (res?.results || []).map((r: any) => ({
+    id: r.id,
+    presupuestoId: r.presupuesto_id,
+    montoUsd: Number(r.monto_usd || 0),
+    montoBs: Number(r.monto_bs || 0),
+    tasaBcv: Number(r.tasa_bcv || 0),
+    metodo: r.metodo,
+    referencia: r.referencia || '',
+    tipoPago: r.tipo_pago || 'abono',
+    sha256Hash: r.sha256_hash || undefined,
+    selladoUtc: r.sellado_utc || r.fecha_pago,
+    estado: r.estado || 'confirmado',
+    fechaPago: r.fecha_pago,
+  }));
+
+  return c.json({ success: true, presupuestoId, total: items.length, pagos: items });
+});
+
 app.get('/api/presupuestos/resumen', async (c) => {
   const denied = requireBillingAccess(c);
   if (denied) return denied;
