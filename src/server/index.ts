@@ -7255,7 +7255,15 @@ async function logVictoriaChannelEvent(
         requiereHumano ? 1 : 0
       )
       .run();
-  } catch {}
+  } catch (err) {
+    console.error(
+      JSON.stringify({
+        event: 'victoria_log_failed',
+        canal,
+        error: err instanceof Error ? err.message : String(err),
+      })
+    );
+  }
 }
 
 // =========================================================================
@@ -7279,44 +7287,54 @@ app.post('/api/webhooks/telegram', async (c) => {
   }
 
   const processTask = (async () => {
-    const vCfg = await getVictoriaRuntimeConfig(c.env.CACHE);
-    if (!vCfg.enabled || !vCfg.telegramEnabled) return;
+    try {
+      const vCfg = await getVictoriaRuntimeConfig(c.env.CACHE);
+      if (!vCfg.enabled || !vCfg.telegramEnabled) return;
 
-    const claimed = await claimTelegramUpdateId(c.env.CACHE, updateId);
-    if (!claimed) return;
+      const claimed = await claimTelegramUpdateId(c.env.CACHE, updateId, c.env.DB);
+      if (!claimed) return;
 
-    if (!isTelegramChatAllowed(chatId, c.env.TELEGRAM_ALLOWED_CHAT_IDS)) {
-      await sendTelegramMessage(
-        c.env.TELEGRAM_BOT_TOKEN,
-        chatId,
-        '🔒 Acceso restringido al equipo autorizado de OdontoSalud.'
+      if (!isTelegramChatAllowed(chatId, c.env.TELEGRAM_ALLOWED_CHAT_IDS)) {
+        await sendTelegramMessage(
+          c.env.TELEGRAM_BOT_TOKEN,
+          chatId,
+          '🔒 Acceso restringido al equipo autorizado de OdontoSalud.'
+        );
+        return;
+      }
+
+      const hoyVe = getFechaHoyVenezuelaIso();
+      const clinicContext = await loadVictoriaClinicContextFromD1(c.env, 'victoria');
+      const replyHtml = await handleTelegramCommand({
+        env: c.env,
+        text,
+        hoyVeIso: hoyVe,
+        clinicContext,
+        loadReport: async (periodo) => {
+          const res = await computeClinicReportFromD1(c.env, { sedeRaw: 'ambas', periodoRaw: periodo });
+          return res.report;
+        },
+      });
+
+      await sendTelegramMessage(c.env.TELEGRAM_BOT_TOKEN, chatId, replyHtml);
+      await logVictoriaChannelEvent(
+        c.env.DB,
+        'telegram',
+        'ambas',
+        text.startsWith('/') ? text.split(/\s+/)[0] : 'consulta_admin',
+        'telegram_bot',
+        'victoria-telegram',
+        false
       );
-      return;
+    } catch (err) {
+      console.error(
+        JSON.stringify({
+          event: 'tg_webhook_error',
+          updateId,
+          error: err instanceof Error ? err.message : String(err),
+        })
+      );
     }
-
-    const hoyVe = getFechaHoyVenezuelaIso();
-    const clinicContext = await loadVictoriaClinicContextFromD1(c.env, 'victoria');
-    const replyHtml = await handleTelegramCommand({
-      env: c.env,
-      text,
-      hoyVeIso: hoyVe,
-      clinicContext,
-      loadReport: async (periodo) => {
-        const res = await computeClinicReportFromD1(c.env, { sedeRaw: 'ambas', periodoRaw: periodo });
-        return res.report;
-      },
-    });
-
-    await sendTelegramMessage(c.env.TELEGRAM_BOT_TOKEN, chatId, replyHtml);
-    await logVictoriaChannelEvent(
-      c.env.DB,
-      'telegram',
-      'ambas',
-      text.startsWith('/') ? text.split(/\s+/)[0] : 'consulta_admin',
-      'telegram_bot',
-      'victoria-telegram',
-      false
-    );
   })();
 
   try {

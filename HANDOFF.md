@@ -1,42 +1,45 @@
 # HANDOFF — OdontoSaludLV 4.0
 
-- **Fecha de cierre:** 2026-12-23
-- **Equipo de origen:** `RYZEN7`
-- **Rama activa:** `main` (sincronizada con `origin/main` en `https://github.com/SIGMAPROVZLA/OdontoSaludLV4.0.git`, último commit de código `b6b9e20`)
+- **Fecha de cierre:** 2026-12-26
+- **Equipo de origen:** Remote Linux Devbox (Antigravity)
+- **Rama activa:** `main` (sincronizada con `origin/main` en `https://github.com/SIGMAPROVZLA/OdontoSaludLV4.0.git`)
+- **Worker en producción:** `odontosalud-api` versión **`98433212-7c23-4aba-ad41-251d9080693a`**
+- **Frontend en producción:** `https://app.odontosaludlv.com` (`HTTP 200`)
 
 ---
 
-## 1. Qué Quedó Completado y Verificado en Producción
+## 1. Qué Quedó Completado y Verificado Hoy (2026-12-26)
 
-### A. Auditoría de Seguridad & Privacidad (Olas 1, 2 y Auto-Logout)
-- **Eliminación de credenciales y PII hardcodeadas:** Removidos `seedUsers` (7 cuentas + PINs en claro), auto-recreación de `usr-7`, PII de `sanearBaseDeDatos`, `INITIAL_PACIENTES_FALLBACK` y `AVATAR_FALLBACK_BY_CEDULA`. Bootstrap opcional solo desde secretos de entorno (`BOOTSTRAP_ADMIN_EMAIL` / `BOOTSTRAP_ADMIN_PIN`).
-- **Criptografía & CORS:** `JWT_SECRET` *fail-closed* (`>= 24` chars) en producción, soporte separado de `R2_SIGNING_SECRET`, CORS acotado a `*.odontosalud-app.pages.dev` (y `localhost` bloqueado en prod), revocación inmediata en KV (`user_revoked_before:{userId}`) y **auto-logout por inactividad (25 min)** en `src/App.tsx`.
-- **RBAC, Minimización PII & Auditoría:** Guardas `requireRoles` / `requireBillingAccess` en rutas clínicas, financieras, `edge-health`, `control-data` y prefijos R2; `GET /api/pacientes/cedula/:cedula` (anónima) sin patología/nacimiento/avatar; `autoregistro` anónimo sin sobrescritura de `avatar_url`; política de claves `>= 8` (Admin/Directora) / `>= 6` (otros roles); `GEO_BLOCK_LOGIN` corregido con `registrarAuditoria(...)`; `POST /api/public/confirmar-cita` habilitada como ruta pública.
-- **Cabeceras & Backups Cifrados:** `public/_headers` con `CSP`, `HSTS`, `X-Frame-Options`, `Referrer-Policy` y `Permissions-Policy`. Script `scripts/backup-to-gdrive.ps1` cifrado **AES-256-CBC + HMAC-SHA256 (PBKDF2 100k)** con credenciales/IDs en `.backup.env` (ignorado por Git) y limpieza garantizada de `%TEMP%`.
+### A. Activación en Producción de VictorIA — Telegram Bot (Fase 3A)
+- **Bot verificado:** `@OdontoSaludLV_bot` (*OdontoSalud La Victoria*, ID `8685559571`).
+- **Secretos cargados en `odontosalud-api`:** `JWT_SECRET`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, `TELEGRAM_ALLOWED_CHAT_IDS` (`427381702`). *(Cero secretos en Git).*
+- **Webhook migrado y validado:** `https://odontosalud-api.raymondsigmapro.workers.dev/api/webhooks/telegram` (`HTTP 401` sin cabecera secreta, `HTTP 200 OK` con firma válida, `pending_update_count: 0`, `allowed_updates: ["message"]`).
+- **Prevención de colisión:** eliminado `TELEGRAM_BOT_TOKEN` del Worker legado `victoriapro-v8-engine` (`Remaining: GEMINI_API_KEY, JWT_SECRET`).
+- **Mensaje de confirmación enviado** a `427381702` (`ok: true`).
 
-### B. Limpieza de Datos Semilla y Veracidad Real D1
-- **Backend + Frontend sin datos inventados:** `GET /api/dashboard/pulse`, `GET /api/analytics/box-productivity`, `PulsoPerformanceMotionDial`, `OdontologaPerformanceCard`, `DashboardView`, `DesktopDashboardView`, `PulsoDetailModal` y `BoxProductivityDashboard` calculan 100% desde D1.
-- **D1 como fuente única:** Eliminada mezcla/parpadeo de caché vieja de `localStorage` en `AgendaView`, `AppointmentCoordinationView` y `ControlDataView` (`pacientes` y `citas`). Badge fantasma `4` removido en `BottomNavigation`.
-- **Purga en D1 local y remoto:** Eliminados `tr-1..3`, `pac-carlos`, `pac-patricia` y `pac-marcos` sin afectar los registros reales de producción (`19` pagos, `22` pacientes, `7` citas y `7` usuarios).
-- **Vista Clínica `higienista`:** `PulsoPerformanceMotionDial` y `OdontologaPerformanceCard` no llaman `/api/pagos` sin permiso `cobros` (sin `403` en consola; muestra *“Vista Clínica (sin montos)”*).
+### B. Endurecimiento de Concurrencia, Cuotas y Observabilidad (Fases 1 y 2)
+- **Migración D1 `0004` creada y aplicada en producción (`odontosalud-db`):** `migrations/0004_victoria_idempotency_and_quotas.sql` (`victoria_tg_updates`, `victoria_daily_quotas` e índice `idx_victoria_tg_updates_created_at`). Smoke test `INSERT OR IGNORE`: `1 → 0`.
+- **Idempotencia atómica Telegram (`src/server/victoriaMessaging.ts`):** `claimTelegramUpdateId` usa `INSERT OR IGNORE` en D1 (+ limpieza `> 7 días`) con fallback seguro a KV.
+- **Cuota diaria atómica (`src/server/victoriaCore.ts`):** `consumeVictoriaDailyQuota` usa `INSERT ... ON CONFLICT DO UPDATE ... WHERE count < ?3 RETURNING count` en D1 con fallback seguro a KV.
+- **Observabilidad sin PII:** logs JSON estructurados en `sendTelegramMessage` (token oculto, `chat_id` enmascarado), `logVictoriaChannelEvent` y `POST /api/webhooks/telegram`.
 
-### C. UX de Cobros, Gastos, Abono Parcial y Deudores
-- **Muelita Glassmorphic (`ToothLoadingOverlay.tsx`):** Estados `loading`, `success` (**“¡Guardado completado!”**) y `error` conectados en Admin, Data (incluyendo Sedes), Gastos, Ficha/Odontograma, Agenda y Notificaciones.
-- **Listas desplegables (`<select>`):** Centrado vertical global en `src/index.css`.
-- **KPIs & Gráficos con Gastos (`BillingView.tsx`):** Nuevos KPIs **Gastos** y **Balance Neto**, selector **Métodos | Ing vs Gas** en el gráfico semicircular y barras pareadas Ingresos vs Gastos en últimos 7 días.
-- **Abono Parcial & Pacientes Deudores:** Campo **Costo Total del Tratamiento (USD)** con medición de deuda en vivo; `POST /api/cobros/xpress` registra estado `aprobado_parcial` real; nuevo endpoint `GET /api/presupuestos/:id/pagos` (sin tope global de 300 pagos); tarjeta de **Pacientes Deudores** con `sort` inmutable, historial por fecha/hora, imagen PNG (`receiptImageGenerator.ts`) y botones **Compartir App**, **WhatsApp Directo** y **Abonar / Liquidar**.
+### C. Documentación Enriquecida y Respaldo en Google Drive
+- `docs/ARQUITECTURA_ENTORNO_Y_VICTORIA.md` (3 diagramas Mermaid + matriz de riesgos actualizada).
+- `docs/INFORME_DETALLADO_VICTORIA.md` (capacidades, niveles 0–3, Telegram, WhatsApp Fase 3B, Admin y roadmap).
+- Subidos a Google Drive en **`OdontoSalud 2026 / Arquitectura_y_VictorIA_4.0`**: `https://drive.google.com/drive/folders/1iJasXaQbNBILuVmCtVAfUqd1HndVNZJK`.
 
-### D. Verificación y Despliegue
-- `npx tsc --noEmit`: `0` errores • `npx vitest run`: **29/29** aprobadas • `npm run build`: `112` módulos en `9.25s`.
-- Worker `odontosalud-api` desplegado (`edc160cb-a4ee-4082-b34a-9c9fe0092f5f`) y Pages `odontosalud-app` desplegado (`https://e9addaa2.odontosalud-app.pages.dev` / `https://app.odontosaludlv.com`).
-- Commits subidos a `origin/main`: `de76f9f` y `b6b9e20`.
-- Emuladores locales Vite (`3000`) y Wrangler (`8787`) detenidos al cierre. Respaldo automático cada 12h (`task-905`) permanece activo.
+### D. Verificación Final
+- `npx tsc --noEmit`: `0` errores
+- `npx vitest run`: **5/5 archivos • 42/42 pruebas aprobadas** (`1.00s`)
+- `npm run build`: `115` módulos en **`4.72s`**
 
 ---
 
 ## 2. Exacto Paso 1 Para el Próximo Turno
 1. Ejecutar `git status -sb` y `git pull --rebase origin main`.
-2. **Próxima mejora solicitada (Vista Cobros):** Agregar una **ventana flotante con el resumen de Cierre Total y Cierre Parcial** que incluya botones para **Compartir** y **Descargar en formato imagen (PNG de alta calidad)**, reutilizando la arquitectura de `src/utils/receiptImageGenerator.ts`.
-3. **Acciones operativas recomendadas:** rotar las claves de los 7 usuarios activos en producción desde **Admin** (mín. 8 caracteres para Admin/Directora y 6+ para otros roles), revisar si se mantiene o desactiva `usr-7`, y verificar en `https://app.odontosaludlv.com` el escaneo OCR con la nueva `Content-Security-Policy`.
-4. **Nota local:** El registro de prueba `PRE-DEMO-ABONO` (`pac-demo-deudor`) existe **solo en D1 local** (no en producción) y puede eliminarse cuando ya no se necesite para pruebas.
-5. **Fase 3 (Facturación Legal SENIAT):** en espera de documentación oficial de la Imprenta Digital.
+2. **Higiene de seguridad recomendada:** revocar o bajar a solo lectura el token temporal `CF_WORKERS_API_TOKEN` en Cloudflare Dashboard (y opcionalmente rotar `TELEGRAM_BOT_TOKEN` vía `@BotFather → /revoke` en ventana planificada).
+3. **Pendientes previos del backlog:**
+   - **Vista Cobros:** ventana flotante con resumen de Cierre Total y Cierre Parcial (Compartir / Descargar PNG de alta calidad reutilizando `src/utils/receiptImageGenerator.ts`).
+   - **Fase 3B (WhatsApp Cloud API):** al cargar credenciales Meta Business, migrar `acquireWhatsAppBurstLock` de KV a **Durable Object** por teléfono.
+   - **Fase 3 (Facturación Legal SENIAT):** en espera de documentación oficial de la Imprenta Digital.
+   - Revisar rotación de claves de los 7 usuarios activos desde **Admin** y estado de `usr-7`.

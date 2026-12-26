@@ -34,19 +34,37 @@ export async function sendTelegramMessage(
   text: string
 ): Promise<boolean> {
   if (!botToken || !chatId || !text.trim()) return false;
+  const chatIdStr = String(chatId);
+  const chatIdMasked = chatIdStr.length > 4 ? `***${chatIdStr.slice(-4)}` : '***';
   try {
     const res = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        chat_id: String(chatId),
+        chat_id: chatIdStr,
         text: text.slice(0, 4000),
         parse_mode: 'HTML',
         disable_web_page_preview: true,
       }),
     });
+    if (!res.ok) {
+      console.error(
+        JSON.stringify({
+          event: 'tg_send_failed',
+          status: res.status,
+          chatIdMasked,
+        })
+      );
+    }
     return res.ok;
-  } catch {
+  } catch (err) {
+    console.error(
+      JSON.stringify({
+        event: 'tg_send_exception',
+        chatIdMasked,
+        error: err instanceof Error ? err.message : String(err),
+      })
+    );
     return false;
   }
 }
@@ -127,12 +145,39 @@ export function isTelegramChatAllowed(chatId: string | number, allowedListRaw?: 
 }
 
 /**
- * Idempotencia de Telegram por update_id en KV (previene reprocesamiento por reintentos)
+ * Idempotencia de Telegram por update_id.
+ * Prioriza Cloudflare D1 (INSERT OR IGNORE + meta.changes) para atomicidad real
+ * entre POPs; mantiene KV como fallback si no hay DB disponible.
  */
 export async function claimTelegramUpdateId(
   cache: KVNamespace | undefined,
-  updateId: number | string
+  updateId: number | string,
+  db?: D1Database
 ): Promise<boolean> {
+  if (db) {
+    try {
+      const res = await db
+        .prepare(`INSERT OR IGNORE INTO victoria_tg_updates (update_id) VALUES (?1)`)
+        .bind(Number(updateId))
+        .run();
+      const changes = res?.meta?.changes ?? 0;
+      if (changes === 1 && Math.random() < 0.05) {
+        await db
+          .prepare(`DELETE FROM victoria_tg_updates WHERE created_at < datetime('now', '-7 days')`)
+          .run();
+      }
+      return changes === 1;
+    } catch (err) {
+      console.error(
+        JSON.stringify({
+          event: 'tg_idempotency_d1_error',
+          updateId: Number(updateId) || String(updateId),
+          error: err instanceof Error ? err.message : String(err),
+        })
+      );
+    }
+  }
+
   if (!cache) return true;
   const key = `tg:upd:${updateId}`;
   try {
@@ -140,7 +185,14 @@ export async function claimTelegramUpdateId(
     if (existing) return false;
     await cache.put(key, '1', { expirationTtl: 86400 });
     return true;
-  } catch {
+  } catch (err) {
+    console.error(
+      JSON.stringify({
+        event: 'tg_idempotency_kv_error',
+        updateId: Number(updateId) || String(updateId),
+        error: err instanceof Error ? err.message : String(err),
+      })
+    );
     return true;
   }
 }

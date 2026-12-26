@@ -78,6 +78,7 @@ export async function saveVictoriaRuntimeConfig(
 export interface VictoriaAiEnv {
   AI?: { run: (model: string, input: Record<string, unknown>) => Promise<any> };
   CACHE?: KVNamespace;
+  DB?: D1Database;
   GEMINI_API_KEY?: string;
   GROQ_API_KEY?: string;
 }
@@ -173,12 +174,48 @@ export function buildAnonymizedMetricsForAi(report: InformeCompletoPayload): Ano
   };
 }
 
-async function consumeVictoriaDailyQuota(
+/**
+ * Consumo atómico de cuota diaria de VictorIA.
+ * Prioriza Cloudflare D1 (INSERT ... ON CONFLICT DO UPDATE ... WHERE count < maxDaily)
+ * para eliminar condiciones de carrera bajo concurrencia; usa KV como fallback.
+ */
+export async function consumeVictoriaDailyQuota(
   cache: KVNamespace | undefined,
   bucket: string,
   hoyVeIso: string,
-  maxDaily: number
+  maxDaily: number,
+  db?: D1Database
 ): Promise<{ allowed: boolean; count: number }> {
+  if (db) {
+    try {
+      const limit = Math.max(0, Math.floor(maxDaily));
+      if (limit <= 0) return { allowed: false, count: 0 };
+      const row = await db
+        .prepare(
+          `INSERT INTO victoria_daily_quotas (bucket, fecha_ve, count, updated_at)
+           VALUES (?1, ?2, 1, datetime('now'))
+           ON CONFLICT(bucket, fecha_ve) DO UPDATE
+             SET count = count + 1, updated_at = datetime('now')
+           WHERE count < ?3
+           RETURNING count`
+        )
+        .bind(bucket, hoyVeIso, limit)
+        .first<{ count: number }>();
+      if (row && typeof row.count === 'number') {
+        return { allowed: true, count: row.count };
+      }
+      return { allowed: false, count: limit };
+    } catch (err) {
+      console.error(
+        JSON.stringify({
+          event: 'victoria_quota_d1_error',
+          bucket,
+          error: err instanceof Error ? err.message : String(err),
+        })
+      );
+    }
+  }
+
   if (!cache) return { allowed: true, count: 0 };
   try {
     const key = `victoria_quota:${bucket}:${hoyVeIso}`;
@@ -187,7 +224,14 @@ async function consumeVictoriaDailyQuota(
     if (current >= maxDaily) return { allowed: false, count: current };
     await cache.put(key, String(current + 1), { expirationTtl: 86400 });
     return { allowed: true, count: current + 1 };
-  } catch {
+  } catch (err) {
+    console.error(
+      JSON.stringify({
+        event: 'victoria_quota_kv_error',
+        bucket,
+        error: err instanceof Error ? err.message : String(err),
+      })
+    );
     return { allowed: true, count: 0 };
   }
 }
@@ -297,7 +341,7 @@ export async function generateVictoriaExecutiveAnalysis(params: {
     } catch {}
   }
 
-  const quota = await consumeVictoriaDailyQuota(env.CACHE, 'informes', hoyVeIso, maxDaily);
+  const quota = await consumeVictoriaDailyQuota(env.CACHE, 'informes', hoyVeIso, maxDaily, env.DB);
   if (!quota.allowed) {
     return {
       diagnostico: {
@@ -496,7 +540,7 @@ export async function handleVictoriaPatientChat(params: {
   }
 
   // NIVEL 1: Cloudflare Workers AI (Llama 3.1 8B) para consultas libres
-  const quota = await consumeVictoriaDailyQuota(env.CACHE, 'chat', hoyVeIso, params.maxDailyChat ?? 250);
+  const quota = await consumeVictoriaDailyQuota(env.CACHE, 'chat', hoyVeIso, params.maxDailyChat ?? 250, env.DB);
   const systemPrompt = `Eres VictorIA, asistente virtual amable y profesional de OdontoSalud (${context.sedeNombre}, Aragua, Venezuela).
 Datos reales de la clínica:
 - Dirección: ${context.sedeDireccion}

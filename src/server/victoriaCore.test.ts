@@ -2,9 +2,28 @@ import { describe, expect, it, vi } from 'vitest';
 import { buildClinicExecutiveReport, resolveReportPeriod } from '../utils/clinicReportEngine';
 import {
   buildAnonymizedMetricsForAi,
+  consumeVictoriaDailyQuota,
   generateVictoriaExecutiveAnalysis,
   handleVictoriaPatientChat,
 } from './victoriaCore';
+
+function createFakeQuotaDb(): D1Database {
+  const counts = new Map<string, number>();
+  return {
+    prepare: vi.fn(() => ({
+      bind: (bucket: string, fechaVe: string, limit: number) => ({
+        first: vi.fn(async () => {
+          const key = `${bucket}:${fechaVe}`;
+          const current = counts.get(key) ?? 0;
+          if (current >= limit) return null;
+          const next = current + 1;
+          counts.set(key, next);
+          return { count: next };
+        }),
+      }),
+    })),
+  } as unknown as D1Database;
+}
 
 describe('victoriaCore (Fase 2)', () => {
   const sampleReport = buildClinicExecutiveReport({
@@ -111,5 +130,17 @@ describe('victoriaCore (Fase 2)', () => {
     expect(reply.intent).toBe('urgencia');
     expect(reply.requiresHuman).toBe(true);
     expect(fakeAi.run).not.toHaveBeenCalled();
+  });
+
+  it('hace cumplir estrictamente el tope de cuota diaria en D1 bajo concurrencia', async () => {
+    const db = createFakeQuotaDb();
+    const results = await Promise.all([
+      consumeVictoriaDailyQuota(undefined, 'chat', '2026-12-26', 2, db),
+      consumeVictoriaDailyQuota(undefined, 'chat', '2026-12-26', 2, db),
+      consumeVictoriaDailyQuota(undefined, 'chat', '2026-12-26', 2, db),
+      consumeVictoriaDailyQuota(undefined, 'chat', '2026-12-26', 2, db),
+    ]);
+    expect(results.filter((r) => r.allowed)).toHaveLength(2);
+    expect(results.filter((r) => !r.allowed)).toHaveLength(2);
   });
 });
