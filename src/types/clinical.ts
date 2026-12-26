@@ -617,5 +617,214 @@ export interface UsuarioSistemaItem {
   ultimoAcceso?: string;
 }
 
+export type InformePeriodoTipo = 'hoy' | 'semana' | 'mes' | 'rango';
+export type InformeSedeFiltro = 'ambas' | 'victoria' | 'tovar';
+export type InformeKpiEstado = 'optimo' | 'observacion' | 'alerta' | 'sin_datos';
+export type InformePilar = 'finanzas' | 'cobranza' | 'clinica' | 'operacion';
+
+export interface InformeKpiItem {
+  id: string;
+  pilar: InformePilar;
+  titulo: string;
+  valorFormateado: string;
+  subvalor?: string;
+  valorNumerico: number;
+  deltaPct: number | null;
+  estado: InformeKpiEstado;
+  metaTexto: string;
+  palancaAjuste: string;
+}
+
+export interface InformeMetodoPagoItem {
+  metodo: string;
+  etiqueta: string;
+  totalUsd: number;
+  totalBs: number;
+  cantidad: number;
+  porcentaje: number;
+}
+
+export interface InformeOdontologoRankingItem {
+  nombre: string;
+  pacientesUnicos: number;
+  citasCompletadas: number;
+  produccionUsd: number;
+  honorariosUsd: number;
+  utilidadClinicaUsd: number;
+  ticketPromedioUsd: number;
+  participacionPct: number;
+}
+
+export interface InformeDeudorItem {
+  presupuestoId: string;
+  codigo: string;
+  pacienteNombre: string;
+  pacienteCedula: string;
+  pacienteTelefono: string;
+  procedimiento: string;
+  sedeId: SedeId;
+  montoTotalUsd: number;
+  montoAbonadoUsd: number;
+  saldoPendienteUsd: number;
+  createdAt: string;
+}
+
+export interface InformeAlertaOperativaItem {
+  tipo: 'fiscal' | 'morosidad' | 'agenda' | 'caja' | 'inventario' | 'laboratorio';
+  severidad: 'alta' | 'media' | 'info';
+  titulo: string;
+  detalle: string;
+}
+
+export interface InformeDiagnosticoEjecutivo {
+  fuente: 'determinista' | 'victoria_ai';
+  modelo?: string;
+  generadoEn?: string;
+  resumenEjecutivo: string;
+  alertasClave: string[];
+  oportunidadesIngreso: string[];
+  ajustes7Dias: Array<{
+    accion: string;
+    responsable: string;
+    impacto: string;
+  }>;
+}
+
+export interface InformeCompletoPayload {
+  meta: {
+    sede: InformeSedeFiltro;
+    sedeLabel: string;
+    periodo: InformePeriodoTipo;
+    desde: string;
+    hasta: string;
+    prevDesde: string;
+    prevHasta: string;
+    diasPeriodo: number;
+    tasaBcv: number;
+    generadoUtc: string;
+    hashIntegridad: string;
+  };
+  scoreGlobal: {
+    puntaje: number;
+    estado: 'optimo' | 'observacion' | 'requiere_ajuste';
+    etiqueta: string;
+    subscores: {
+      finanzas: number;
+      cobranza: number;
+      agenda: number;
+      operacion: number;
+    };
+  };
+  resumenFinanciero: {
+    ingresosUsd: number;
+    ingresosBs: number;
+    ingresosPrevUsd: number;
+    cantidadPagos: number;
+    pacientesCobrados: number;
+    egresosUsd: number;
+    egresosBs: number;
+    egresosPrevUsd: number;
+    egresosFijosUsd: number;
+    egresosVariablesUsd: number;
+    egresosMiscelaneosUsd: number;
+    honorariosGeneradosUsd: number;
+    honorariosPendientesUsd: number;
+    honorariosLiquidadosUsd: number;
+    balanceNetoUsd: number;
+    margenNetoPct: number;
+    ivaTotalBs: number;
+    retencionIslrBs: number;
+    metodosPago: InformeMetodoPagoItem[];
+    cierresCount: number;
+    porSede: {
+      victoria: { ingresosUsd: number; egresosUsd: number; netoUsd: number; citasCompletadas: number };
+      tovar: { ingresosUsd: number; egresosUsd: number; netoUsd: number; citasCompletadas: number };
+    };
+  };
+  kpis: InformeKpiItem[];
+  rankingOdontologos: InformeOdontologoRankingItem[];
+  embudoAgenda: {
+    total: number;
+    pendientes: number;
+    confirmadas: number;
+    enSillon: number;
+    completadas: number;
+    canceladas: number;
+    urgencias: number;
+    tasaAsistenciaPct: number;
+    tasaNoShowPct: number;
+  };
+  carteraDeudores: {
+    totalPorCobrarUsd: number;
+    cantidadDeudores: number;
+    presupuestosEnEsperaUsd: number;
+    topDeudores: InformeDeudorItem[];
+  };
+  alertasOperativas: {
+    egresosDiscrepanciaCount: number;
+    egresosSinSoporteCount: number;
+    cierresRegistradosPeriodo: number;
+    inventarioAlertaCount: number;
+    laboratoriosPendientesCount: number;
+    alertas: InformeAlertaOperativaItem[];
+  };
+  diagnosticoBase: InformeDiagnosticoEjecutivo;
+}
+
+export interface VictoriaRuntimeConfig {
+  enabled: boolean;
+  webChatEnabled: boolean;
+  analystEnabled: boolean;
+  telegramEnabled: boolean;
+  whatsappEnabled: boolean;
+  maxDailyChatAi: number;
+  maxDailyReportAi: number;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
+export interface VictoriaAdminStatusPayload {
+  ok: boolean;
+  fechaVe: string;
+  config: VictoriaRuntimeConfig;
+  canales: {
+    webChat: boolean;
+    workersAi: boolean;
+    telegramBot: boolean;
+    whatsappCloudApi: boolean;
+    fallbackGemini: boolean;
+    fallbackGroq: boolean;
+  };
+  cuotaDiariaKv: {
+    chatUsado: number;
+    chatTope: number;
+    informesUsado: number;
+    informesTope: number;
+    neuronsEstimadosHoy: number;
+    neuronsLimiteGratis: number;
+  };
+  efectividad: {
+    totalConversaciones: number;
+    conversacionesHoy: number;
+    tasaAutoservicioPct: number;
+    tasaEscalamientoPct: number;
+    resolucionNivel0Pct: number;
+    porCanal: { web: number; telegram: number; whatsapp: number };
+    topIntenciones: Array<{ intencion: string; total: number }>;
+    ultimasInteracciones: Array<{
+      id: string;
+      canal: string;
+      sedeId: string;
+      intencion: string;
+      nivel: string;
+      modelo: string;
+      requiereHumano: boolean;
+      createdAt: string;
+    }>;
+  };
+}
+
+
+
 
 

@@ -2,6 +2,33 @@ import { Hono, type Context } from 'hono';
 import { cors } from 'hono/cors';
 import { SignJWT, jwtVerify } from 'jose';
 import { getFechaHoyVenezuelaIso, normalizarFechaCitaIso } from '../utils/dateNormalization';
+import {
+  buildClinicExecutiveReport,
+  resolveReportPeriod,
+  type RawCitaRow,
+  type RawEgresoRow,
+  type RawHonorarioRow,
+  type RawPagoRow,
+  type RawPresupuestoRow,
+} from '../utils/clinicReportEngine';
+import {
+  generateVictoriaExecutiveAnalysis,
+  getVictoriaRuntimeConfig,
+  handleVictoriaPatientChat,
+  saveVictoriaRuntimeConfig,
+} from './victoriaCore';
+import {
+  acquireWhatsAppBurstLock,
+  claimTelegramUpdateId,
+  handleTelegramCommand,
+  isTelegramChatAllowed,
+  notifyTelegramCierreCaja,
+  sendTelegramMessage,
+  sendWhatsAppTextMessage,
+  timingSafeStringEqual,
+  verifyMetaWebhookSignature,
+} from './victoriaMessaging';
+import type { InformeSedeFiltro, SedeId } from '../types/clinical';
 
 export type RolUsuarioSistema =
   | 'superadmin'
@@ -35,6 +62,15 @@ export type Bindings = {
   BOOTSTRAP_ADMIN_PIN?: string;
   BOOTSTRAP_ADMIN_CEDULA?: string;
   BOOTSTRAP_ADMIN_NOMBRES?: string;
+  GEMINI_API_KEY?: string;
+  GROQ_API_KEY?: string;
+  TELEGRAM_BOT_TOKEN?: string;
+  TELEGRAM_WEBHOOK_SECRET?: string;
+  TELEGRAM_ALLOWED_CHAT_IDS?: string;
+  WHATSAPP_ACCESS_TOKEN?: string;
+  WHATSAPP_PHONE_NUMBER_ID?: string;
+  WHATSAPP_VERIFY_TOKEN?: string;
+  WHATSAPP_APP_SECRET?: string;
 };
 
 type Variables = {
@@ -409,6 +445,9 @@ function isPublicApiRoute(method: string, path: string): boolean {
   if (method === 'POST' && path === '/api/public/metrics') return true;
   if (method === 'POST' && path === '/api/public/confirmar-cita') return true;
   if (method === 'POST' && path === '/api/public/pacientes/autoregistro') return true;
+  if (method === 'POST' && path === '/api/public/victoria/chat') return true;
+  if (method === 'POST' && path === '/api/webhooks/telegram') return true;
+  if ((method === 'GET' || method === 'POST') && path === '/api/webhooks/whatsapp') return true;
   if (method === 'GET' && path.startsWith('/api/pacientes/cedula/')) return true;
   if (method === 'POST' && path === '/api/citas') return true;
   if (method === 'GET' && path.startsWith('/api/storage/r2/')) return true;
@@ -3277,6 +3316,27 @@ app.post('/api/cierres-diarios', async (c) => {
     entidadId: cierreId,
     detalle: `Cierre diario ${fecha} (${sedeId}): $${totalUsd.toFixed(2)} USD / Bs. ${totalBs.toFixed(2)} (${lista.length} pagos)`,
   });
+
+  // Notificación push asíncrona a Telegram SuperAdmin (si está configurado y activo en Admin)
+  const tgNotifyTask = (async () => {
+    const vCfg = await getVictoriaRuntimeConfig(c.env.CACHE);
+    if (!vCfg.enabled || !vCfg.telegramEnabled) return;
+    await notifyTelegramCierreCaja(c.env, {
+      id: cierreId,
+      sedeLabel: sedeId === 'ambas' ? 'Ambas Sedes' : sedeId === 'tovar' ? 'Colonia Tovar' : 'La Victoria',
+      fecha,
+      turno,
+      totalUsd,
+      totalBs,
+      tasaBcv,
+      cerradoPor,
+    });
+  })();
+  try {
+    c.executionCtx.waitUntil(tgNotifyTask);
+  } catch {
+    await tgNotifyTask;
+  }
 
   const cierre = {
     id: cierreId,
@@ -6642,6 +6702,925 @@ app.get('/api/superadmin/metrics', async (c) => {
     .map(([country, count]) => ({ country, count }));
 
   return c.json(summary);
+});
+
+// =========================================================================
+// CENTRO DE INFORMES GERENCIALES (FASE 1 & 2) — CONSOLIDADO MULTISEDE D1 + VICTORIA
+// =========================================================================
+async function computeClinicReportFromD1(
+  env: Bindings,
+  opts: {
+    sedeRaw?: string;
+    periodoRaw?: string;
+    desdeRaw?: string;
+    hastaRaw?: string;
+    invTotal?: number;
+    invAlerta?: number;
+    labTotal?: number;
+    labPend?: number;
+  }
+) {
+  const db = env.DB;
+  const cache = env.CACHE;
+  await ensureControlDataTables(db);
+
+  const sede: InformeSedeFiltro =
+    opts.sedeRaw === 'victoria' || opts.sedeRaw === 'tovar' || opts.sedeRaw === 'ambas'
+      ? opts.sedeRaw
+      : 'ambas';
+
+  const hoyVe = getFechaHoyVenezuelaIso();
+  const periodo = resolveReportPeriod(hoyVe, opts.periodoRaw, opts.desdeRaw, opts.hastaRaw);
+
+  const safeCount = (v?: number) => (Number.isFinite(v) && (v || 0) >= 0 && (v || 0) <= 10000 ? Math.floor(v || 0) : 0);
+  const inventarioTotal = safeCount(opts.invTotal);
+  const inventarioAlertaCount = safeCount(opts.invAlerta);
+  const laboratoriosTotal = safeCount(opts.labTotal);
+  const laboratoriosPendientesCount = safeCount(opts.labPend);
+
+  const sedeClausePago = sede === 'ambas' ? '' : ` AND COALESCE(pg.ubicacion_sede, pr.sede_id, 'victoria') = ?`;
+  const sedeClauseEgreso = sede === 'ambas' ? '' : ` AND (e.sede_id = ? OR e.sede_id = 'ambas')`;
+  const sedeClauseCita = sede === 'ambas' ? '' : ` AND c.sede_id = ?`;
+  const sedeClausePres = sede === 'ambas' ? '' : ` AND pr.sede_id = ?`;
+  const sedeClauseHon = sede === 'ambas' ? '' : ` AND tr.sede_id = ?`;
+  const sedeClauseCierre = sede === 'ambas' ? '' : ` AND (cd.sede_id = ? OR cd.sede_id = 'ambas')`;
+
+  const sedeBind = sede === 'ambas' ? [] : [sede];
+
+  const [
+    tasaInfo,
+    sedesRes,
+    pagosRes,
+    egresosRes,
+    citasRes,
+    presupuestosPeriodoRes,
+    carteraActivaRes,
+    honorariosRes,
+    cierresRes,
+  ]: any = await Promise.all([
+    getOrFetchBcvRate(db, cache, false),
+    db.prepare(`SELECT id, COALESCE(total_boxes, 2) AS total_boxes FROM sedes`).all(),
+    db
+      .prepare(
+        `SELECT
+          pg.monto_usd,
+          pg.monto_bs,
+          pg.metodo,
+          COALESCE(pg.ubicacion_sede, pr.sede_id, 'victoria') AS sede_id,
+          COALESCE(pr.paciente_id, '') AS paciente_id,
+          COALESCE(pr.odontologo_nombre, o.nombres, 'Odontólogo Staff') AS odontologo_nombre,
+          DATE(COALESCE(pg.sellado_utc, pg.fecha_pago), '-4 hours') AS fecha_ymd
+        FROM pagos pg
+        LEFT JOIN presupuestos pr ON pg.presupuesto_id = pr.id
+        LEFT JOIN staff_odontologos o ON pr.odontologo_id = o.id
+        WHERE COALESCE(pg.estado, 'confirmado') != 'anulado'
+          AND DATE(COALESCE(pg.sellado_utc, pg.fecha_pago), '-4 hours') BETWEEN ? AND ?
+          ${sedeClausePago}`
+      )
+      .bind(periodo.prevDesde, periodo.hasta, ...sedeBind)
+      .all(),
+    db
+      .prepare(
+        `SELECT
+          e.monto_usd,
+          e.monto_bs,
+          e.clasificacion,
+          e.sede_id,
+          COALESCE(e.iva_monto_bs, 0) AS iva_monto_bs,
+          COALESCE(e.retencion_islr_bs, 0) AS retencion_islr_bs,
+          COALESCE(e.estado_conciliacion, 'pendiente_revision') AS estado_conciliacion,
+          substr(e.fecha_emision, 1, 10) AS fecha_ymd
+        FROM egresos_clinicos e
+        WHERE substr(e.fecha_emision, 1, 10) BETWEEN ? AND ?
+          ${sedeClauseEgreso}`
+      )
+      .bind(periodo.prevDesde, periodo.hasta, ...sedeBind)
+      .all(),
+    db
+      .prepare(
+        `SELECT
+          c.sede_id,
+          COALESCE(c.doctor_nombre, 'Odontólogo Staff') AS doctor_nombre,
+          COALESCE(c.estado, 'pendiente') AS estado,
+          COALESCE(c.es_urgencia, 0) AS es_urgencia,
+          substr(c.fecha_cita, 1, 10) AS fecha_ymd
+        FROM citas c
+        WHERE substr(c.fecha_cita, 1, 10) BETWEEN ? AND ?
+          ${sedeClauseCita}`
+      )
+      .bind(periodo.prevDesde, periodo.hasta, ...sedeBind)
+      .all(),
+    db
+      .prepare(
+        `SELECT
+          pr.id,
+          pr.codigo,
+          pr.paciente_id,
+          TRIM(COALESCE(p.nombres, '') || ' ' || COALESCE(p.apellidos, '')) AS paciente_nombre,
+          COALESCE(p.cedula, '') AS paciente_cedula,
+          COALESCE(p.telefono, '') AS paciente_telefono,
+          COALESCE(pr.procedimiento, 'Tratamiento Odontológico') AS procedimiento,
+          COALESCE(pr.sede_id, 'victoria') AS sede_id,
+          COALESCE(pr.monto_total_usd, 0) AS monto_total_usd,
+          COALESCE(pr.monto_abonado_usd, 0) AS monto_abonado_usd,
+          COALESCE(pr.estado, 'en_espera') AS estado,
+          DATE(pr.created_at, '-4 hours') AS fecha_ymd,
+          pr.created_at
+        FROM presupuestos pr
+        LEFT JOIN pacientes p ON pr.paciente_id = p.id
+        WHERE DATE(pr.created_at, '-4 hours') BETWEEN ? AND ?
+          ${sedeClausePres}`
+      )
+      .bind(periodo.desde, periodo.hasta, ...sedeBind)
+      .all(),
+    db
+      .prepare(
+        `SELECT
+          pr.id,
+          pr.codigo,
+          pr.paciente_id,
+          TRIM(COALESCE(p.nombres, '') || ' ' || COALESCE(p.apellidos, '')) AS paciente_nombre,
+          COALESCE(p.cedula, '') AS paciente_cedula,
+          COALESCE(p.telefono, '') AS paciente_telefono,
+          COALESCE(pr.procedimiento, 'Tratamiento Odontológico') AS procedimiento,
+          COALESCE(pr.sede_id, 'victoria') AS sede_id,
+          COALESCE(pr.monto_total_usd, 0) AS monto_total_usd,
+          COALESCE(pr.monto_abonado_usd, 0) AS monto_abonado_usd,
+          COALESCE(pr.estado, 'en_espera') AS estado,
+          DATE(pr.created_at, '-4 hours') AS fecha_ymd,
+          pr.created_at
+        FROM presupuestos pr
+        LEFT JOIN pacientes p ON pr.paciente_id = p.id
+        WHERE pr.estado IN ('en_espera', 'aprobado_parcial')
+          AND (COALESCE(pr.monto_total_usd, 0) - COALESCE(pr.monto_abonado_usd, 0)) > 0.01
+          ${sedeClausePres}
+        ORDER BY (COALESCE(pr.monto_total_usd, 0) - COALESCE(pr.monto_abonado_usd, 0)) DESC
+        LIMIT 40`
+      )
+      .bind(...sedeBind)
+      .all(),
+    db
+      .prepare(
+        `SELECT
+          COALESCE(o.nombres, 'Odontólogo Staff') AS odontologo_nombre,
+          COALESCE(tr.costo_total_usd, 0) AS costo_total_usd,
+          COALESCE(tr.monto_honorario_usd, 0) AS monto_honorario_usd,
+          COALESCE(tr.estado_pago_honorario, 'pendiente') AS estado_pago_honorario,
+          COALESCE(tr.sede_id, 'victoria') AS sede_id,
+          substr(tr.fecha_realizacion, 1, 10) AS fecha_ymd
+        FROM registro_tratamientos_realizados tr
+        LEFT JOIN staff_odontologos o ON tr.odontologo_id = o.id
+        WHERE substr(tr.fecha_realizacion, 1, 10) BETWEEN ? AND ?
+          ${sedeClauseHon}`
+      )
+      .bind(periodo.desde, periodo.hasta, ...sedeBind)
+      .all(),
+    db
+      .prepare(
+        `SELECT COUNT(*) AS total
+        FROM cierres_diarios cd
+        WHERE substr(cd.fecha, 1, 10) BETWEEN ? AND ?
+          ${sedeClauseCierre}`
+      )
+      .bind(periodo.desde, periodo.hasta, ...sedeBind)
+      .first(),
+  ]);
+
+  const tasaBcv = Number(tasaInfo?.tasa || 0) || 1;
+  const sedesRows = (sedesRes?.results || []) as Array<{ id: string; total_boxes: number }>;
+  const boxesActivos =
+    sede === 'ambas'
+      ? sedesRows.reduce((acc, s) => acc + Math.max(1, Number(s.total_boxes || 1)), 0) || 3
+      : Number(sedesRows.find((s) => s.id === sede)?.total_boxes || (sede === 'tovar' ? 1 : 2));
+
+  const mapPago = (r: any): RawPagoRow => ({
+    montoUsd: Number(r.monto_usd || 0),
+    montoBs: Number(r.monto_bs || 0),
+    metodo: String(r.metodo || 'pago_movil'),
+    sedeId: String(r.sede_id || 'victoria'),
+    pacienteId: String(r.paciente_id || ''),
+    odontologoNombre: String(r.odontologo_nombre || 'Odontólogo Staff'),
+    fechaYmd: String(r.fecha_ymd || ''),
+  });
+  const allPagos = ((pagosRes?.results || []) as any[]).map(mapPago);
+  const pagosActual = allPagos.filter((p) => p.fechaYmd >= periodo.desde && p.fechaYmd <= periodo.hasta);
+  const pagosPrevio = allPagos.filter((p) => p.fechaYmd >= periodo.prevDesde && p.fechaYmd <= periodo.prevHasta);
+
+  const mapEgreso = (r: any): RawEgresoRow => ({
+    montoUsd: Number(r.monto_usd || 0),
+    montoBs: Number(r.monto_bs || 0),
+    clasificacion: String(r.clasificacion || 'variable'),
+    sedeId: String(r.sede_id || 'victoria'),
+    ivaMontoBs: Number(r.iva_monto_bs || 0),
+    retencionIslrBs: Number(r.retencion_islr_bs || 0),
+    estadoConciliacion: String(r.estado_conciliacion || 'pendiente_revision'),
+    fechaYmd: String(r.fecha_ymd || ''),
+  });
+  const allEgresos = ((egresosRes?.results || []) as any[]).map(mapEgreso);
+  const egresosActual = allEgresos.filter((e) => e.fechaYmd >= periodo.desde && e.fechaYmd <= periodo.hasta);
+  const egresosPrevio = allEgresos.filter((e) => e.fechaYmd >= periodo.prevDesde && e.fechaYmd <= periodo.prevHasta);
+
+  const mapCita = (r: any): RawCitaRow => ({
+    sedeId: String(r.sede_id || 'victoria'),
+    doctorNombre: String(r.doctor_nombre || 'Odontólogo Staff'),
+    estado: String(r.estado || 'pendiente'),
+    esUrgencia: Boolean(r.es_urgencia),
+    fechaYmd: String(r.fecha_ymd || ''),
+  });
+  const allCitas = ((citasRes?.results || []) as any[]).map(mapCita);
+  const citasActual = allCitas.filter((ct) => ct.fechaYmd >= periodo.desde && ct.fechaYmd <= periodo.hasta);
+  const citasPrevio = allCitas.filter((ct) => ct.fechaYmd >= periodo.prevDesde && ct.fechaYmd <= periodo.prevHasta);
+
+  const mapPres = (r: any): RawPresupuestoRow => ({
+    id: String(r.id),
+    codigo: String(r.codigo || ''),
+    pacienteId: String(r.paciente_id || ''),
+    pacienteNombre: String(r.paciente_nombre || 'Paciente'),
+    pacienteCedula: String(r.paciente_cedula || ''),
+    pacienteTelefono: String(r.paciente_telefono || ''),
+    procedimiento: String(r.procedimiento || 'Tratamiento Odontológico'),
+    sedeId: (r.sede_id === 'tovar' ? 'tovar' : 'victoria') as SedeId,
+    montoTotalUsd: Number(r.monto_total_usd || 0),
+    montoAbonadoUsd: Number(r.monto_abonado_usd || 0),
+    estado: String(r.estado || 'en_espera'),
+    fechaYmd: String(r.fecha_ymd || ''),
+    createdAt: String(r.created_at || ''),
+  });
+
+  const presupuestosActual = ((presupuestosPeriodoRes?.results || []) as any[]).map(mapPres);
+  const presupuestosCarteraActiva = ((carteraActivaRes?.results || []) as any[]).map(mapPres);
+
+  const honorariosActual: RawHonorarioRow[] = ((honorariosRes?.results || []) as any[]).map((r: any) => ({
+    odontologoNombre: String(r.odontologo_nombre || 'Odontólogo Staff'),
+    costoTotalUsd: Number(r.costo_total_usd || 0),
+    montoHonorarioUsd: Number(r.monto_honorario_usd || 0),
+    estadoPagoHonorario: String(r.estado_pago_honorario || 'pendiente'),
+    sedeId: String(r.sede_id || 'victoria'),
+    fechaYmd: String(r.fecha_ymd || ''),
+  }));
+
+  const cierresCountActual = Number(cierresRes?.total || 0);
+  const generadoUtc = new Date().toISOString();
+  const hashIntegridad = await computeServerSha256(
+    `${sede}|${periodo.desde}|${periodo.hasta}|${pagosActual.length}|${egresosActual.length}|${citasActual.length}|${generadoUtc}`
+  );
+
+  return {
+    hoyVe,
+    report: buildClinicExecutiveReport({
+      sede,
+      periodo,
+      tasaBcv,
+      boxesActivos,
+      generadoUtc,
+      hashIntegridad,
+      pagosActual,
+      pagosPrevio,
+      egresosActual,
+      egresosPrevio,
+      citasActual,
+      citasPrevio,
+      presupuestosActual,
+      presupuestosCarteraActiva,
+      honorariosActual,
+      cierresCountActual,
+      inventarioTotal,
+      inventarioAlertaCount,
+      laboratoriosTotal,
+      laboratoriosPendientesCount,
+    }),
+  };
+}
+
+app.get('/api/informes/completo', async (c) => {
+  const user = c.get('authUser');
+  const canReadInformes = Boolean(
+    user &&
+      (isAdminRole(user) ||
+        user.permisosModulos.includes('data') ||
+        user.permisosModulos.includes('cobros'))
+  );
+  if (!canReadInformes) {
+    return c.json({ success: false, error: 'Permisos insuficientes para consultar informes gerenciales.' }, 403);
+  }
+
+  const { report } = await computeClinicReportFromD1(c.env, {
+    sedeRaw: c.req.query('sede') || 'ambas',
+    periodoRaw: c.req.query('periodo'),
+    desdeRaw: c.req.query('desde'),
+    hastaRaw: c.req.query('hasta'),
+    invTotal: parseInt(c.req.query('invTotal') || '0', 10),
+    invAlerta: parseInt(c.req.query('invAlerta') || '0', 10),
+    labTotal: parseInt(c.req.query('labTotal') || '0', 10),
+    labPend: parseInt(c.req.query('labPend') || '0', 10),
+  });
+
+  return c.json(report);
+});
+
+app.post('/api/informes/analisis-victoria', async (c) => {
+  const user = c.get('authUser');
+  const canAnalyze = Boolean(
+    user &&
+      (isAdminRole(user) ||
+        user.permisosModulos.includes('data') ||
+        user.permisosModulos.includes('cobros'))
+  );
+  if (!canAnalyze) {
+    return c.json({ success: false, error: 'Permisos insuficientes para solicitar análisis con VictorIA.' }, 403);
+  }
+
+  const body = (await c.req.json().catch(() => ({}))) as Record<string, any>;
+  const { hoyVe, report } = await computeClinicReportFromD1(c.env, {
+    sedeRaw: String(body.sede || 'ambas'),
+    periodoRaw: body.periodo ? String(body.periodo) : undefined,
+    desdeRaw: body.desde ? String(body.desde) : undefined,
+    hastaRaw: body.hasta ? String(body.hasta) : undefined,
+    invTotal: Number(body.invTotal || 0),
+    invAlerta: Number(body.invAlerta || 0),
+    labTotal: Number(body.labTotal || 0),
+    labPend: Number(body.labPend || 0),
+  });
+
+  const vCfg = await getVictoriaRuntimeConfig(c.env.CACHE);
+  if (!vCfg.enabled || !vCfg.analystEnabled) {
+    return c.json({
+      success: true,
+      diagnostico: {
+        ...report.diagnosticoBase,
+        fuente: 'determinista',
+        modelo: 'motor-determinista-d1 (VictorIA pausada en Admin)',
+        generadoEn: new Date().toISOString(),
+      },
+      cached: false,
+      pausedByAdmin: true,
+    });
+  }
+
+  const result = await generateVictoriaExecutiveAnalysis({
+    env: c.env,
+    report,
+    hoyVeIso: hoyVe,
+    forceRefresh: Boolean(body.forceRefresh),
+    maxDailyReports: vCfg.maxDailyReportAi,
+  });
+
+  return c.json({
+    success: true,
+    diagnostico: result.diagnostico,
+    cached: result.cached,
+    quotaExceeded: Boolean(result.quotaExceeded),
+  });
+});
+
+// Chat Web Público de VictorIA (Enrutador Híbrido Nivel 0 D1 -> Nivel 1 Workers AI + Rate Limit KV)
+app.post('/api/public/victoria/chat', async (c) => {
+  const db = c.env.DB;
+  const cache = c.env.CACHE;
+  const vCfg = await getVictoriaRuntimeConfig(cache);
+  if (!vCfg.enabled || !vCfg.webChatEnabled) {
+    return c.json({
+      success: true,
+      reply:
+        'VictorIA se encuentra temporalmente en mantenimiento administrativo. Para atención inmediata, comunícate directamente con recepción por WhatsApp o agenda desde el portal oficial.',
+      intent: 'general',
+      level: 'nivel_3_determinista',
+      modelUsed: 'pausada-por-admin',
+      requiresHuman: true,
+    });
+  }
+
+  const ip = c.req.header('cf-connecting-ip') || c.req.header('x-forwarded-for') || 'local';
+
+  // Rate limit suave por IP (25 mensajes cada 5 min) para proteger cuota gratuita
+  if (cache) {
+    try {
+      const rlKey = `rl:victoria_web:${ip}`;
+      const cur = parseInt((await cache.get(rlKey)) || '0', 10) || 0;
+      if (cur >= 25) {
+        return c.json(
+          {
+            success: false,
+            error: 'Has alcanzado el límite temporal de consultas. Escríbenos por WhatsApp para atención inmediata.',
+          },
+          429
+        );
+      }
+      await cache.put(rlKey, String(cur + 1), { expirationTtl: 300 });
+    } catch {}
+  }
+
+  const body = (await c.req.json().catch(() => ({}))) as Record<string, any>;
+  const message = String(body.message || '').trim();
+  if (!message) {
+    return c.json({ success: false, error: 'Escribe un mensaje para VictorIA.' }, 400);
+  }
+
+  const sedeId: SedeId = body.sedeId === 'tovar' ? 'tovar' : 'victoria';
+  await ensureControlDataTables(db);
+
+  const [tasaInfo, sedeRow, docsRes, tratsRes]: any = await Promise.all([
+    getOrFetchBcvRate(db, cache, false),
+    db.prepare(`SELECT nombre, direccion, telefono FROM sedes WHERE id = ?`).bind(sedeId).first(),
+    db
+      .prepare(`SELECT nombres FROM staff_odontologos WHERE estado = 'activo' AND (sede_id = ? OR sede_id = 'ambas') LIMIT 6`)
+      .bind(sedeId)
+      .all(),
+    db
+      .prepare(`SELECT nombre, costo_usd FROM catalogo_tratamientos WHERE activo = 1 ORDER BY costo_usd ASC LIMIT 6`)
+      .all(),
+  ]);
+
+  const hoyVe = getFechaHoyVenezuelaIso();
+  const reply = await handleVictoriaPatientChat({
+    env: c.env,
+    message,
+    history: Array.isArray(body.history) ? body.history : [],
+    hoyVeIso: hoyVe,
+    maxDailyChat: vCfg.maxDailyChatAi,
+    context: {
+      sedeNombre: sedeRow?.nombre || (sedeId === 'tovar' ? 'OdontoSalud Colonia Tovar' : 'OdontoSalud La Victoria'),
+      sedeDireccion: sedeRow?.direccion || 'Centro Profesional, Aragua',
+      sedeTelefono: sedeRow?.telefono || '+58 412-9876543',
+      tasaBcv: Number(tasaInfo?.tasa || 0) || 1,
+      odontologosNombres: ((docsRes?.results || []) as any[]).map((d) => String(d.nombres || '')).filter(Boolean),
+      tratamientosDestacados: ((tratsRes?.results || []) as any[]).map((t) => ({
+        nombre: String(t.nombre || ''),
+        costoUsd: Number(t.costo_usd || 0),
+      })),
+    },
+  });
+
+  // Registro resumido no-PHI para métricas de atención VictorIA
+  try {
+    await db
+      .prepare(
+        `CREATE TABLE IF NOT EXISTS victoria_conversaciones (
+          id TEXT PRIMARY KEY,
+          canal TEXT NOT NULL,
+          sede_id TEXT NOT NULL,
+          intencion TEXT NOT NULL,
+          nivel_resolucion TEXT NOT NULL,
+          modelo_usado TEXT NOT NULL,
+          requiere_humano INTEGER DEFAULT 0,
+          created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )`
+      )
+      .run();
+    await db
+      .prepare(
+        `INSERT INTO victoria_conversaciones (id, canal, sede_id, intencion, nivel_resolucion, modelo_usado, requiere_humano)
+         VALUES (?, 'web', ?, ?, ?, ?, ?)`
+      )
+      .bind(
+        `VIC-${Date.now()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`,
+        sedeId,
+        reply.intent,
+        reply.level,
+        reply.modelUsed,
+        reply.requiresHuman ? 1 : 0
+      )
+      .run();
+  } catch {}
+
+  return c.json({ success: true, ...reply });
+});
+
+// Helper compartido para construir contexto clínico vivo de VictorIA desde D1
+async function loadVictoriaClinicContextFromD1(env: Bindings, sedeId: SedeId) {
+  const db = env.DB;
+  const cache = env.CACHE;
+  await ensureControlDataTables(db);
+  const [tasaInfo, sedeRow, docsRes, tratsRes]: any = await Promise.all([
+    getOrFetchBcvRate(db, cache, false),
+    db.prepare(`SELECT nombre, direccion, telefono FROM sedes WHERE id = ?`).bind(sedeId).first(),
+    db
+      .prepare(`SELECT nombres FROM staff_odontologos WHERE estado = 'activo' AND (sede_id = ? OR sede_id = 'ambas') LIMIT 6`)
+      .bind(sedeId)
+      .all(),
+    db
+      .prepare(`SELECT nombre, costo_usd FROM catalogo_tratamientos WHERE activo = 1 ORDER BY costo_usd ASC LIMIT 6`)
+      .all(),
+  ]);
+
+  return {
+    sedeNombre: sedeRow?.nombre || (sedeId === 'tovar' ? 'OdontoSalud Colonia Tovar' : 'OdontoSalud La Victoria'),
+    sedeDireccion: sedeRow?.direccion || 'Centro Profesional, Aragua',
+    sedeTelefono: sedeRow?.telefono || '+58 412-9876543',
+    tasaBcv: Number(tasaInfo?.tasa || 0) || 1,
+    odontologosNombres: ((docsRes?.results || []) as any[]).map((d) => String(d.nombres || '')).filter(Boolean),
+    tratamientosDestacados: ((tratsRes?.results || []) as any[]).map((t) => ({
+      nombre: String(t.nombre || ''),
+      costoUsd: Number(t.costo_usd || 0),
+    })),
+  };
+}
+
+async function logVictoriaChannelEvent(
+  db: D1Database,
+  canal: 'telegram' | 'whatsapp',
+  sedeId: string,
+  intencion: string,
+  nivel: string,
+  modelo: string,
+  requiereHumano: boolean
+) {
+  try {
+    await db
+      .prepare(
+        `CREATE TABLE IF NOT EXISTS victoria_conversaciones (
+          id TEXT PRIMARY KEY,
+          canal TEXT NOT NULL,
+          sede_id TEXT NOT NULL,
+          intencion TEXT NOT NULL,
+          nivel_resolucion TEXT NOT NULL,
+          modelo_usado TEXT NOT NULL,
+          requiere_humano INTEGER DEFAULT 0,
+          created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )`
+      )
+      .run();
+    await db
+      .prepare(
+        `INSERT INTO victoria_conversaciones (id, canal, sede_id, intencion, nivel_resolucion, modelo_usado, requiere_humano)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`
+      )
+      .bind(
+        `VIC-${Date.now()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`,
+        canal,
+        sedeId,
+        intencion,
+        nivel,
+        modelo,
+        requiereHumano ? 1 : 0
+      )
+      .run();
+  } catch {}
+}
+
+// =========================================================================
+// FASE 3A: WEBHOOK TELEGRAM BOT API (SuperAdmin & Staff — $0 Ilimitado)
+// =========================================================================
+app.post('/api/webhooks/telegram', async (c) => {
+  const expectedSecret = c.env.TELEGRAM_WEBHOOK_SECRET || '';
+  const providedSecret = c.req.header('x-telegram-bot-api-secret-token') || '';
+  if (!expectedSecret || !timingSafeStringEqual(expectedSecret, providedSecret)) {
+    return c.json({ ok: false, error: 'Unauthorized Telegram webhook' }, 401);
+  }
+
+  const update = (await c.req.json().catch(() => null)) as any;
+  const updateId = update?.update_id;
+  const msg = update?.message;
+  const chatId = msg?.chat?.id;
+  const text = typeof msg?.text === 'string' ? msg.text.trim() : '';
+
+  if (!updateId || !chatId || !text) {
+    return c.text('OK', 200);
+  }
+
+  const processTask = (async () => {
+    const vCfg = await getVictoriaRuntimeConfig(c.env.CACHE);
+    if (!vCfg.enabled || !vCfg.telegramEnabled) return;
+
+    const claimed = await claimTelegramUpdateId(c.env.CACHE, updateId);
+    if (!claimed) return;
+
+    if (!isTelegramChatAllowed(chatId, c.env.TELEGRAM_ALLOWED_CHAT_IDS)) {
+      await sendTelegramMessage(
+        c.env.TELEGRAM_BOT_TOKEN,
+        chatId,
+        '🔒 Acceso restringido al equipo autorizado de OdontoSalud.'
+      );
+      return;
+    }
+
+    const hoyVe = getFechaHoyVenezuelaIso();
+    const clinicContext = await loadVictoriaClinicContextFromD1(c.env, 'victoria');
+    const replyHtml = await handleTelegramCommand({
+      env: c.env,
+      text,
+      hoyVeIso: hoyVe,
+      clinicContext,
+      loadReport: async (periodo) => {
+        const res = await computeClinicReportFromD1(c.env, { sedeRaw: 'ambas', periodoRaw: periodo });
+        return res.report;
+      },
+    });
+
+    await sendTelegramMessage(c.env.TELEGRAM_BOT_TOKEN, chatId, replyHtml);
+    await logVictoriaChannelEvent(
+      c.env.DB,
+      'telegram',
+      'ambas',
+      text.startsWith('/') ? text.split(/\s+/)[0] : 'consulta_admin',
+      'telegram_bot',
+      'victoria-telegram',
+      false
+    );
+  })();
+
+  try {
+    c.executionCtx.waitUntil(processTask);
+  } catch {
+    await processTask;
+  }
+
+  return c.text('OK', 200);
+});
+
+// =========================================================================
+// FASE 3B: WEBHOOK META WHATSAPP CLOUD API (Atención 24/7 — fetch nativo)
+// =========================================================================
+app.get('/api/webhooks/whatsapp', (c) => {
+  const mode = c.req.query('hub.mode');
+  const token = c.req.query('hub.verify_token') || '';
+  const challenge = c.req.query('hub.challenge') || '';
+  const expected = c.env.WHATSAPP_VERIFY_TOKEN || '';
+
+  if (mode === 'subscribe' && expected && timingSafeStringEqual(expected, token)) {
+    return c.text(challenge, 200);
+  }
+  return c.text('Forbidden', 403);
+});
+
+app.post('/api/webhooks/whatsapp', async (c) => {
+  const rawBody = await c.req.text();
+  const sigHeader = c.req.header('x-hub-signature-256');
+  const sigValid = await verifyMetaWebhookSignature(rawBody, sigHeader, c.env.WHATSAPP_APP_SECRET);
+  if (!sigValid) {
+    return c.text('Invalid signature', 403);
+  }
+
+  let payload: any = null;
+  try {
+    payload = JSON.parse(rawBody);
+  } catch {
+    return c.text('OK', 200);
+  }
+
+  const processTask = (async () => {
+    const vCfg = await getVictoriaRuntimeConfig(c.env.CACHE);
+    if (!vCfg.enabled || !vCfg.whatsappEnabled) return;
+
+    const entries = Array.isArray(payload?.entry) ? payload.entry : [];
+    for (const entry of entries) {
+      const changes = Array.isArray(entry?.changes) ? entry.changes : [];
+      for (const change of changes) {
+        const messages = Array.isArray(change?.value?.messages) ? change.value.messages : [];
+        for (const incoming of messages) {
+          if (incoming?.type !== 'text') continue;
+          const fromPhone = String(incoming?.from || '').trim();
+          const bodyText = String(incoming?.text?.body || '').trim();
+          if (!fromPhone || !bodyText) continue;
+
+          // Lock anti-ráfaga 15s en KV (regla whatsapp-hono-expert)
+          const lock = await acquireWhatsAppBurstLock(c.env.CACHE, fromPhone, bodyText);
+          if (!lock.acquired) continue;
+
+          const sedeDetectada: SedeId = /tovar|colonia/i.test(lock.combinedText) ? 'tovar' : 'victoria';
+          const clinicContext = await loadVictoriaClinicContextFromD1(c.env, sedeDetectada);
+          const hoyVe = getFechaHoyVenezuelaIso();
+          const reply = await handleVictoriaPatientChat({
+            env: c.env,
+            message: lock.combinedText,
+            hoyVeIso: hoyVe,
+            maxDailyChat: vCfg.maxDailyChatAi,
+            context: clinicContext,
+          });
+
+          await sendWhatsAppTextMessage({
+            accessToken: c.env.WHATSAPP_ACCESS_TOKEN,
+            phoneNumberId: c.env.WHATSAPP_PHONE_NUMBER_ID,
+            to: fromPhone,
+            text: reply.reply,
+          });
+
+          await logVictoriaChannelEvent(
+            c.env.DB,
+            'whatsapp',
+            sedeDetectada,
+            reply.intent,
+            reply.level,
+            reply.modelUsed,
+            reply.requiresHuman
+          );
+        }
+      }
+    }
+  })();
+
+  try {
+    c.executionCtx.waitUntil(processTask);
+  } catch {
+    await processTask;
+  }
+
+  // Respuesta HTTP 200 inmediata obligatoria para Meta
+  return c.text('OK', 200);
+});
+
+// =========================================================================
+// TABLERO DE CONTROL DE VICTORIA IA (ADMIN): ESTADO, CONFIGURACIÓN & PING
+// =========================================================================
+app.get('/api/victoria/status', async (c) => {
+  const denied = requireRoles(c, ['superadmin', 'directora_clinica']);
+  if (denied) return denied;
+
+  const hoyVe = getFechaHoyVenezuelaIso();
+  const cache = c.env.CACHE;
+  const db = c.env.DB;
+
+  const [config, chatQuotaRaw, informesQuotaRaw] = await Promise.all([
+    getVictoriaRuntimeConfig(cache),
+    cache ? cache.get(`victoria_quota:chat:${hoyVe}`).catch(() => null) : Promise.resolve(null),
+    cache ? cache.get(`victoria_quota:informes:${hoyVe}`).catch(() => null) : Promise.resolve(null),
+  ]);
+
+  const chatUsado = parseInt(chatQuotaRaw || '0', 10) || 0;
+  const informesUsado = parseInt(informesQuotaRaw || '0', 10) || 0;
+  // Estimado conservador: ~26 Neurons por chat 8B + ~135 Neurons por informe 70B
+  const neuronsEstimadosHoy = chatUsado * 26 + informesUsado * 135;
+
+  let totalConversaciones = 0;
+  let conversacionesHoy = 0;
+  let escalamientos = 0;
+  let nivel0Count = 0;
+  const porCanal = { web: 0, telegram: 0, whatsapp: 0 };
+  let topIntenciones: Array<{ intencion: string; total: number }> = [];
+  let ultimasInteracciones: Array<{
+    id: string;
+    canal: string;
+    sedeId: string;
+    intencion: string;
+    nivel: string;
+    modelo: string;
+    requiereHumano: boolean;
+    createdAt: string;
+  }> = [];
+
+  try {
+    await db
+      .prepare(
+        `CREATE TABLE IF NOT EXISTS victoria_conversaciones (
+          id TEXT PRIMARY KEY,
+          canal TEXT NOT NULL,
+          sede_id TEXT NOT NULL,
+          intencion TEXT NOT NULL,
+          nivel_resolucion TEXT NOT NULL,
+          modelo_usado TEXT NOT NULL,
+          requiere_humano INTEGER DEFAULT 0,
+          created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )`
+      )
+      .run();
+
+    const [aggRow, canalRes, intRes, recentRes]: any = await Promise.all([
+      db
+        .prepare(
+          `SELECT
+            COUNT(*) AS total,
+            SUM(CASE WHEN DATE(created_at, '-4 hours') = ? THEN 1 ELSE 0 END) AS hoy,
+            SUM(CASE WHEN requiere_humano = 1 THEN 1 ELSE 0 END) AS escalados,
+            SUM(CASE WHEN nivel_resolucion = 'nivel_0_d1' THEN 1 ELSE 0 END) AS nivel0
+          FROM victoria_conversaciones`
+        )
+        .bind(hoyVe)
+        .first(),
+      db
+        .prepare(`SELECT canal, COUNT(*) AS total FROM victoria_conversaciones GROUP BY canal`)
+        .all(),
+      db
+        .prepare(
+          `SELECT intencion, COUNT(*) AS total
+          FROM victoria_conversaciones
+          GROUP BY intencion
+          ORDER BY total DESC
+          LIMIT 6`
+        )
+        .all(),
+      db
+        .prepare(
+          `SELECT id, canal, sede_id, intencion, nivel_resolucion, modelo_usado, requiere_humano, created_at
+          FROM victoria_conversaciones
+          ORDER BY created_at DESC
+          LIMIT 6`
+        )
+        .all(),
+    ]);
+
+    totalConversaciones = Number(aggRow?.total || 0);
+    conversacionesHoy = Number(aggRow?.hoy || 0);
+    escalamientos = Number(aggRow?.escalados || 0);
+    nivel0Count = Number(aggRow?.nivel0 || 0);
+
+    for (const row of (canalRes?.results || []) as any[]) {
+      const k = String(row.canal || '');
+      if (k === 'web' || k === 'telegram' || k === 'whatsapp') {
+        porCanal[k] = Number(row.total || 0);
+      }
+    }
+
+    topIntenciones = ((intRes?.results || []) as any[]).map((r) => ({
+      intencion: String(r.intencion || 'general'),
+      total: Number(r.total || 0),
+    }));
+
+    ultimasInteracciones = ((recentRes?.results || []) as any[]).map((r) => ({
+      id: String(r.id),
+      canal: String(r.canal || 'web'),
+      sedeId: String(r.sede_id || 'victoria'),
+      intencion: String(r.intencion || 'general'),
+      nivel: String(r.nivel_resolucion || 'nivel_0_d1'),
+      modelo: String(r.modelo_usado || 'd1'),
+      requiereHumano: Boolean(r.requiere_humano),
+      createdAt: String(r.created_at || ''),
+    }));
+  } catch {}
+
+  const tasaEscalamientoPct =
+    totalConversaciones > 0 ? Number(((escalamientos / totalConversaciones) * 100).toFixed(1)) : 0;
+  const tasaAutoservicioPct =
+    totalConversaciones > 0 ? Number((100 - tasaEscalamientoPct).toFixed(1)) : 100;
+  const resolucionNivel0Pct =
+    totalConversaciones > 0 ? Number(((nivel0Count / totalConversaciones) * 100).toFixed(1)) : 100;
+
+  return c.json({
+    ok: true,
+    fechaVe: hoyVe,
+    config,
+    canales: {
+      webChat: true,
+      workersAi: Boolean(c.env.AI && typeof c.env.AI.run === 'function'),
+      telegramBot: Boolean(c.env.TELEGRAM_BOT_TOKEN && c.env.TELEGRAM_WEBHOOK_SECRET),
+      whatsappCloudApi: Boolean(
+        c.env.WHATSAPP_ACCESS_TOKEN && c.env.WHATSAPP_PHONE_NUMBER_ID && c.env.WHATSAPP_VERIFY_TOKEN
+      ),
+      fallbackGemini: Boolean(c.env.GEMINI_API_KEY),
+      fallbackGroq: Boolean(c.env.GROQ_API_KEY),
+    },
+    cuotaDiariaKv: {
+      chatUsado,
+      chatTope: config.maxDailyChatAi,
+      informesUsado,
+      informesTope: config.maxDailyReportAi,
+      neuronsEstimadosHoy,
+      neuronsLimiteGratis: 10000,
+    },
+    efectividad: {
+      totalConversaciones,
+      conversacionesHoy,
+      tasaAutoservicioPct,
+      tasaEscalamientoPct,
+      resolucionNivel0Pct,
+      porCanal,
+      topIntenciones,
+      ultimasInteracciones,
+    },
+  });
+});
+
+app.put('/api/victoria/config', async (c) => {
+  const denied = requireRoles(c, ['superadmin', 'directora_clinica']);
+  if (denied) return denied;
+
+  const body = (await c.req.json().catch(() => ({}))) as Record<string, any>;
+  const actor = c.get('authUser')?.nombres || 'SuperAdmin';
+  const updated = await saveVictoriaRuntimeConfig(c.env.CACHE, body, actor);
+
+  await registrarAuditoria(c.env.DB, {
+    modulo: 'seguridad_forense',
+    accion: 'VICTORIA_CONFIG_ACTUALIZADA',
+    actor,
+    sedeId: 'ambas',
+    entidadId: 'victoria-runtime',
+    detalle: `VictorIA=${updated.enabled ? 'ON' : 'OFF'} (Web:${updated.webChatEnabled ? 'ON' : 'OFF'}, Analista:${updated.analystEnabled ? 'ON' : 'OFF'}, TG:${updated.telegramEnabled ? 'ON' : 'OFF'}, WA:${updated.whatsappEnabled ? 'ON' : 'OFF'}, Topes:${updated.maxDailyChatAi}/${updated.maxDailyReportAi})`,
+  });
+
+  return c.json({ ok: true, config: updated });
+});
+
+app.post('/api/victoria/test-ping', async (c) => {
+  const denied = requireRoles(c, ['superadmin', 'directora_clinica']);
+  if (denied) return denied;
+
+  const t0 = Date.now();
+  const clinicContext = await loadVictoriaClinicContextFromD1(c.env, 'victoria');
+  const hoyVe = getFechaHoyVenezuelaIso();
+  const reply = await handleVictoriaPatientChat({
+    env: c.env,
+    message: '¿Cuáles son los métodos de pago y la tasa BCV hoy?',
+    hoyVeIso: hoyVe,
+    context: clinicContext,
+  });
+  const latencyMs = Math.max(1, Date.now() - t0);
+
+  return c.json({
+    ok: true,
+    latencyMs,
+    level: reply.level,
+    modelUsed: reply.modelUsed,
+    replyPreview: reply.reply,
+  });
 });
 
 export default app;

@@ -7,6 +7,7 @@ import { normalizarFechaInput } from '../../utils/dateNormalization';
 import { compressImage } from '../../utils/imageCompression';
 import { SquarePhotoAdjusterModal } from '../common/SquarePhotoAdjusterModal';
 import { ToothLoadingOverlay, type ToothOverlayState } from '../booking/ToothLoadingOverlay';
+import { ClinicExecutiveReportCard } from './ClinicExecutiveReportCard';
 import { emitSessionUpdated, getActiveSessionUser } from '../../utils/userSession';
 import {
   DIAS_SEMANA_CLINICOS,
@@ -2301,11 +2302,22 @@ export const ControlDataView: React.FC = () => {
           <div className="flex items-center gap-2 self-start md:self-auto">
             <div className="px-3.5 py-2 rounded-xl bg-white/10 border border-white/15 text-xs text-white font-bold flex items-center gap-2">
               <span className="material-symbols-outlined text-[16px] text-vibrant-cyan">layers</span>
-              <span>11 Módulos Sincronizados</span>
+              <span>12 Módulos Sincronizados</span>
             </div>
           </div>
         </div>
       </section>
+
+      {/* =====================================================================
+          TARJETA DESTACADA DE INFORMES GERENCIALES (FASE 1 • PDF + MÓVIL)
+         ===================================================================== */}
+      <ClinicExecutiveReportCard
+        inventarioTotal={inventario.length}
+        inventarioAlertaCount={inventario.filter((i) => i.stockActual <= i.stockMinimo).length}
+        laboratoriosTotal={laboratorios.length}
+        laboratoriosPendientesCount={laboratorios.filter((l) => l.estado !== 'instalado_al_paciente').length}
+        onNotify={showToast}
+      />
 
       {/* =====================================================================
           PANEL EJECUTIVO COMBINADO EN 3 COLUMNAS • KPIS VISUALES Y ACCIONABLES

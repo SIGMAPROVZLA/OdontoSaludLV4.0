@@ -26,7 +26,10 @@ import {
   shareOrDownloadDebtorBalance,
   generateDebtorBalancePngBlob,
   buildDebtorWhatsappMessage,
+  shareCierreResumenImage,
+  downloadCierreResumenImage,
   type DebtorBalanceSharePayload,
+  type CierreResumenSharePayload,
 } from '../../utils/receiptImageGenerator';
 
 const useAnimatedNumber = (target: number, duration = 650) => {
@@ -139,6 +142,9 @@ export const BillingView: React.FC = () => {
   // Estado para Cierre Diario de Caja por Turnos (Optimización 4)
   const [modalCierreDiario, setModalCierreDiario] = useState(false);
   const [turnoParaCierre, setTurnoParaCierre] = useState<'manana' | 'tarde' | 'dia_completo'>('manana');
+  const [cierreResumenModalData, setCierreResumenModalData] = useState<CierreResumenSharePayload | null>(null);
+  const [cierreImgFeedback, setCierreImgFeedback] = useState<string | null>(null);
+  const [isExportingCierreImg, setIsExportingCierreImg] = useState(false);
   const [cajeroNombre, setCajeroNombre] = useState('Recepción Sede Principal');
   const [isSubmittingCierre, setIsSubmittingCierre] = useState(false);
   const [cierreExitoMensaje, setCierreExitoMensaje] = useState<string | null>(null);
@@ -1353,9 +1359,39 @@ export const BillingView: React.FC = () => {
       });
 
       if (res.success && res.cierre) {
+        const c = res.cierre;
+        const sedeLabel =
+          filtroSedeFinanciera === 'ambas'
+            ? 'Ambas Sedes (Consolidado)'
+            : `Sede ${filtroSedeFinanciera === 'victoria' ? 'La Victoria' : 'Colonia Tovar'}`;
         setCierreExitoMensaje(
-          `¡Cierre de caja registrado exitosamente (${res.cierre.id}) para el ${etiquetaTurno}! Total: $${res.cierre.totalUsd.toFixed(2)} USD (${res.cierre.totalBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Bs.)`
+          `¡Cierre de caja registrado exitosamente (${c.id}) para el ${etiquetaTurno}! Total: $${c.totalUsd.toFixed(2)} USD (${c.totalBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Bs.)`
         );
+        setCierreImgFeedback(null);
+        setCierreResumenModalData({
+          id: c.id,
+          fecha: c.fecha || getFechaHoyVenezuelaIso(),
+          turnoEtiqueta: etiquetaTurno,
+          esParcial: turnoParaCierre !== 'dia_completo',
+          sedeLabel,
+          tasaBcv: c.tasaBcv || tasaBcv,
+          cerradoPor: c.cerradoPor || cajeroNombre,
+          observaciones: c.observaciones || observacionesCierre.trim() || 'Arqueo de caja conforme',
+          totalUsd: Number(c.totalUsd || 0),
+          totalBs: Number(c.totalBs || 0),
+          egresosCajaUsd: egresosCajaHoyUsd,
+          netoEnCajaUsd: Number((Number(c.totalUsd || 0) - egresosCajaHoyUsd).toFixed(2)),
+          cantidadPagos: Number(c.cantidadPagos || 0),
+          efectivoUsd: Number(c.totalEfectivoUsd || 0),
+          efectivoBs: Number(c.totalEfectivoBs || 0),
+          pagoMovilBs: Number(c.totalPagoMovilBs || 0),
+          puntoVentaBs: Number(c.totalPuntoVentaBs || 0),
+          transferenciaBs: Number(c.totalTransferenciaBs || 0),
+          totalVictoriaUsd:
+            filtroSedeFinanciera === 'ambas' ? Number(c.totalVictoriaUsd || 0) : undefined,
+          totalTovarUsd:
+            filtroSedeFinanciera === 'ambas' ? Number(c.totalTovarUsd || 0) : undefined,
+        });
         setModalCierreDiario(false);
         setObservacionesCierre('');
         await Promise.all([
@@ -4041,183 +4077,424 @@ export const BillingView: React.FC = () => {
       )}
 
       {/* =========================================================================
-          MODAL: REGISTRAR CIERRE DIARIO DE CAJA
+          MODAL: REGISTRAR CIERRE DIARIO DE CAJA (Compacto móvil, sin scroll)
          ========================================================================= */}
       {modalCierreDiario && (
-        <div className="fixed inset-0 z-50 bg-dental-deep-navy/70 motion-focus-backdrop flex items-center justify-center p-4 animate-in fade-in duration-200">
-          <div className="motion-shared-modal bg-surface-clean-white w-full max-w-md rounded-3xl p-5 flex flex-col gap-3.5 shadow-2xl animate-in zoom-in-95 border border-border-subtle">
-            <div className="flex items-center gap-2.5 border-b border-border-subtle pb-2.5">
-              <div className="w-11 h-11 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center shadow-xs">
-                <span className="material-symbols-outlined text-[26px]">lock_clock</span>
-              </div>
-              <div>
-                <h4 className="font-display font-extrabold text-base text-dental-deep-navy">
-                  Cierre Diario de Caja en Box
-                </h4>
-                <p className="text-xs text-secondary">
-                  Consolidación de ingresos, egresos de caja y resguardo contable en D1
-                </p>
-              </div>
-            </div>
-
-            {/* Arqueo Neto Real en Caja (Ingresos Hoy - Egresos pagados desde Caja) */}
-            <div className="p-3 rounded-2xl bg-surface-subtle-ice border border-border-subtle grid grid-cols-3 gap-2 text-center">
-              <div>
-                <span className="text-[10px] font-bold text-secondary block">Ingresos Hoy</span>
-                <span className="text-xs font-black text-emerald-700">
-                  +${analiticaFinanciera.hoyStats.totalUsd.toFixed(2)}
-                </span>
-              </div>
-              <div>
-                <span className="text-[10px] font-bold text-secondary block">Gastos Caja</span>
-                <span className="text-xs font-black text-rose-700">
-                  -${egresosCajaHoyUsd.toFixed(2)}
-                </span>
-              </div>
-              <div>
-                <span className="text-[10px] font-bold text-secondary block">Neto en Caja</span>
-                <span className="text-xs font-black text-dental-deep-navy">
-                  ${(analiticaFinanciera.hoyStats.totalUsd - egresosCajaHoyUsd).toFixed(2)}
-                </span>
-              </div>
-            </div>
-
-            {/* Selector de Turno para el Cierre (Optimización 4) */}
-            <div className="flex flex-col gap-1.5">
-              <label className="text-xs font-bold text-dental-deep-navy">
-                Turno a Cerrar / Arqueo
-              </label>
-              <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-surface-subtle-ice border border-border-subtle">
-                <button
-                  type="button"
-                  onClick={() => setTurnoParaCierre('manana')}
-                  className={`py-1.5 px-2 rounded-lg text-xs font-bold transition-all ${
-                    turnoParaCierre === 'manana'
-                      ? 'bg-primary text-white shadow-xs'
-                      : 'text-dental-deep-navy hover:bg-white/80'
-                  }`}
-                >
-                  🌅 Mañana (Pre-Cierre)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setTurnoParaCierre('tarde')}
-                  className={`py-1.5 px-2 rounded-lg text-xs font-bold transition-all ${
-                    turnoParaCierre === 'tarde'
-                      ? 'bg-primary text-white shadow-xs'
-                      : 'text-dental-deep-navy hover:bg-white/80'
-                  }`}
-                >
-                  🌆 Tarde
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setTurnoParaCierre('dia_completo')}
-                  className={`py-1.5 px-2 rounded-lg text-xs font-bold transition-all ${
-                    turnoParaCierre === 'dia_completo'
-                      ? 'bg-dental-deep-navy text-white shadow-xs'
-                      : 'text-dental-deep-navy hover:bg-white/80'
-                  }`}
-                >
-                  📅 Día Completo
-                </button>
-              </div>
-            </div>
-
-            {/* Responsable de Caja */}
-            <div className="flex flex-col gap-1">
-              <label className="text-xs font-bold text-dental-deep-navy">Cajero / Recepcionista Responsable</label>
-              <input
-                type="text"
-                value={cajeroNombre}
-                onChange={(e) => setCajeroNombre(e.target.value)}
-                placeholder="Nombre del personal en caja"
-                className="w-full h-10 px-3 rounded-xl bg-surface-subtle-ice border border-border-subtle text-xs text-dental-deep-navy focus:outline-none focus:ring-2 focus:ring-primary font-bold"
-              />
-            </div>
-
-            <div className="bg-surface-subtle-ice p-3.5 rounded-2xl border border-border-subtle flex flex-col gap-2 text-xs">
-              <div className="flex justify-between items-center text-[11px] text-secondary">
-                <span>Ámbito del Cierre:</span>
-                <strong className="text-dental-deep-navy uppercase">
-                  {filtroSedeFinanciera === 'ambas' ? 'Ambas Sedes (Consolidado)' : `Sede ${filtroSedeFinanciera === 'victoria' ? 'La Victoria' : 'Colonia Tovar'}`}
-                </strong>
-              </div>
-
-              <div className="flex justify-between items-center text-[11px] text-secondary">
-                <span>Fecha Contable:</span>
-                <strong className="text-dental-deep-navy">{getFechaHoyVenezuelaIso()}</strong>
-              </div>
-
-              <div className="flex justify-between items-center text-[11px] text-secondary">
-                <span>Tasa Oficial BCV Aplicada:</span>
-                <strong className="font-mono text-primary">{tasaBcv.toFixed(2)} Bs/$</strong>
-              </div>
-
-              <div className="pt-2 border-t border-border-subtle flex justify-between items-baseline">
-                <span className="font-bold text-dental-deep-navy">Total Cobrado Hoy:</span>
-                <div className="text-right">
-                  <span className="font-black text-lg text-status-success block">
-                    ${resumenCobros.cobradoHoyUsd.toFixed(2)} USD
-                  </span>
-                  <span className="text-[11px] text-secondary font-semibold">
-                    ≈ {(resumenCobros.cobradoHoyBs || resumenCobros.cobradoHoyUsd * tasaBcv).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Bs.
-                  </span>
+        <div
+          className="fixed inset-0 z-50 bg-dental-deep-navy/70 motion-focus-backdrop flex items-center justify-center p-3 animate-in fade-in duration-200"
+          onClick={() => {
+            setCierreError(null);
+            setModalCierreDiario(false);
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="motion-shared-modal bg-surface-clean-white w-full max-w-md rounded-2xl shadow-2xl animate-in zoom-in-95 border border-border-subtle p-3.5 flex flex-col gap-2.5"
+          >
+            {/* Cabecera compacta */}
+            <div className="flex items-center justify-between gap-2 pb-2 border-b border-border-subtle">
+              <div className="flex items-center gap-2 min-w-0">
+                <div className="w-8 h-8 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
+                  <span className="material-symbols-outlined text-[20px]">lock_clock</span>
+                </div>
+                <div className="min-w-0">
+                  <h4 className="font-display font-extrabold text-sm text-dental-deep-navy leading-tight truncate">
+                    Cierre Diario de Caja
+                  </h4>
+                  <p className="text-[11px] text-secondary truncate">
+                    {filtroSedeFinanciera === 'ambas'
+                      ? 'Ambas Sedes'
+                      : `Sede ${filtroSedeFinanciera === 'victoria' ? 'La Victoria' : 'Colonia Tovar'}`}{' '}
+                    • {getFechaHoyVenezuelaIso()} • BCV {tasaBcv.toFixed(2)}
+                  </p>
                 </div>
               </div>
-
-              {filtroSedeFinanciera === 'ambas' && (
-                <div className="pt-1.5 border-t border-dashed border-border-subtle text-[11px] text-secondary flex flex-col gap-0.5">
-                  <div className="flex justify-between">
-                    <span>• La Victoria:</span>
-                    <strong>${Number(resumenCobros.victoria?.cobradoHoyUsd || 0).toFixed(2)} USD</strong>
-                  </div>
-                  <div className="flex justify-between">
-                    <span>• Colonia Tovar:</span>
-                    <strong>${Number(resumenCobros.tovar?.cobradoHoyUsd || 0).toFixed(2)} USD</strong>
-                  </div>
-                </div>
-              )}
-            </div>
-
-            <div className="flex flex-col gap-1">
-              <label className="text-xs font-bold text-dental-deep-navy">Observaciones / Nota de Caja</label>
-              <textarea
-                rows={2}
-                value={observacionesCierre}
-                onChange={(e) => setObservacionesCierre(e.target.value)}
-                placeholder="Ej. Cierre conforme de jornada sin discrepancias de arqueo."
-                className="w-full p-2.5 rounded-xl bg-surface-subtle-ice border border-border-subtle text-xs text-dental-deep-navy focus:outline-none focus:ring-2 focus:ring-primary font-medium"
-              />
-            </div>
-
-            {cierreError && (
-              <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-bold flex items-center gap-1.5">
-                <span className="material-symbols-outlined text-[16px] shrink-0">error</span>
-                <span>{cierreError}</span>
-              </div>
-            )}
-
-            <div className="flex gap-2 pt-1">
               <button
                 type="button"
                 onClick={() => {
                   setCierreError(null);
                   setModalCierreDiario(false);
                 }}
-                className="flex-1 py-3 rounded-xl bg-surface-subtle-ice text-secondary font-bold text-xs hover:bg-border-subtle transition-all active:scale-95 cursor-pointer"
+                className="w-7 h-7 rounded-full bg-surface-subtle-ice text-secondary hover:text-dental-deep-navy flex items-center justify-center shrink-0 cursor-pointer"
+                aria-label="Cerrar"
               >
-                Cancelar
+                <span className="material-symbols-outlined text-[18px]">close</span>
+              </button>
+            </div>
+
+            {/* Arqueo Neto Real en Caja */}
+            <div className="p-2 rounded-xl bg-surface-subtle-ice border border-border-subtle grid grid-cols-3 gap-1.5 text-center">
+              <div>
+                <span className="text-[10px] font-bold text-secondary block">Ingresos Hoy</span>
+                <span className="text-sm font-black text-emerald-700 leading-tight">
+                  +${resumenCobros.cobradoHoyUsd.toFixed(2)}
+                </span>
+              </div>
+              <div>
+                <span className="text-[10px] font-bold text-secondary block">Gastos Caja</span>
+                <span className="text-sm font-black text-rose-700 leading-tight">
+                  -${egresosCajaHoyUsd.toFixed(2)}
+                </span>
+              </div>
+              <div>
+                <span className="text-[10px] font-bold text-secondary block">Neto Caja</span>
+                <span className="text-sm font-black text-dental-deep-navy leading-tight">
+                  ${(resumenCobros.cobradoHoyUsd - egresosCajaHoyUsd).toFixed(2)}
+                </span>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between text-[11px] px-2.5 py-1.5 rounded-lg bg-emerald-50/70 border border-emerald-200/70 text-emerald-900">
+              <span className="font-semibold">Equivalente Bs. hoy</span>
+              <strong className="font-mono">
+                {(resumenCobros.cobradoHoyBs || resumenCobros.cobradoHoyUsd * tasaBcv).toLocaleString('es-VE', {
+                  minimumFractionDigits: 2,
+                  maximumFractionDigits: 2,
+                })}{' '}
+                Bs.
+              </strong>
+            </div>
+
+            {filtroSedeFinanciera === 'ambas' && (
+              <div className="flex items-center justify-between text-[11px] px-2.5 py-1 rounded-lg bg-surface-subtle-ice border border-border-subtle text-secondary">
+                <span>La Victoria: <strong className="text-dental-deep-navy">${Number(resumenCobros.victoria?.cobradoHoyUsd || 0).toFixed(2)}</strong></span>
+                <span>Colonia Tovar: <strong className="text-dental-deep-navy">${Number(resumenCobros.tovar?.cobradoHoyUsd || 0).toFixed(2)}</strong></span>
+              </div>
+            )}
+
+            {/* Selector de Turno */}
+            <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-surface-subtle-ice border border-border-subtle">
+              <button
+                type="button"
+                onClick={() => setTurnoParaCierre('manana')}
+                className={`py-1.5 px-1.5 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                  turnoParaCierre === 'manana'
+                    ? 'bg-primary text-white shadow-xs'
+                    : 'text-dental-deep-navy hover:bg-white/80'
+                }`}
+              >
+                🌅 Mañana
               </button>
               <button
                 type="button"
-                disabled={isSubmittingCierre}
-                onClick={handleEjecutarCierreDiario}
-                className="flex-1 py-3 rounded-xl bg-status-success hover:bg-emerald-600 text-white font-bold text-xs shadow-md transition-all active:scale-95 flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                onClick={() => setTurnoParaCierre('tarde')}
+                className={`py-1.5 px-1.5 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                  turnoParaCierre === 'tarde'
+                    ? 'bg-primary text-white shadow-xs'
+                    : 'text-dental-deep-navy hover:bg-white/80'
+                }`}
               >
-                <span className="material-symbols-outlined text-[16px]">check_circle</span>
-                <span>{isSubmittingCierre ? 'Guardando...' : 'Confirmar Cierre'}</span>
+                🌆 Tarde
               </button>
+              <button
+                type="button"
+                onClick={() => setTurnoParaCierre('dia_completo')}
+                className={`py-1.5 px-1.5 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                  turnoParaCierre === 'dia_completo'
+                    ? 'bg-dental-deep-navy text-white shadow-xs'
+                    : 'text-dental-deep-navy hover:bg-white/80'
+                }`}
+              >
+                📅 Día Completo
+              </button>
+            </div>
+
+            {/* Cajero + Nota compactos */}
+            <div className="grid grid-cols-1 gap-2">
+              <input
+                type="text"
+                value={cajeroNombre}
+                onChange={(e) => setCajeroNombre(e.target.value)}
+                placeholder="Cajero / Recepcionista responsable"
+                className="w-full h-9 px-3 rounded-xl bg-surface-subtle-ice border border-border-subtle text-xs text-dental-deep-navy focus:outline-none focus:ring-2 focus:ring-primary font-bold"
+              />
+              <input
+                type="text"
+                value={observacionesCierre}
+                onChange={(e) => setObservacionesCierre(e.target.value)}
+                placeholder="Observación / Nota de caja (opcional)"
+                className="w-full h-9 px-3 rounded-xl bg-surface-subtle-ice border border-border-subtle text-xs text-dental-deep-navy focus:outline-none focus:ring-2 focus:ring-primary font-medium"
+              />
+            </div>
+
+            {cierreError && (
+              <div className="p-2 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-[11px] font-bold flex items-center gap-1.5">
+                <span className="material-symbols-outlined text-[15px] shrink-0">error</span>
+                <span>{cierreError}</span>
+              </div>
+            )}
+
+            {/* Acciones */}
+            <div className="flex flex-col gap-2 pt-0.5">
+              <button
+                type="button"
+                onClick={() => {
+                  const etiquetaTurno =
+                    turnoParaCierre === 'manana'
+                      ? 'Turno Mañana (Pre-Cierre)'
+                      : turnoParaCierre === 'tarde'
+                      ? 'Turno Tarde'
+                      : 'Día Completo';
+                  const hoyYmd = getFechaHoyVenezuelaIso();
+                  const toCaracasYmd = (raw?: string): string => {
+                    if (!raw) return '';
+                    const d = new Date(raw.includes('T') || raw.endsWith('Z') ? raw : `${raw.replace(' ', 'T')}Z`);
+                    if (isNaN(d.getTime())) return String(raw).slice(0, 10);
+                    return new Date(d.getTime() - 4 * 60 * 60 * 1000).toISOString().slice(0, 10);
+                  };
+                  const pagosHoy = pagosRealizados.filter((p) => toCaracasYmd(p.selladoUtc || p.fechaPago) === hoyYmd);
+                  const sumBs = (pred: (m: string) => boolean) =>
+                    pagosHoy
+                      .filter((p) => pred(p.metodo))
+                      .reduce((acc, p) => acc + Number(p.montoBs || Number(p.montoUsd || 0) * (p.tasaBcv || tasaBcv)), 0);
+                  const totalUsdHoy = pagosHoy.reduce((acc, p) => acc + Number(p.montoUsd || 0), 0);
+                  const totalUsdCalc = Math.max(totalUsdHoy, Number(resumenCobros.cobradoHoyUsd || 0));
+                  const totalBsCalc = pagosHoy.length > 0
+                    ? pagosHoy.reduce((acc, p) => acc + Number(p.montoBs || Number(p.montoUsd || 0) * (p.tasaBcv || tasaBcv)), 0)
+                    : Number(resumenCobros.cobradoHoyBs || totalUsdCalc * tasaBcv);
+                  setCierreImgFeedback(null);
+                  setCierreResumenModalData({
+                    id: `PREV-${hoyYmd}`,
+                    fecha: hoyYmd,
+                    turnoEtiqueta: etiquetaTurno,
+                    esParcial: turnoParaCierre !== 'dia_completo',
+                    sedeLabel:
+                      filtroSedeFinanciera === 'ambas'
+                        ? 'Ambas Sedes (Consolidado)'
+                        : `Sede ${filtroSedeFinanciera === 'victoria' ? 'La Victoria' : 'Colonia Tovar'}`,
+                    tasaBcv,
+                    cerradoPor: `${cajeroNombre} • Vista Previa`,
+                    observaciones: observacionesCierre.trim() || 'Resumen preliminar antes de confirmar cierre',
+                    totalUsd: totalUsdCalc,
+                    totalBs: totalBsCalc,
+                    egresosCajaUsd: egresosCajaHoyUsd,
+                    netoEnCajaUsd: Number((totalUsdCalc - egresosCajaHoyUsd).toFixed(2)),
+                    cantidadPagos: pagosHoy.length,
+                    efectivoUsd: pagosHoy
+                      .filter((p) => p.metodo === 'efectivo_usd' || (p.metodo as string) === 'divisas_efectivo')
+                      .reduce((acc, p) => acc + Number(p.montoUsd || 0), 0),
+                    efectivoBs: sumBs((m) => m === 'efectivo_bs'),
+                    pagoMovilBs: sumBs((m) => m === 'pago_movil'),
+                    puntoVentaBs: sumBs((m) => m === 'punto_venta'),
+                    transferenciaBs: sumBs((m) => m === 'transferencia'),
+                    totalVictoriaUsd:
+                      filtroSedeFinanciera === 'ambas' ? Number(resumenCobros.victoria?.cobradoHoyUsd || 0) : undefined,
+                    totalTovarUsd:
+                      filtroSedeFinanciera === 'ambas' ? Number(resumenCobros.tovar?.cobradoHoyUsd || 0) : undefined,
+                    esVistaPrevia: true,
+                  });
+                }}
+                className="w-full py-2 px-3 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-900 border border-indigo-200 font-bold text-xs transition-all active:scale-95 flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <span className="material-symbols-outlined text-[16px]">image</span>
+                <span>Ver Resumen / Imagen PNG</span>
+              </button>
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCierreError(null);
+                    setModalCierreDiario(false);
+                  }}
+                  className="py-2.5 rounded-xl bg-surface-subtle-ice text-secondary font-bold text-xs hover:bg-border-subtle transition-all active:scale-95 cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  disabled={isSubmittingCierre}
+                  onClick={handleEjecutarCierreDiario}
+                  className="py-2.5 rounded-xl bg-status-success hover:bg-emerald-600 text-white font-bold text-xs shadow-md transition-all active:scale-95 flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <span className="material-symbols-outlined text-[16px]">check_circle</span>
+                  <span>{isSubmittingCierre ? 'Guardando...' : 'Confirmar Cierre'}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Ventana Flotante: Resumen de Cierre Total / Parcial (Una sola pantalla en móvil, sin scroll vertical) */}
+      {cierreResumenModalData && (
+        <div
+          className="fixed inset-0 z-[70] bg-dental-deep-navy/75 motion-focus-backdrop flex items-center justify-center p-3 animate-in fade-in duration-200"
+          onClick={() => setCierreResumenModalData(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="motion-shared-modal bg-surface-clean-white w-full max-w-md rounded-2xl overflow-hidden shadow-2xl border border-border-subtle flex flex-col"
+          >
+            {/* Cabecera compacta diferenciada Total vs Parcial */}
+            <div
+              className={`px-3.5 py-2.5 text-white flex items-center justify-between gap-2.5 ${
+                cierreResumenModalData.esParcial
+                  ? 'bg-gradient-to-r from-[#17121D] via-amber-800 to-amber-500'
+                  : 'bg-gradient-to-r from-[#17121D] via-teal-800 to-emerald-500'
+              }`}
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-white p-1 flex items-center justify-center shrink-0 shadow-sm">
+                  <img
+                    src="/brand/logo-odontosalud-vertical.png"
+                    alt="OdontoSalud"
+                    className="w-full h-full object-contain"
+                  />
+                </div>
+                <div className="min-w-0">
+                  <span className="text-[10px] font-mono font-black uppercase tracking-wider text-white/90 block leading-tight">
+                    {cierreResumenModalData.esParcial ? 'Cierre Parcial' : 'Cierre Total'}
+                    {cierreResumenModalData.esVistaPrevia ? ' • Previa' : ' • Auditado D1'}
+                  </span>
+                  <h4 className="font-display font-extrabold text-sm truncate leading-tight">
+                    {cierreResumenModalData.sedeLabel}
+                  </h4>
+                  <span className="text-[11px] text-white/90 block truncate leading-tight">
+                    {cierreResumenModalData.fecha} • {cierreResumenModalData.turnoEtiqueta}
+                  </span>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCierreResumenModalData(null)}
+                className="w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center shrink-0 cursor-pointer"
+                aria-label="Cerrar resumen"
+              >
+                <span className="material-symbols-outlined text-[18px]">close</span>
+              </button>
+            </div>
+
+            {/* Cuerpo compacto legible en una sola vista sin scroll */}
+            <div className="p-3.5 flex flex-col gap-2.5">
+              <div className="flex items-center justify-between text-[11px] text-secondary font-mono border-b border-border-subtle pb-1.5">
+                <span className="truncate">Ref: <strong className="text-dental-deep-navy">{cierreResumenModalData.id}</strong></span>
+                <span className="shrink-0">BCV: <strong className="text-primary">{cierreResumenModalData.tasaBcv.toFixed(2)} Bs/$</strong></span>
+              </div>
+
+              {/* 3 KPIs principales */}
+              <div className="grid grid-cols-3 gap-2 text-center">
+                <div className="py-2 px-1.5 rounded-xl bg-emerald-50 border border-emerald-200">
+                  <span className="text-[10px] font-bold uppercase text-emerald-900 block leading-tight">Ingresos</span>
+                  <span className="font-display font-black text-sm text-emerald-800 block mt-0.5">
+                    ${cierreResumenModalData.totalUsd.toFixed(2)}
+                  </span>
+                </div>
+                <div className="py-2 px-1.5 rounded-xl bg-rose-50 border border-rose-200">
+                  <span className="text-[10px] font-bold uppercase text-rose-900 block leading-tight">Gastos</span>
+                  <span className="font-display font-black text-sm text-rose-700 block mt-0.5">
+                    -${cierreResumenModalData.egresosCajaUsd.toFixed(2)}
+                  </span>
+                </div>
+                <div className="py-2 px-1.5 rounded-xl bg-surface-subtle-ice border border-border-subtle">
+                  <span className="text-[10px] font-bold uppercase text-dental-deep-navy block leading-tight">Neto Caja</span>
+                  <span className={`font-display font-black text-sm block mt-0.5 ${cierreResumenModalData.netoEnCajaUsd >= 0 ? 'text-dental-deep-navy' : 'text-rose-700'}`}>
+                    {cierreResumenModalData.netoEnCajaUsd < 0 ? '-' : ''}${Math.abs(cierreResumenModalData.netoEnCajaUsd).toFixed(2)}
+                  </span>
+                </div>
+              </div>
+
+              {/* Desglose en grilla 2 columnas (3 filas compactas) */}
+              <div className="p-2.5 rounded-xl bg-surface-subtle-ice border border-border-subtle flex flex-col gap-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] font-black uppercase tracking-wider text-dental-deep-navy">
+                    Desglose por Método
+                  </span>
+                  <span className="text-[10px] font-bold text-secondary">
+                    {cierreResumenModalData.cantidadPagos} pagos
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+                  <div className="bg-white/80 rounded-lg px-2 py-1.5 border border-border-subtle/70">
+                    <span className="text-[10px] text-secondary block leading-tight">Efectivo USD</span>
+                    <strong className="font-mono text-emerald-700 text-xs">${cierreResumenModalData.efectivoUsd.toFixed(2)}</strong>
+                  </div>
+                  <div className="bg-white/80 rounded-lg px-2 py-1.5 border border-border-subtle/70">
+                    <span className="text-[10px] text-secondary block leading-tight">Efectivo Bs</span>
+                    <strong className="font-mono text-amber-700 text-xs">Bs. {cierreResumenModalData.efectivoBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
+                  </div>
+                  <div className="bg-white/80 rounded-lg px-2 py-1.5 border border-border-subtle/70">
+                    <span className="text-[10px] text-secondary block leading-tight">Pago Móvil</span>
+                    <strong className="font-mono text-sky-700 text-xs">Bs. {cierreResumenModalData.pagoMovilBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
+                  </div>
+                  <div className="bg-white/80 rounded-lg px-2 py-1.5 border border-border-subtle/70">
+                    <span className="text-[10px] text-secondary block leading-tight">Punto de Venta</span>
+                    <strong className="font-mono text-indigo-700 text-xs">Bs. {cierreResumenModalData.puntoVentaBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
+                  </div>
+                  <div className="bg-white/80 rounded-lg px-2 py-1.5 border border-border-subtle/70">
+                    <span className="text-[10px] text-secondary block leading-tight">Transferencia</span>
+                    <strong className="font-mono text-pink-700 text-xs">Bs. {cierreResumenModalData.transferenciaBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
+                  </div>
+                  <div className="bg-white/80 rounded-lg px-2 py-1.5 border border-border-subtle/70">
+                    <span className="text-[10px] text-secondary block leading-tight">Equiv. Total Bs</span>
+                    <strong className="font-mono text-dental-deep-navy text-xs">Bs. {cierreResumenModalData.totalBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
+                  </div>
+                </div>
+              </div>
+
+              {cierreResumenModalData.observaciones && (
+                <div className="px-2.5 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-amber-900 truncate">
+                  <strong>Nota:</strong> {cierreResumenModalData.observaciones}
+                </div>
+              )}
+
+              {cierreImgFeedback && (
+                <div className="px-2.5 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-[11px] font-bold truncate">
+                  {cierreImgFeedback}
+                </div>
+              )}
+
+              {/* Una sola fila de botones siempre alcanzables */}
+              <div className="grid grid-cols-3 gap-2 pt-0.5">
+                <button
+                  type="button"
+                  disabled={isExportingCierreImg}
+                  onClick={async () => {
+                    setIsExportingCierreImg(true);
+                    try {
+                      const status = await shareCierreResumenImage(cierreResumenModalData);
+                      if (status === 'shared') setCierreImgFeedback('✅ Resumen PNG compartido.');
+                      else if (status === 'downloaded') setCierreImgFeedback('✅ PNG descargado y texto copiado.');
+                    } catch (err: any) {
+                      setCierreImgFeedback(err?.message || 'Error al generar imagen.');
+                    } finally {
+                      setIsExportingCierreImg(false);
+                    }
+                  }}
+                  className="h-10 px-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-bold text-xs shadow-sm active:scale-95 transition-all flex items-center justify-center gap-1 cursor-pointer"
+                >
+                  <span className="material-symbols-outlined text-[16px]">share</span>
+                  <span>{isExportingCierreImg ? '...' : 'Compartir'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={isExportingCierreImg}
+                  onClick={async () => {
+                    setIsExportingCierreImg(true);
+                    try {
+                      const fn = await downloadCierreResumenImage(cierreResumenModalData);
+                      setCierreImgFeedback(`✅ Descargado: ${fn}`);
+                    } catch (err: any) {
+                      setCierreImgFeedback(err?.message || 'Error al descargar imagen.');
+                    } finally {
+                      setIsExportingCierreImg(false);
+                    }
+                  }}
+                  className="h-10 px-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold text-xs shadow-sm active:scale-95 transition-all flex items-center justify-center gap-1 cursor-pointer"
+                >
+                  <span className="material-symbols-outlined text-[16px]">download</span>
+                  <span>PNG</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setCierreResumenModalData(null)}
+                  className="h-10 px-2 rounded-xl bg-dental-deep-navy hover:bg-primary text-white font-bold text-xs active:scale-95 transition-all cursor-pointer"
+                >
+                  Listo
+                </button>
+              </div>
             </div>
           </div>
         </div>

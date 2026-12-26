@@ -2,11 +2,12 @@ import React, { useState, useEffect } from 'react';
 import { ApiClient } from '../../services/api';
 import { useThemePalette } from '../../context/ThemePaletteContext';
 import { MOTION_EFFECTS_CATALOG, useMotionEffects } from '../../context/MotionEffectsContext';
-import { AuditoriaAccionItem, CorporatePaletteId, EdgeHealthMetrics } from '../../types/clinical';
+import { AuditoriaAccionItem, CorporatePaletteId, EdgeHealthMetrics, VictoriaAdminStatusPayload } from '../../types/clinical';
 import { LiveApiMotionGraphic } from './LiveApiMotionGraphic';
 import { ArchitectureMotionDiagram } from './ArchitectureMotionDiagram';
 import { NovedadesReportSection } from './NovedadesReportSection';
 import { UserAuthenticationCard } from './UserAuthenticationCard';
+import { VictoriaControlPanel } from './VictoriaControlPanel';
 import { TabId } from '../layout/BottomNavigation';
 
 interface SuperAdminViewProps {
@@ -16,23 +17,26 @@ interface SuperAdminViewProps {
 export const SuperAdminView: React.FC<SuperAdminViewProps> = ({ onNavigateTab }) => {
   const { activePaletteId, palettes, setPalette } = useThemePalette();
   const { effects, toggleEffect, setAllEffects } = useMotionEffects();
-  const [subTab, setSubTab] = useState<'usuarios_auth' | 'paletas' | 'motion_apis' | 'novedades' | 'auditoria'>('usuarios_auth');
+  const [subTab, setSubTab] = useState<'usuarios_auth' | 'victoria_ia' | 'paletas' | 'motion_apis' | 'novedades' | 'auditoria'>('usuarios_auth');
   const [health, setHealth] = useState<EdgeHealthMetrics | null>(null);
   const [auditorias, setAuditorias] = useState<AuditoriaAccionItem[]>([]);
   const [landingMetrics, setLandingMetrics] = useState<Awaited<ReturnType<typeof ApiClient.getLandingMetrics>>>(null);
+  const [victoriaStatus, setVictoriaStatus] = useState<VictoriaAdminStatusPayload | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
   const cargarTelemetriaYAuditoria = async () => {
     setIsRefreshing(true);
     try {
-      const [h, aud, lm] = await Promise.all([
+      const [h, aud, lm, vs] = await Promise.all([
         ApiClient.getEdgeHealthMetrics(),
         ApiClient.getAuditoriaAcciones(30),
         ApiClient.getLandingMetrics(),
+        ApiClient.getVictoriaAdminStatus(),
       ]);
       setHealth(h);
       setAuditorias(aud || []);
       setLandingMetrics(lm);
+      if (vs.data) setVictoriaStatus(vs.data);
     } finally {
       setIsRefreshing(false);
     }
@@ -190,6 +194,90 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({ onNavigateTab })
             </div>
           </div>
         </div>
+
+        {/* 2 KPIs Clave de VictorIA IA (Clic para abrir Tablero de Control) */}
+        <div className="relative z-10 grid grid-cols-1 sm:grid-cols-2 gap-3 mt-3 pt-3 border-t border-white/10">
+          <button
+            type="button"
+            onClick={() => setSubTab('victoria_ia')}
+            className="p-3 rounded-2xl bg-fuchsia-950/45 hover:bg-fuchsia-950/65 border border-fuchsia-400/35 text-left transition-all active:scale-[0.99] cursor-pointer flex items-center justify-between gap-3"
+          >
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <span className="text-[10px] uppercase font-bold text-fuchsia-200">VictorIA • Efectividad</span>
+                <span
+                  className={`inline-flex items-center gap-1 text-[9px] font-black px-1.5 py-0.5 rounded-full border ${
+                    victoriaStatus?.config.enabled !== false
+                      ? 'bg-emerald-500/20 text-emerald-200 border-emerald-400/40'
+                      : 'bg-rose-500/25 text-rose-100 border-rose-300/40'
+                  }`}
+                >
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      victoriaStatus?.config.enabled !== false ? 'bg-emerald-400 animate-pulse' : 'bg-rose-400'
+                    }`}
+                  />
+                  {victoriaStatus?.config.enabled !== false ? 'ACTIVA' : 'PAUSADA'}
+                </span>
+              </div>
+              <div className="flex items-baseline gap-2 mt-1 flex-wrap">
+                <span className="font-display font-black text-xl text-white tabular-nums">
+                  {victoriaStatus ? `${victoriaStatus.efectividad.tasaAutoservicioPct.toFixed(1)}%` : '100.0%'}
+                </span>
+                <span className="text-[10px] text-fuchsia-200/90 font-semibold">
+                  autoservicio • {victoriaStatus?.efectividad.totalConversaciones ?? 0} chats ({victoriaStatus?.efectividad.resolucionNivel0Pct.toFixed(0) ?? 100}% Nivel 0)
+                </span>
+              </div>
+            </div>
+            <span className="material-symbols-outlined text-[22px] text-fuchsia-300 shrink-0">smart_toy</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSubTab('victoria_ia')}
+            className="p-3 rounded-2xl bg-indigo-950/45 hover:bg-indigo-950/65 border border-indigo-400/35 text-left transition-all active:scale-[0.99] cursor-pointer flex items-center justify-between gap-3"
+          >
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] uppercase font-bold text-indigo-200">VictorIA • Cuota Gratuita AI (Hoy)</span>
+                <span className="text-[10px] font-mono font-bold text-emerald-300">
+                  {victoriaStatus
+                    ? `${Math.min(100, Math.round((victoriaStatus.cuotaDiariaKv.neuronsEstimadosHoy / Math.max(1, victoriaStatus.cuotaDiariaKv.neuronsLimiteGratis)) * 100))}%`
+                    : '0%'} · $0
+                </span>
+              </div>
+              <div className="flex items-baseline gap-2 mt-1 flex-wrap">
+                <span className="font-display font-black text-xl text-amber-300 tabular-nums">
+                  {(victoriaStatus?.cuotaDiariaKv.neuronsEstimadosHoy ?? 0).toLocaleString('en-US')}
+                </span>
+                <span className="text-[10px] text-indigo-200/90 font-semibold">
+                  / 10,000 Neurons • {victoriaStatus?.cuotaDiariaKv.chatUsado ?? 0} chat · {victoriaStatus?.cuotaDiariaKv.informesUsado ?? 0} inf.
+                </span>
+              </div>
+              <div className="h-1.5 w-full rounded-full bg-white/10 overflow-hidden mt-1.5">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-emerald-400 via-cyan-300 to-amber-300 transition-all duration-500"
+                  style={{
+                    width: `${Math.max(
+                      3,
+                      Math.min(
+                        100,
+                        victoriaStatus
+                          ? Math.round(
+                              (victoriaStatus.cuotaDiariaKv.neuronsEstimadosHoy /
+                                Math.max(1, victoriaStatus.cuotaDiariaKv.neuronsLimiteGratis)) *
+                                100
+                            )
+                          : 3
+                      )
+                    )}%`,
+                  }}
+                />
+              </div>
+            </div>
+            <span className="material-symbols-outlined text-[22px] text-amber-300 shrink-0">bolt</span>
+          </button>
+        </div>
       </section>
 
       {/* =========================================================================
@@ -208,6 +296,19 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({ onNavigateTab })
           >
             <span className={`material-symbols-outlined text-[17px] ${subTab === 'usuarios_auth' ? 'text-vibrant-cyan' : 'text-primary'}`}>shield_person</span>
             <span>Autenticación de Usuarios & RBAC</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSubTab('victoria_ia')}
+            className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all active:scale-95 flex items-center gap-1.5 cursor-pointer ${
+              subTab === 'victoria_ia'
+                ? 'bg-dental-deep-navy text-white shadow-md'
+                : 'text-secondary hover:text-dental-deep-navy hover:bg-surface-subtle-ice'
+            }`}
+          >
+            <span className={`material-symbols-outlined text-[17px] ${subTab === 'victoria_ia' ? 'text-fuchsia-300' : 'text-fuchsia-600'}`}>smart_toy</span>
+            <span>Control VictorIA</span>
           </button>
 
           <button
@@ -274,6 +375,11 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({ onNavigateTab })
           onNavigateTab={onNavigateTab}
           onAuditEvent={cargarTelemetriaYAuditoria}
         />
+      )}
+
+      {/* 0.5. Tablero de Control de VictorIA IA (Encendido/Apagado, Canales, Cuotas y Efectividad) */}
+      {subTab === 'victoria_ia' && (
+        <VictoriaControlPanel onAuditEvent={cargarTelemetriaYAuditoria} />
       )}
 
       {/* 1. Motion Graphics de APIs y Diagrama de Funcionamiento */}

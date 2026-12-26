@@ -27,6 +27,12 @@ import {
   CorporatePaletteId,
   UsuarioSistemaItem,
   RolUsuarioSistema,
+  InformeCompletoPayload,
+  InformeDiagnosticoEjecutivo,
+  InformePeriodoTipo,
+  InformeSedeFiltro,
+  VictoriaAdminStatusPayload,
+  VictoriaRuntimeConfig,
 } from '../types/clinical';
 import { getAuthToken } from '../utils/userSession';
 
@@ -1670,6 +1676,169 @@ export class ApiClient {
       return { success: true };
     } catch (err: any) {
       return { success: false, error: err?.message || 'Error de conexión' };
+    }
+  }
+
+  // Centro de Informes Gerenciales (Fase 1)
+  static async getInformeCompleto(params: {
+    sede?: InformeSedeFiltro;
+    periodo?: InformePeriodoTipo;
+    desde?: string;
+    hasta?: string;
+    invTotal?: number;
+    invAlerta?: number;
+    labTotal?: number;
+    labPend?: number;
+  }): Promise<{ data: InformeCompletoPayload | null; error?: string }> {
+    try {
+      const qs = new URLSearchParams();
+      if (params.sede) qs.set('sede', params.sede);
+      if (params.periodo) qs.set('periodo', params.periodo);
+      if (params.desde) qs.set('desde', params.desde);
+      if (params.hasta) qs.set('hasta', params.hasta);
+      if (params.invTotal !== undefined) qs.set('invTotal', String(params.invTotal));
+      if (params.invAlerta !== undefined) qs.set('invAlerta', String(params.invAlerta));
+      if (params.labTotal !== undefined) qs.set('labTotal', String(params.labTotal));
+      if (params.labPend !== undefined) qs.set('labPend', String(params.labPend));
+
+      const validSede = params.sede === 'victoria' || params.sede === 'tovar' ? params.sede : undefined;
+      const res = await fetch(`${API_BASE_URL}/informes/completo?${qs.toString()}`, {
+        headers: this.getHeaders(validSede, false),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        return { data: null, error: (data as any)?.error || `Error HTTP ${res.status} al cargar informe.` };
+      }
+      return { data: data as InformeCompletoPayload };
+    } catch (err: any) {
+      return { data: null, error: err?.message || 'Error de conexión al generar el informe gerencial.' };
+    }
+  }
+
+  // VictorIA Analista Financiero-Operativo (Fase 2)
+  static async analizarInformeConVictoria(params: {
+    sede?: InformeSedeFiltro;
+    periodo?: InformePeriodoTipo;
+    desde?: string;
+    hasta?: string;
+    forceRefresh?: boolean;
+    invTotal?: number;
+    invAlerta?: number;
+    labTotal?: number;
+    labPend?: number;
+  }): Promise<{
+    diagnostico: InformeDiagnosticoEjecutivo | null;
+    cached?: boolean;
+    quotaExceeded?: boolean;
+    error?: string;
+  }> {
+    try {
+      const validSede = params.sede === 'victoria' || params.sede === 'tovar' ? params.sede : undefined;
+      const res = await fetch(`${API_BASE_URL}/informes/analisis-victoria`, {
+        method: 'POST',
+        headers: this.getHeaders(validSede),
+        body: JSON.stringify(params),
+      });
+      const data = (await res.json().catch(() => null)) as any;
+      if (!res.ok || !data?.diagnostico) {
+        return { diagnostico: null, error: data?.error || `Error HTTP ${res.status} al analizar con VictorIA.` };
+      }
+      return {
+        diagnostico: data.diagnostico as InformeDiagnosticoEjecutivo,
+        cached: Boolean(data.cached),
+        quotaExceeded: Boolean(data.quotaExceeded),
+      };
+    } catch (err: any) {
+      return { diagnostico: null, error: err?.message || 'Error de conexión con VictorIA.' };
+    }
+  }
+
+  // VictorIA Chat Web Híbrido D1 + Workers AI (Fase 2)
+  static async enviarMensajeVictoria(params: {
+    message: string;
+    sedeId: SedeId;
+    history?: Array<{ sender: 'user' | 'ai'; text: string }>;
+  }): Promise<{
+    success: boolean;
+    reply?: string;
+    level?: string;
+    modelUsed?: string;
+    requiresHuman?: boolean;
+    quickActions?: string[];
+    error?: string;
+  }> {
+    try {
+      const res = await fetch(`${API_BASE_URL}/public/victoria/chat`, {
+        method: 'POST',
+        headers: this.getHeaders(params.sedeId),
+        body: JSON.stringify(params),
+      });
+      const data = (await res.json().catch(() => ({}))) as any;
+      if (!res.ok || !data?.reply) {
+        return { success: false, error: data?.error || 'VictorIA no respondió en este momento.' };
+      }
+      return data;
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'Error de conexión con VictorIA.' };
+    }
+  }
+
+  // Tablero de Control de VictorIA en Admin
+  static async getVictoriaAdminStatus(): Promise<{ data: VictoriaAdminStatusPayload | null; error?: string }> {
+    try {
+      const res = await fetch(`${API_BASE_URL}/victoria/status`, {
+        headers: this.getHeaders(undefined, false),
+      });
+      const data = (await res.json().catch(() => null)) as any;
+      if (!res.ok || !data?.ok) {
+        return { data: null, error: data?.error || `Error HTTP ${res.status}` };
+      }
+      return { data: data as VictoriaAdminStatusPayload };
+    } catch (err: any) {
+      return { data: null, error: err?.message || 'Error consultando estado de VictorIA.' };
+    }
+  }
+
+  static async saveVictoriaConfig(
+    patch: Partial<VictoriaRuntimeConfig>
+  ): Promise<{ ok: boolean; config?: VictoriaRuntimeConfig; error?: string }> {
+    try {
+      const res = await fetch(`${API_BASE_URL}/victoria/config`, {
+        method: 'PUT',
+        headers: this.getHeaders(),
+        body: JSON.stringify(patch),
+      });
+      const data = (await res.json().catch(() => ({}))) as any;
+      if (!res.ok || !data?.ok) {
+        return { ok: false, error: data?.error || 'No se pudo actualizar configuración de VictorIA.' };
+      }
+      return { ok: true, config: data.config as VictoriaRuntimeConfig };
+    } catch (err: any) {
+      return { ok: false, error: err?.message || 'Error de conexión al guardar configuración.' };
+    }
+  }
+
+  static async pingVictoriaEngine(): Promise<{
+    ok: boolean;
+    latencyMs?: number;
+    level?: string;
+    modelUsed?: string;
+    replyPreview?: string;
+    error?: string;
+  }> {
+    try {
+      const res = await fetch(`${API_BASE_URL}/victoria/test-ping`, {
+        method: 'POST',
+        headers: this.getHeaders(),
+        body: JSON.stringify({}),
+      });
+      const data = (await res.json().catch(() => ({}))) as any;
+      if (!res.ok || !data?.ok) {
+        return { ok: false, error: data?.error || 'Fallo en prueba de salud de VictorIA.' };
+      }
+      return data;
+    } catch (err: any) {
+      return { ok: false, error: err?.message || 'Error de conexión al probar VictorIA.' };
     }
   }
 }
