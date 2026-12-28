@@ -4,8 +4,8 @@
 estado_sesion: libre          # libre | en_curso
 entorno_activo: ninguno       # ryzen7 | ryzen5 | nube | ninguno
 rama_activa: main
-ultimo_commit: 5efaf39
-actualizado_utc: 2026-12-28T16:45Z
+ultimo_commit: 058ecd4
+actualizado_utc: 2026-12-28T17:46Z
 ```
 
 - **Fecha de cierre:** 2026-12-26
