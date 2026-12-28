@@ -853,6 +853,8 @@ export class ApiClient {
       tratamiento: string;
       odontologoId: string;
       odontologoNombre?: string;
+      higienistaId?: string;
+      higienistaNombre?: string;
       montoUsd: number;
       tipoPago?: 'completo' | 'abono';
       montoTotalTratamientoUsd?: number;
@@ -874,6 +876,8 @@ export class ApiClient {
     presupuestoCodigo?: string;
     odontologoId?: string;
     odontologoNombre?: string;
+    higienistaId?: string;
+    higienistaNombre?: string;
     montoUsd?: number;
     montoBs?: number;
     tasaBcv?: number;

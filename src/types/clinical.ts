@@ -143,6 +143,10 @@ export interface Presupuesto {
   referenciaReservaCita?: string;
   esCitaHoy?: boolean;
   doctorTratante?: string;
+  odontologoId?: string;
+  odontologoNombre?: string;
+  higienistaId?: string;
+  higienistaNombre?: string;
 }
 
 export type MetodoPago =
@@ -177,6 +181,8 @@ export interface PagoRegistroRequest {
   selladoUtc?: string;
   sedeId?: SedeId;
   ocrMetadata?: OcrAuditoriaMetadata;
+  higienistaId?: string;
+  higienistaNombre?: string;
 }
 
 export interface PagoItem {
@@ -188,6 +194,8 @@ export interface PagoItem {
   procedimiento?: string;
   odontologoId?: string;
   odontologoNombre?: string;
+  higienistaId?: string;
+  higienistaNombre?: string;
   sedeId?: SedeId;
   ubicacionMetodo?: 'gps' | 'wifi_ip' | 'manual' | string;
   montoUsd: number;
@@ -383,6 +391,8 @@ export interface PacienteItem {
   estado?: 'pendiente' | 'confirmada' | 'en_sillon' | 'completada' | 'cancelada';
   esUrgencia?: boolean;
   avatarUrl?: string;
+  saldoDeudorTotalUsd?: number;
+  presupuestosPendientes?: Presupuesto[];
 }
 
 export interface CondicionMedicaItem {

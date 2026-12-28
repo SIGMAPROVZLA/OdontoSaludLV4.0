@@ -1416,6 +1416,63 @@ app.get('/api/pacientes/cedula/:cedula', async (c) => {
     });
   }
 
+  // Consultar presupuestos con saldo deudor en D1 (solo para usuarios autenticados)
+  const deudasRes: any = await db
+    .prepare(`
+      SELECT
+        pr.id,
+        pr.codigo,
+        pr.paciente_id,
+        pr.sede_id,
+        pr.monto_total_usd,
+        COALESCE(pr.monto_abonado_usd, 0) AS monto_abonado_usd,
+        ROUND(MAX(0, pr.monto_total_usd - COALESCE(pr.monto_abonado_usd, 0)), 2) AS saldo_pendiente_usd,
+        COALESCE(pr.tasa_bcv_referencia, 0) AS tasa_bcv_referencia,
+        pr.procedimiento,
+        pr.odontologo_id,
+        pr.odontologo_nombre,
+        pr.higienista_id,
+        pr.higienista_nombre,
+        pr.estado,
+        pr.created_at
+      FROM presupuestos pr
+      LEFT JOIN pacientes pac ON pr.paciente_id = pac.id
+      WHERE (
+        pr.paciente_id = ?
+        OR REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(LOWER(COALESCE(pac.cedula, '')), '.', ''), '-', ''), 'v', ''), 'e', ''), 'j', ''), 'g', ''), ' ', '') = ?
+      )
+        AND pr.estado NOT IN ('anulado', 'pagado')
+        AND ROUND(pr.monto_total_usd - COALESCE(pr.monto_abonado_usd, 0), 2) > 0
+      ORDER BY pr.created_at DESC
+    `)
+    .bind(row.id, cleanCedula)
+    .all();
+
+  const presupuestosPendientes = (deudasRes?.results || []).map((pr: any) => ({
+    id: pr.id,
+    codigo: pr.codigo,
+    pacienteId: pr.paciente_id,
+    pacienteNombre: row.nombres,
+    pacienteCedula: row.cedula,
+    sedeId: pr.sede_id || row.sede_id || 'victoria',
+    montoTotalUsd: Number(pr.monto_total_usd || 0),
+    montoAbonadoUsd: Number(pr.monto_abonado_usd || 0),
+    saldoPendienteUsd: Number(pr.saldo_pendiente_usd || 0),
+    tasaBcvReferencia: Number(pr.tasa_bcv_referencia || 0),
+    procedimiento: pr.procedimiento || 'Tratamiento Odontológico',
+    odontologoId: pr.odontologo_id || undefined,
+    odontologoNombre: pr.odontologo_nombre || undefined,
+    doctorTratante: pr.odontologo_nombre || undefined,
+    higienistaId: pr.higienista_id || undefined,
+    higienistaNombre: pr.higienista_nombre || undefined,
+    estado: pr.estado,
+    createdAt: pr.created_at || '',
+  }));
+
+  const saldoDeudorTotalUsd = Number(
+    presupuestosPendientes.reduce((acc: number, p: any) => acc + Number(p.saldoPendienteUsd || 0), 0).toFixed(2)
+  );
+
   return c.json({
     id: row.id,
     nombres: row.nombres,
@@ -1432,6 +1489,8 @@ app.get('/api/pacientes/cedula/:cedula', async (c) => {
     doctorNombre: row.doctor_nombre,
     sedeId: row.sede_id,
     estado: row.estado,
+    saldoDeudorTotalUsd,
+    presupuestosPendientes,
   });
 });
 
@@ -2092,6 +2151,8 @@ app.post('/api/presupuestos/cobro', async (c) => {
     sha256Hash: clientHash,
     selladoUtc: clientUtc,
     ocrMetadata,
+    higienistaId: bodyHigienistaId,
+    higienistaNombre: bodyHigienistaNombre,
   } = body || {};
 
   if (!presupuestoId || typeof presupuestoId !== 'string') {
@@ -2172,6 +2233,9 @@ app.post('/api/presupuestos/cobro', async (c) => {
   const nuevoAbonado = Number((abonadoActual + montoNum).toFixed(2));
   const nuevoEstado = nuevoAbonado >= totalUsd ? 'pagado' : 'aprobado_parcial';
 
+  const higienistaIdClean = typeof bodyHigienistaId === 'string' ? bodyHigienistaId.trim() : '';
+  const higienistaNombreClean = typeof bodyHigienistaNombre === 'string' ? bodyHigienistaNombre.trim() : '';
+
   // Transacción atómica por lotes (env.DB.batch) con incremento atómico SQL según AGENTS.md §1
   try {
     await db.batch([
@@ -2179,8 +2243,8 @@ app.post('/api/presupuestos/cobro', async (c) => {
         .prepare(
           `INSERT INTO pagos (
             id, presupuesto_id, monto_usd, monto_bs, tasa_bcv, metodo, referencia,
-            tipo_pago, foto_comprobante_data, sha256_hash, sellado_utc, estado
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'confirmado')`
+            tipo_pago, foto_comprobante_data, sha256_hash, sellado_utc, higienista_id, higienista_nombre, estado
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'confirmado')`
         )
         .bind(
           pagoId,
@@ -2193,19 +2257,23 @@ app.post('/api/presupuestos/cobro', async (c) => {
           tipo,
           fotoComprobanteData || null,
           sha256Hash,
-          selladoUtc
+          selladoUtc,
+          higienistaIdClean || null,
+          higienistaNombreClean || null
         ),
       db
         .prepare(
           `UPDATE presupuestos
            SET monto_abonado_usd = ROUND(COALESCE(monto_abonado_usd, 0) + ?, 2),
+               higienista_id = COALESCE(NULLIF(?, ''), higienista_id),
+               higienista_nombre = COALESCE(NULLIF(?, ''), higienista_nombre),
                estado = CASE
                  WHEN ROUND(COALESCE(monto_abonado_usd, 0) + ?, 2) >= ROUND(monto_total_usd, 2) THEN 'pagado'
                  ELSE 'aprobado_parcial'
                END
            WHERE id = ? AND estado NOT IN ('anulado', 'pagado')`
         )
-        .bind(montoNum, montoNum, presupuestoId),
+        .bind(montoNum, higienistaIdClean, higienistaNombreClean, montoNum, presupuestoId),
     ]);
   } catch (err: any) {
     const msg = String(err?.message || err);
@@ -2339,6 +2407,8 @@ app.post('/api/cobros/xpress', async (c) => {
     tratamiento,
     odontologoId,
     odontologoNombre,
+    higienistaId,
+    higienistaNombre,
     montoUsd,
     tipoPago,
     montoTotalTratamientoUsd,
@@ -2379,6 +2449,18 @@ app.post('/api/cobros/xpress', async (c) => {
     (docRow?.nombres && String(docRow.nombres).trim()) ||
     (typeof odontologoNombre === 'string' ? odontologoNombre.trim() : '') ||
     odontologoIdClean;
+
+  const higienistaIdClean = typeof higienistaId === 'string' ? higienistaId.trim() : '';
+  let higienistaNombreClean = typeof higienistaNombre === 'string' ? higienistaNombre.trim() : '';
+  if (higienistaIdClean) {
+    const higRow: any = await db
+      .prepare(`SELECT id, nombres FROM staff_higienistas WHERE id = ? LIMIT 1`)
+      .bind(higienistaIdClean)
+      .first();
+    if (higRow?.nombres) {
+      higienistaNombreClean = String(higRow.nombres).trim();
+    }
+  }
 
   const montoNum = Number(montoUsd);
   if (!montoNum || isNaN(montoNum) || montoNum <= 0) {
@@ -2484,8 +2566,9 @@ app.post('/api/cobros/xpress', async (c) => {
       .prepare(
         `INSERT INTO presupuestos (
           id, codigo, paciente_id, sede_id, monto_total_usd, monto_abonado_usd,
-          tasa_bcv_referencia, procedimiento, odontologo_id, odontologo_nombre, estado
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          tasa_bcv_referencia, procedimiento, odontologo_id, odontologo_nombre,
+          higienista_id, higienista_nombre, estado
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .bind(
         presupuestoId,
@@ -2498,14 +2581,17 @@ app.post('/api/cobros/xpress', async (c) => {
         tratamientoClean,
         odontologoIdClean,
         odontologoNombreClean,
+        higienistaIdClean || null,
+        higienistaNombreClean || null,
         estadoPresupuesto
       ),
     db
       .prepare(
         `INSERT INTO pagos (
           id, presupuesto_id, monto_usd, monto_bs, tasa_bcv, metodo, referencia,
-          tipo_pago, foto_comprobante_data, sha256_hash, sellado_utc, ubicacion_sede, ubicacion_metodo, estado
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'confirmado')`
+          tipo_pago, foto_comprobante_data, sha256_hash, sellado_utc, ubicacion_sede,
+          ubicacion_metodo, higienista_id, higienista_nombre, estado
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'confirmado')`
       )
       .bind(
         pagoId,
@@ -2520,7 +2606,9 @@ app.post('/api/cobros/xpress', async (c) => {
         sha256Hash,
         selladoUtc,
         sedeDestino,
-        ubicacionMetodoClean
+        ubicacionMetodoClean,
+        higienistaIdClean || null,
+        higienistaNombreClean || null
       )
   );
 
@@ -2545,7 +2633,7 @@ app.post('/api/cobros/xpress', async (c) => {
     actor,
     sedeId: sedeDestino,
     entidadId: pagoId,
-    detalle: `Xpress ${pagoId} (${presupuestoCodigo}): ${nombreClean} (${cedulaRaw}) • ${tratamientoClean} • Dr(a). ${odontologoNombreClean} • $${montoNum.toFixed(2)} USD [${metodo}]${ocrTag}`,
+    detalle: `Xpress ${pagoId} (${presupuestoCodigo}): ${nombreClean} (${cedulaRaw}) • ${tratamientoClean} • Dr(a). ${odontologoNombreClean}${higienistaNombreClean ? ` • Asist/Hig: ${higienistaNombreClean}` : ''} • $${montoNum.toFixed(2)} USD [${metodo}]${ocrTag}`,
     sha256Hash,
   });
 
@@ -2557,10 +2645,12 @@ app.post('/api/cobros/xpress', async (c) => {
     pacienteId,
     odontologoId: odontologoIdClean,
     odontologoNombre: odontologoNombreClean,
+    higienistaId: higienistaIdClean || undefined,
+    higienistaNombre: higienistaNombreClean || undefined,
     montoUsd: montoNum,
     montoBs,
     tasaBcv: tasa,
-    tipoPago: 'completo',
+    tipoPago: tipoPagoFinal,
     sha256Hash,
     selladoUtc,
     nuevoAbonadoUsd: montoNum,
@@ -2599,6 +2689,8 @@ app.get('/api/pagos', async (c) => {
       pr.procedimiento,
       pr.odontologo_id,
       COALESCE(pr.odontologo_nombre, o.nombres) as odontologo_nombre,
+      COALESCE(pg.higienista_id, pr.higienista_id) as higienista_id,
+      COALESCE(pg.higienista_nombre, pr.higienista_nombre, h.nombres) as higienista_nombre,
       COALESCE(pg.ubicacion_sede, pr.sede_id, 'victoria') as sede_id,
       COALESCE(pg.ubicacion_metodo, 'manual') as ubicacion_metodo,
       TRIM(pac.nombres || ' ' || COALESCE(pac.apellidos, '')) as paciente_nombre,
@@ -2607,6 +2699,7 @@ app.get('/api/pagos', async (c) => {
     LEFT JOIN presupuestos pr ON pg.presupuesto_id = pr.id
     LEFT JOIN pacientes pac ON pr.paciente_id = pac.id
     LEFT JOIN staff_odontologos o ON pr.odontologo_id = o.id
+    LEFT JOIN staff_higienistas h ON COALESCE(pg.higienista_id, pr.higienista_id) = h.id
     WHERE 1=1
   `;
   const params: any[] = [];
@@ -2627,6 +2720,8 @@ app.get('/api/pagos', async (c) => {
     procedimiento: row.procedimiento || 'Tratamiento Odontológico',
     odontologoId: row.odontologo_id || undefined,
     odontologoNombre: row.odontologo_nombre || undefined,
+    higienistaId: row.higienista_id || undefined,
+    higienistaNombre: row.higienista_nombre || undefined,
     sedeId: row.sede_id || 'victoria',
     ubicacionMetodo: row.ubicacion_metodo || 'manual',
     montoUsd: Number(row.monto_usd || 0),
@@ -3772,9 +3867,13 @@ async function _initControlDataTablesInternal(db: D1Database, env?: Bindings) {
   try { await db.prepare("ALTER TABLE presupuestos ADD COLUMN procedimiento TEXT DEFAULT 'Tratamiento Odontológico General'").run(); } catch (_) {}
   try { await db.prepare("ALTER TABLE presupuestos ADD COLUMN odontologo_id TEXT").run(); } catch (_) {}
   try { await db.prepare("ALTER TABLE presupuestos ADD COLUMN odontologo_nombre TEXT").run(); } catch (_) {}
+  try { await db.prepare("ALTER TABLE presupuestos ADD COLUMN higienista_id TEXT").run(); } catch (_) {}
+  try { await db.prepare("ALTER TABLE presupuestos ADD COLUMN higienista_nombre TEXT").run(); } catch (_) {}
   try { await db.prepare("ALTER TABLE pagos ADD COLUMN tasa_bcv REAL").run(); } catch (_) {}
   try { await db.prepare("ALTER TABLE pagos ADD COLUMN tipo_pago TEXT DEFAULT 'completo'").run(); } catch (_) {}
   try { await db.prepare("ALTER TABLE pagos ADD COLUMN foto_comprobante_data TEXT").run(); } catch (_) {}
+  try { await db.prepare("ALTER TABLE pagos ADD COLUMN higienista_id TEXT").run(); } catch (_) {}
+  try { await db.prepare("ALTER TABLE pagos ADD COLUMN higienista_nombre TEXT").run(); } catch (_) {}
   try { await db.prepare("ALTER TABLE pagos ADD COLUMN estado TEXT DEFAULT 'confirmado'").run(); } catch (_) {}
 
   // Asegurar que la tabla pagos permita cualquier método de pago sin restricciones de CHECK obsoletas

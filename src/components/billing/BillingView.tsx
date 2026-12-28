@@ -5,6 +5,7 @@ import { ApiClient } from '../../services/api';
 import {
   TratamientoRealizadoItem,
   OdontologoItem,
+  HigienistaItem,
   Presupuesto,
   PagoItem,
   MetodoPago,
@@ -204,7 +205,29 @@ export const BillingView: React.FC = () => {
   const [xpressCedulaNum, setXpressCedulaNum] = useState('');
   const [xpressTratamiento, setXpressTratamiento] = useState('');
   const [xpressOdontologoId, setXpressOdontologoId] = useState('');
+  const [xpressHigienistaId, setXpressHigienistaId] = useState('');
+  const [higienistas, setHigienistas] = useState<HigienistaItem[]>([]);
   const [tratamientosCatalogo, setTratamientosCatalogo] = useState<string[]>([]);
+
+  // Conciliación de Saldo Deudor por Cédula en Cobranza Xpress + OCR de saldos
+  const [isSearchingXpressCedula, setIsSearchingXpressCedula] = useState(false);
+  const [xpressPacienteEncontrado, setXpressPacienteEncontrado] = useState<{
+    id: string;
+    nombres: string;
+    cedula: string;
+    saldoDeudorTotalUsd: number;
+    presupuestosPendientes: Presupuesto[];
+  } | null>(null);
+  const [xpressCedulaConsultada, setXpressCedulaConsultada] = useState<string>('');
+  const [xpressModoDeuda, setXpressModoDeuda] = useState<
+    'pendiente_elegir' | 'pago_total' | 'amortizacion' | 'nuevo_cobro'
+  >('nuevo_cobro');
+  const [xpressDeudaPresupuestoId, setXpressDeudaPresupuestoId] = useState<string>('');
+  const [ocrMontoAplicadoMsg, setOcrMontoAplicadoMsg] = useState<string | null>(null);
+  const [showAllOdontologos, setShowAllOdontologos] = useState(false);
+  const [showAllHigienistas, setShowAllHigienistas] = useState(false);
+  const [deudorModalItem, setDeudorModalItem] = useState<Presupuesto | null>(null);
+  const xpressLookupSeqRef = useRef(0);
 
   const handleCompartirComprobante = async (payload: {
     reciboId: string;
@@ -713,6 +736,9 @@ export const BillingView: React.FC = () => {
       if (data?.odontologos) {
         setOdontologos(data.odontologos);
       }
+      if (data?.higienistas) {
+        setHigienistas(data.higienistas);
+      }
       if (data?.tratamientos && data.tratamientos.length > 0) {
         setTratamientosCatalogo(data.tratamientos.map((t) => t.nombre).filter(Boolean));
       }
@@ -923,6 +949,7 @@ export const BillingView: React.FC = () => {
     setIsScanningOcr(true);
     setOcrProgreso(10);
     setOcrResultado(null);
+    setOcrMontoAplicadoMsg(null);
     setCalidadFotoComprobante(null);
 
     try {
@@ -933,13 +960,28 @@ export const BillingView: React.FC = () => {
       });
       setFotoComprobante(compressedDataUrl);
 
+      const presupuestoEsperado =
+        ((xpressEnabled || !selectedPresupuestoId) &&
+        xpressModoDeuda !== 'nuevo_cobro' &&
+        xpressPresupuestoDeudaActivo)
+          ? xpressPresupuestoDeudaActivo
+          : presupuestoSeleccionado;
+      const saldoEsperadoUsd = presupuestoEsperado
+        ? presupuestoEsperado.saldoPendienteUsd !== undefined
+          ? presupuestoEsperado.saldoPendienteUsd
+          : Math.max(0, presupuestoEsperado.montoTotalUsd - presupuestoEsperado.montoAbonadoUsd)
+        : montoUsd > 0
+          ? montoUsd
+          : undefined;
+
       // Ejecutar OCR en 2 capas (Capa 1 Nativo/Tesseract -> Early Exit; Capa 2 env.AI solo si media/baja)
       const ocrData = await scanBankReceipt(file, (p) => setOcrProgreso(p), {
         ocrCanvas,
         compressedDataUrl,
-        expectedMontoUsd: montoUsd > 0 ? montoUsd : undefined,
+        expectedMontoUsd: saldoEsperadoUsd && saldoEsperadoUsd > 0 ? saldoEsperadoUsd : undefined,
         tasaBcv,
-        onEdgeFallback: (dataUrl) => ApiClient.escanearComprobanteEdge(dataUrl, presupuestoSeleccionado?.sedeId || (sedeId as any)),
+        onEdgeFallback: (dataUrl) =>
+          ApiClient.escanearComprobanteEdge(dataUrl, presupuestoEsperado?.sedeId || (sedeId as any)),
       });
       setOcrResultado(ocrData);
       const calidad = await evaluarCalidadComprobante(compressedDataUrl, ocrData);
@@ -950,12 +992,31 @@ export const BillingView: React.FC = () => {
         setReferencia(ocrData.referencia);
       }
 
-      // Autocompletar monto en USD si el campo está vacío y el OCR leyó el monto del comprobante
-      if (ocrData.monto && ocrData.monto > 0 && montoUsd <= 0) {
-        if (ocrData.moneda === 'BS' && tasaBcv > 0) {
-          setMontoUsd(Number((ocrData.monto / tasaBcv).toFixed(2)));
+      // Autocompletar monto en USD y conciliar saldos automáticamente si el OCR leyó el monto
+      const ocrUsd = getOcrMontoUsd(ocrData);
+      if (ocrUsd && ocrUsd > 0) {
+        if (
+          (xpressEnabled || !selectedPresupuestoId) &&
+          xpressPacienteEncontrado &&
+          xpressPacienteEncontrado.presupuestosPendientes.length > 0 &&
+          xpressModoDeuda !== 'nuevo_cobro'
+        ) {
+          const targetDeuda =
+            xpressPacienteEncontrado.presupuestosPendientes.find((p) => p.id === xpressDeudaPresupuestoId) ||
+            xpressPacienteEncontrado.presupuestosPendientes[0];
+          aplicarOcrASaldoDeudor(ocrUsd, targetDeuda, true);
+        } else if (!xpressEnabled && presupuestoSeleccionado) {
+          aplicarOcrASaldoDeudor(ocrUsd, presupuestoSeleccionado, false);
         } else {
-          setMontoUsd(Number(ocrData.monto.toFixed(2)));
+          setMontoUsd(ocrUsd);
+          setOcrMontoAplicadoMsg(
+            `Monto autocompletado por OCR: $${ocrUsd.toFixed(2)} USD${
+              ocrData.moneda === 'BS' && ocrData.monto
+                ? ` (${ocrData.monto.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Bs ÷ ${tasaBcv.toFixed(2)})`
+                : ''
+            }.`
+          );
+          if (missingFieldId === 'cobro-monto-usd') setMissingFieldId(null);
         }
       }
 
@@ -1026,11 +1087,278 @@ export const BillingView: React.FC = () => {
     }, 180);
   };
 
+  const xpressPresupuestoDeudaActivo = useMemo(() => {
+    if (!xpressPacienteEncontrado || xpressModoDeuda === 'nuevo_cobro') return undefined;
+    const lista = xpressPacienteEncontrado.presupuestosPendientes || [];
+    if (lista.length === 0) return undefined;
+    return lista.find((p) => p.id === xpressDeudaPresupuestoId) || lista[0];
+  }, [xpressPacienteEncontrado, xpressModoDeuda, xpressDeudaPresupuestoId]);
+
+  const esConciliacionDeudaXpress =
+    (xpressEnabled || !selectedPresupuestoId) &&
+    Boolean(xpressPresupuestoDeudaActivo) &&
+    (xpressModoDeuda === 'pago_total' || xpressModoDeuda === 'amortizacion');
+
+  const getOcrMontoUsd = (ocr: BankOcrResult | null): number | null => {
+    if (!ocr || !ocr.monto || ocr.monto <= 0) return null;
+    if (ocr.moneda === 'BS') {
+      return tasaBcv > 0 ? Number((ocr.monto / tasaBcv).toFixed(2)) : null;
+    }
+    return Number(ocr.monto.toFixed(2));
+  };
+
+  const vincularCamposDeudaXpress = (deuda: Presupuesto) => {
+    setXpressDeudaPresupuestoId(deuda.id);
+    if (deuda.procedimiento) setXpressTratamiento(deuda.procedimiento);
+    if (deuda.odontologoId) {
+      setXpressOdontologoId(deuda.odontologoId);
+    } else if (deuda.odontologoNombre || deuda.doctorTratante) {
+      const targetName = (deuda.odontologoNombre || deuda.doctorTratante || '').toLowerCase();
+      const matchedDoc = odontologos.find(
+        (d) => d.nombres.toLowerCase().includes(targetName) || targetName.includes(d.nombres.toLowerCase())
+      );
+      if (matchedDoc) setXpressOdontologoId(matchedDoc.id);
+    }
+    if (deuda.higienistaId) {
+      setXpressHigienistaId(deuda.higienistaId);
+      setShowAllHigienistas(false);
+    }
+  };
+
+  const aplicarOcrASaldoDeudor = (ocrUsd: number, deuda: Presupuesto, esXpress: boolean) => {
+    const saldo =
+      deuda.saldoPendienteUsd !== undefined
+        ? deuda.saldoPendienteUsd
+        : Math.max(0, Number((deuda.montoTotalUsd - deuda.montoAbonadoUsd).toFixed(2)));
+    if (esXpress) {
+      vincularCamposDeudaXpress(deuda);
+    }
+    setCostoTotalTratamientoUsd(deuda.montoTotalUsd);
+
+    if (Math.abs(ocrUsd - saldo) <= 0.5) {
+      setMontoUsd(saldo);
+      setTipoPago('completo');
+      if (esXpress) setXpressModoDeuda('pago_total');
+      setOcrMontoAplicadoMsg(
+        `OCR concilió Pago Total ($${saldo.toFixed(2)} USD) en ${deuda.codigo} • Saldo restante: $0.00 (Solvente).`
+      );
+    } else if (ocrUsd < saldo) {
+      const restante = Math.max(0, Number((saldo - ocrUsd).toFixed(2)));
+      setMontoUsd(ocrUsd);
+      setTipoPago('abono');
+      if (esXpress) setXpressModoDeuda('amortizacion');
+      setOcrMontoAplicadoMsg(
+        `OCR autocompletó Amortización ($${ocrUsd.toFixed(2)} USD) en ${deuda.codigo} • Saldo restante: $${restante.toFixed(2)} USD.`
+      );
+    } else {
+      setMontoUsd(ocrUsd);
+      setTipoPago('completo');
+      if (esXpress) setXpressModoDeuda('pago_total');
+      setOcrMontoAplicadoMsg(
+        `⚠️ El monto OCR ($${ocrUsd.toFixed(2)} USD) supera el saldo pendiente ($${saldo.toFixed(2)} USD) en ${deuda.codigo}. Ajusta el monto antes de registrar.`
+      );
+    }
+    if (missingFieldId === 'cobro-monto-usd') setMissingFieldId(null);
+  };
+
+  const seleccionarModoDeudaXpress = (
+    modo: 'pago_total' | 'amortizacion' | 'nuevo_cobro',
+    deudaOverride?: Presupuesto
+  ) => {
+    const deuda =
+      deudaOverride ||
+      xpressPacienteEncontrado?.presupuestosPendientes.find((p) => p.id === xpressDeudaPresupuestoId) ||
+      xpressPacienteEncontrado?.presupuestosPendientes[0];
+
+    setXpressModoDeuda(modo);
+    setErrorCobro(null);
+    if (missingFieldId === 'cobro-conciliacion-deuda') setMissingFieldId(null);
+
+    if (modo === 'nuevo_cobro' || !deuda) {
+      setTipoPago('completo');
+      setCostoTotalTratamientoUsd(0);
+      const ocrUsd = getOcrMontoUsd(ocrResultado);
+      if (ocrUsd && ocrUsd > 0) {
+        setMontoUsd(ocrUsd);
+      } else {
+        setMontoUsd(0);
+      }
+      setOcrMontoAplicadoMsg(null);
+      return;
+    }
+
+    vincularCamposDeudaXpress(deuda);
+    const saldo =
+      deuda.saldoPendienteUsd !== undefined
+        ? deuda.saldoPendienteUsd
+        : Math.max(0, Number((deuda.montoTotalUsd - deuda.montoAbonadoUsd).toFixed(2)));
+    const ocrUsd = getOcrMontoUsd(ocrResultado);
+
+    setCostoTotalTratamientoUsd(deuda.montoTotalUsd);
+    if (modo === 'pago_total') {
+      setTipoPago('completo');
+      setMontoUsd(saldo);
+      if (ocrUsd && Math.abs(ocrUsd - saldo) > 0.5) {
+        setOcrMontoAplicadoMsg(
+          `Saldo total fijado en $${saldo.toFixed(2)} USD (OCR leyó $${ocrUsd.toFixed(2)} USD).`
+        );
+      }
+    } else {
+      setTipoPago('abono');
+      if (ocrUsd && ocrUsd > 0 && ocrUsd < saldo) {
+        const restante = Math.max(0, Number((saldo - ocrUsd).toFixed(2)));
+        setMontoUsd(ocrUsd);
+        setOcrMontoAplicadoMsg(
+          `Amortización autocompletada desde OCR ($${ocrUsd.toFixed(2)} USD) • Saldo restante: $${restante.toFixed(2)} USD.`
+        );
+      } else if (montoUsd <= 0 || montoUsd >= saldo) {
+        setMontoUsd(Number(Math.max(1, Math.round((saldo / 2) * 100) / 100).toFixed(2)));
+      }
+    }
+  };
+
+  const consultarPacienteYSaldoPorCedula = async (rawDigits: string, force = false) => {
+    const cleanDigits = rawDigits.replace(/[^0-9]/g, '');
+    if (cleanDigits.length < 5) {
+      setXpressPacienteEncontrado(null);
+      setXpressCedulaConsultada('');
+      setXpressModoDeuda('nuevo_cobro');
+      setXpressDeudaPresupuestoId('');
+      return;
+    }
+    if (!force && cleanDigits === xpressCedulaConsultada) return;
+
+    const seq = ++xpressLookupSeqRef.current;
+    setIsSearchingXpressCedula(true);
+    try {
+      const pac = await ApiClient.buscarPacientePorCedula(cleanDigits);
+      if (seq !== xpressLookupSeqRef.current) return;
+      setXpressCedulaConsultada(cleanDigits);
+
+      const deudasLocales = presupuestos.filter((p) => {
+        const cedP = (p.pacienteCedula || '').replace(/[^0-9]/g, '');
+        const saldoP =
+          p.saldoPendienteUsd !== undefined
+            ? p.saldoPendienteUsd
+            : Math.max(0, p.montoTotalUsd - p.montoAbonadoUsd);
+        return (
+          cedP === cleanDigits &&
+          p.estado !== 'anulado' &&
+          p.estado !== 'pagado' &&
+          saldoP > 0
+        );
+      });
+
+      const mapaDeudas = new Map<string, Presupuesto>();
+      (pac?.presupuestosPendientes || []).forEach((p) => mapaDeudas.set(p.id, p));
+      deudasLocales.forEach((p) => {
+        if (!mapaDeudas.has(p.id)) mapaDeudas.set(p.id, p);
+      });
+      const pendientes = Array.from(mapaDeudas.values());
+
+      if (!pac && pendientes.length === 0) {
+        setXpressPacienteEncontrado(null);
+        setXpressModoDeuda('nuevo_cobro');
+        setXpressDeudaPresupuestoId('');
+        return;
+      }
+
+      const nombreResuelto = pac?.nombres || pendientes[0]?.pacienteNombre || '';
+      const cedulaResuelta = pac?.cedula || pendientes[0]?.pacienteCedula || `${xpressCedulaTipo}-${cleanDigits}`;
+      const saldoTotal = Number(
+        pendientes
+          .reduce(
+            (acc, p) =>
+              acc +
+              (p.saldoPendienteUsd !== undefined
+                ? p.saldoPendienteUsd
+                : Math.max(0, p.montoTotalUsd - p.montoAbonadoUsd)),
+            0
+          )
+          .toFixed(2)
+      );
+
+      setXpressPacienteEncontrado({
+        id: pac?.id || pendientes[0]?.pacienteId || cleanDigits,
+        nombres: nombreResuelto,
+        cedula: cedulaResuelta,
+        saldoDeudorTotalUsd: saldoTotal,
+        presupuestosPendientes: pendientes,
+      });
+
+      if (nombreResuelto) {
+        setXpressNombre(nombreResuelto);
+        if (missingFieldId === 'cobro-nombre') setMissingFieldId(null);
+      }
+
+      if (pendientes.length > 0) {
+        const primeraDeuda = pendientes[0];
+        vincularCamposDeudaXpress(primeraDeuda);
+        setShowAllOdontologos(false);
+        const ocrUsd = getOcrMontoUsd(ocrResultado);
+        if (ocrUsd && ocrUsd > 0) {
+          aplicarOcrASaldoDeudor(ocrUsd, primeraDeuda, true);
+        } else {
+          const saldoPrimera =
+            primeraDeuda.saldoPendienteUsd !== undefined
+              ? primeraDeuda.saldoPendienteUsd
+              : Math.max(0, Number((primeraDeuda.montoTotalUsd - primeraDeuda.montoAbonadoUsd).toFixed(2)));
+          setCostoTotalTratamientoUsd(primeraDeuda.montoTotalUsd);
+          if (tipoPago === 'abono') {
+            setXpressModoDeuda('amortizacion');
+            if (montoUsd <= 0 || montoUsd >= saldoPrimera) {
+              setMontoUsd(Number(Math.max(1, Math.round((saldoPrimera / 2) * 100) / 100).toFixed(2)));
+            }
+          } else {
+            setXpressModoDeuda('pago_total');
+            setTipoPago('completo');
+            setMontoUsd(saldoPrimera);
+          }
+        }
+      } else {
+        setXpressModoDeuda('nuevo_cobro');
+        setXpressDeudaPresupuestoId('');
+      }
+    } finally {
+      if (seq === xpressLookupSeqRef.current) {
+        setIsSearchingXpressCedula(false);
+      }
+    }
+  };
+
+  useEffect(() => {
+    if (!xpressEnabled && selectedPresupuestoId) return;
+    const cleanDigits = xpressCedulaNum.replace(/[^0-9]/g, '');
+    if (cleanDigits.length < 5) {
+      if (xpressPacienteEncontrado || xpressCedulaConsultada) {
+        setXpressPacienteEncontrado(null);
+        setXpressCedulaConsultada('');
+        setXpressModoDeuda('nuevo_cobro');
+        setXpressDeudaPresupuestoId('');
+      }
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void consultarPacienteYSaldoPorCedula(cleanDigits);
+    }, 380);
+    return () => window.clearTimeout(timer);
+  }, [xpressCedulaNum, xpressEnabled, selectedPresupuestoId]);
+
   const isCobroFormComplete = useMemo(() => {
     if (montoUsd <= 0 || !metodo) return false;
     const esEfectivo = metodo === 'efectivo_usd' || metodo === 'efectivo_bs' || (metodo as string) === 'divisas_efectivo';
     if (!esEfectivo && !referencia.trim()) return false;
     if (xpressEnabled || !selectedPresupuestoId) {
+      if (xpressPacienteEncontrado && xpressPacienteEncontrado.presupuestosPendientes.length > 0 && xpressModoDeuda === 'pendiente_elegir') {
+        return false;
+      }
+      if (esConciliacionDeudaXpress && xpressPresupuestoDeudaActivo) {
+        const saldo =
+          xpressPresupuestoDeudaActivo.saldoPendienteUsd !== undefined
+            ? xpressPresupuestoDeudaActivo.saldoPendienteUsd
+            : Math.max(0, xpressPresupuestoDeudaActivo.montoTotalUsd - xpressPresupuestoDeudaActivo.montoAbonadoUsd);
+        return montoUsd <= saldo + 0.01;
+      }
       const nombreTrim = xpressNombre.trim();
       const cedulaDigits = xpressCedulaNum.replace(/[^0-9]/g, '');
       const tratTrim = xpressTratamiento.trim();
@@ -1046,6 +1374,10 @@ export const BillingView: React.FC = () => {
     referencia,
     xpressEnabled,
     selectedPresupuestoId,
+    xpressPacienteEncontrado,
+    xpressModoDeuda,
+    esConciliacionDeudaXpress,
+    xpressPresupuestoDeudaActivo,
     xpressNombre,
     xpressCedulaNum,
     xpressTratamiento,
@@ -1075,6 +1407,172 @@ export const BillingView: React.FC = () => {
     setErrorCobro(null);
 
     if (xpressEnabled || !selectedPresupuestoId) {
+      // Si el paciente consultado por cédula tiene saldo deudor pendiente y aún no eligió modalidad
+      if (
+        xpressPacienteEncontrado &&
+        xpressPacienteEncontrado.presupuestosPendientes.length > 0 &&
+        xpressModoDeuda === 'pendiente_elegir'
+      ) {
+        setErrorCobro(
+          'Este paciente tiene saldo deudor pendiente. Indica si deseas aplicar Pago Total, Amortización o registrar un Cobro Nuevo independiente.'
+        );
+        focusAndScrollCobroField('cobro-conciliacion-deuda');
+        return;
+      }
+
+      // Conciliación de Saldo Deudor detectado por Cédula en Cobro Xpress -> rebaja el presupuesto existente en D1
+      if (esConciliacionDeudaXpress && xpressPresupuestoDeudaActivo) {
+        const saldoDeuda =
+          xpressPresupuestoDeudaActivo.saldoPendienteUsd !== undefined
+            ? xpressPresupuestoDeudaActivo.saldoPendienteUsd
+            : Math.max(
+                0,
+                Number(
+                  (
+                    xpressPresupuestoDeudaActivo.montoTotalUsd -
+                    xpressPresupuestoDeudaActivo.montoAbonadoUsd
+                  ).toFixed(2)
+                )
+              );
+
+        if (montoUsd <= 0) {
+          setErrorCobro('El monto a cobrar en USD debe ser mayor a 0.');
+          focusAndScrollCobroField('cobro-monto-usd');
+          return;
+        }
+        if (montoUsd > saldoDeuda + 0.01) {
+          setErrorCobro(
+            `El monto ($${montoUsd.toFixed(2)} USD) supera el saldo deudor pendiente ($${saldoDeuda.toFixed(2)} USD). Ajusta el monto antes de registrar.`
+          );
+          focusAndScrollCobroField('cobro-monto-usd');
+          return;
+        }
+        if (!metodo) {
+          setErrorCobro('Selecciona el método de pago antes de registrar.');
+          focusAndScrollCobroField('cobro-metodo-pago');
+          return;
+        }
+        const esEfectivoDeuda =
+          metodo === 'efectivo_usd' ||
+          metodo === 'efectivo_bs' ||
+          (metodo as any) === 'divisas_efectivo';
+        if (!esEfectivoDeuda && !referencia.trim()) {
+          setErrorCobro(
+            'Para pagos electrónicos, captura el comprobante con OCR o ingresa la referencia bancaria.'
+          );
+          focusAndScrollCobroField('cobro-referencia');
+          return;
+        }
+
+        const tipoPagoConciliacion: 'completo' | 'abono' =
+          montoUsd >= saldoDeuda - 0.01 ? 'completo' : 'abono';
+
+        setIsProcessing(true);
+        try {
+          const seal = await generateForensicSeal(
+            `${xpressPresupuestoDeudaActivo.id}|${montoUsd}|${metodo}|${referencia.trim()}|${fotoComprobante || ''}`,
+            {
+              pacienteId: xpressPresupuestoDeudaActivo.pacienteId,
+              doctorNombre: 'Caja Clínico-Financiera (Xpress Conciliación)',
+              tipoDocumento: 'comprobante_pago',
+            }
+          );
+
+          const higSeleccionada = higienistas.find((h) => h.id === xpressHigienistaId);
+          const res = await ApiClient.registrarCobro(
+            {
+              presupuestoId: xpressPresupuestoDeudaActivo.id,
+              montoUsd,
+              metodo,
+              referencia: referencia.trim(),
+              tasaBcv,
+              tipoPago: tipoPagoConciliacion,
+              fotoComprobanteData: fotoComprobante || undefined,
+              sha256Hash: seal.sha256Hash,
+              selladoUtc: seal.selladoUtc,
+              sedeId: xpressPresupuestoDeudaActivo.sedeId || (sedeId as any),
+              higienistaId: xpressHigienistaId || undefined,
+              higienistaNombre: higSeleccionada?.nombres || undefined,
+              ocrMetadata: ocrResultado
+                ? {
+                    ocrSugeridoRef: ocrResultado.referencia,
+                    ocrSugeridoMonto: ocrResultado.monto,
+                    ocrSugeridoMoneda: ocrResultado.moneda,
+                    ocrSugeridoBanco: ocrResultado.banco,
+                    capaUsada: ocrResultado.capaUsada || 'capa1_tesseract',
+                    confianzaOcr: ocrResultado.confianza,
+                    tiempoMs: ocrResultado.tiempoMs,
+                  }
+                : undefined,
+            },
+            xpressPresupuestoDeudaActivo.sedeId || (sedeId as any)
+          );
+
+          if (!res.success) {
+            setErrorCobro(res.error || 'Error al conciliar el saldo deudor.');
+            return;
+          }
+
+          if ((res.saldoPendienteUsd ?? 0) <= 0 || tipoPagoConciliacion === 'completo') {
+            triggerClinicalConfetti();
+          }
+
+          setReciboModalData({
+            reciboId: res.reciboId,
+            paciente: xpressPacienteEncontrado?.nombres || xpressNombre.trim(),
+            cedula:
+              xpressPacienteEncontrado?.cedula ||
+              `${xpressCedulaTipo}-${xpressCedulaNum.replace(/[^0-9]/g, '')}`,
+            procedimiento: `${xpressPresupuestoDeudaActivo.procedimiento || xpressTratamiento} (${xpressPresupuestoDeudaActivo.codigo})`,
+            odontologoNombre:
+              xpressPresupuestoDeudaActivo.odontologoNombre ||
+              xpressPresupuestoDeudaActivo.doctorTratante ||
+              odontologos.find((d) => d.id === xpressOdontologoId)?.nombres ||
+              'Odontólogo Staff',
+            montoUsd,
+            montoBs: montoBsCalculado,
+            metodo,
+            tipoPago: tipoPagoConciliacion,
+            referencia: referencia.trim() || undefined,
+            fecha: new Date().toLocaleDateString('es-VE', {
+              hour: '2-digit',
+              minute: '2-digit',
+            }),
+            nuevoSaldoUsd: res.saldoPendienteUsd,
+          });
+
+          setXpressNombre('');
+          setXpressCedulaNum('');
+          setXpressTratamiento('');
+          setXpressOdontologoId('');
+          setXpressHigienistaId('');
+          setShowAllOdontologos(false);
+          setShowAllHigienistas(false);
+          setXpressPacienteEncontrado(null);
+          setXpressCedulaConsultada('');
+          setXpressModoDeuda('nuevo_cobro');
+          setXpressDeudaPresupuestoId('');
+          setMontoUsd(0);
+          setCostoTotalTratamientoUsd(0);
+          setTipoPago('completo');
+          setMetodo('');
+          setReferencia('');
+          setFotoComprobante(null);
+          setCalidadFotoComprobante(null);
+          setOcrResultado(null);
+          setOcrMontoAplicadoMsg(null);
+          await Promise.all([
+            cargarPresupuestosYResumen(filtroSedeFinanciera),
+            cargarPagosRealizados(filtroSedeFinanciera),
+          ]);
+        } catch (err: any) {
+          setErrorCobro(err?.message || 'Error de comunicación al conciliar el saldo deudor.');
+        } finally {
+          setIsProcessing(false);
+        }
+        return;
+      }
+
       const nombreTrim = xpressNombre.trim();
       const cedulaDigits = xpressCedulaNum.replace(/[^0-9]/g, '');
       const tratTrim = xpressTratamiento.trim();
@@ -1130,6 +1628,7 @@ export const BillingView: React.FC = () => {
           (filtroSedeFinanciera === 'tovar' ? 'tovar' : (sedeId as any));
         const ubicacionMetodo = ubicacionDetectada?.metodo || 'wifi_ip';
         const docSeleccionado = odontologos.find((d) => d.id === xpressOdontologoId);
+        const higSeleccionada = higienistas.find((h) => h.id === xpressHigienistaId);
         const doctorNombre = docSeleccionado?.nombres || 'Recepción OdontoSalud (Xpress)';
 
         const seal = await generateForensicSeal(
@@ -1148,6 +1647,8 @@ export const BillingView: React.FC = () => {
             tratamiento: tratTrim,
             odontologoId: xpressOdontologoId,
             odontologoNombre: docSeleccionado?.nombres,
+            higienistaId: xpressHigienistaId || undefined,
+            higienistaNombre: higSeleccionada?.nombres || undefined,
             montoUsd,
             tipoPago,
             montoTotalTratamientoUsd: tipoPago === 'abono' ? costoTotalTratamientoUsd : montoUsd,
@@ -1210,6 +1711,13 @@ export const BillingView: React.FC = () => {
         setXpressCedulaNum('');
         setXpressTratamiento('');
         setXpressOdontologoId('');
+        setXpressHigienistaId('');
+        setShowAllOdontologos(false);
+        setShowAllHigienistas(false);
+        setXpressPacienteEncontrado(null);
+        setXpressCedulaConsultada('');
+        setXpressModoDeuda('nuevo_cobro');
+        setXpressDeudaPresupuestoId('');
         setMontoUsd(0);
         setCostoTotalTratamientoUsd(0);
         setTipoPago('completo');
@@ -1218,6 +1726,7 @@ export const BillingView: React.FC = () => {
         setFotoComprobante(null);
         setCalidadFotoComprobante(null);
         setOcrResultado(null);
+        setOcrMontoAplicadoMsg(null);
         await Promise.all([
           cargarPresupuestosYResumen(filtroSedeFinanciera),
           cargarPagosRealizados(filtroSedeFinanciera),
@@ -1326,6 +1835,7 @@ export const BillingView: React.FC = () => {
       setFotoComprobante(null);
       setCalidadFotoComprobante(null);
       setOcrResultado(null);
+      setOcrMontoAplicadoMsg(null);
       await Promise.all([
         cargarPresupuestosYResumen(filtroSedeFinanciera),
         cargarPagosRealizados(filtroSedeFinanciera),
@@ -2207,6 +2717,171 @@ export const BillingView: React.FC = () => {
          ========================================================================= */}
       {activeTab === 'cobros' && (
         <div className="flex flex-col gap-4 animate-in fade-in duration-200">
+          {/* =========================================================================
+              CARRUSEL DE SELECCIÓN RÁPIDA: PACIENTES EN ESPERA DE COBRO (DEBAJO DE PESTAÑAS)
+              - Operación táctil en 1 toque
+              - Píldoras: Saliendo de Box Hoy | Reservas de Citas | Saldos Pendientes
+             ========================================================================= */}
+          <div className="flex flex-col gap-3 p-3.5 sm:p-4 rounded-2xl bg-surface-clean-white shadow-sm border border-border-subtle">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+              <div className="flex items-center gap-2">
+                <div className="w-8 h-8 rounded-xl bg-primary text-white flex items-center justify-center shadow-2xs shrink-0">
+                  <span className="material-symbols-outlined text-[18px]">touch_app</span>
+                </div>
+                <div>
+                  <h4 className="font-display font-extrabold text-xs sm:text-sm text-dental-deep-navy">
+                    Pacientes en Espera de Cobro (1 Toque)
+                  </h4>
+                  <p className="text-[10px] text-secondary">
+                    Selecciona una tarjeta para autocompletar el saldo y cobrar en caja
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-1 bg-surface-subtle-ice p-1 rounded-xl border border-border-subtle w-full sm:w-auto shadow-2xs">
+                <button
+                  type="button"
+                  onClick={() => setCarruselTab('box_hoy')}
+                  className={`px-2 sm:px-2.5 py-1 rounded-lg text-[10px] font-black transition-all cursor-pointer truncate text-center ${
+                    carruselTab === 'box_hoy'
+                      ? 'bg-status-success text-white shadow-xs'
+                      : 'text-secondary hover:text-dental-deep-navy'
+                  }`}
+                >
+                  🟢 Box Hoy ({itemsBoxHoy.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCarruselTab('reservas_citas')}
+                  className={`px-2 sm:px-2.5 py-1 rounded-lg text-[10px] font-black transition-all cursor-pointer truncate text-center ${
+                    carruselTab === 'reservas_citas'
+                      ? 'bg-primary text-white shadow-xs'
+                      : 'text-secondary hover:text-dental-deep-navy'
+                  }`}
+                >
+                  🔵 Reservas ({reservasCitasPorConciliar.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCarruselTab('saldos_pendientes')}
+                  className={`px-2 sm:px-2.5 py-1 rounded-lg text-[10px] font-black transition-all cursor-pointer truncate text-center ${
+                    carruselTab === 'saldos_pendientes'
+                      ? 'bg-amber-500 text-white shadow-xs'
+                      : 'text-secondary hover:text-dental-deep-navy'
+                  }`}
+                >
+                  🟡 Saldos ({itemsSaldosPendientes.length})
+                </button>
+              </div>
+            </div>
+
+            <div className="relative">
+              <span className="material-symbols-outlined text-[16px] text-secondary absolute left-3 top-2.5">
+                search
+              </span>
+              <input
+                type="text"
+                value={busquedaRapidaCobro}
+                onChange={(e) => setBusquedaRapidaCobro(e.target.value)}
+                placeholder="Buscar paciente en carrusel por nombre, cédula o código..."
+                className="w-full pl-8 pr-3 py-1.5 text-xs rounded-xl bg-surface-subtle-ice border border-border-subtle focus:outline-none focus:ring-1 focus:ring-primary font-medium text-dental-deep-navy placeholder:text-secondary"
+              />
+            </div>
+
+            <div className="flex gap-2.5 overflow-x-auto pb-2 pt-1 scrollbar-thin snap-x">
+              {itemsCarruselCobro.length === 0 ? (
+                <div className="w-full p-4 text-center text-xs text-secondary bg-surface-subtle-ice rounded-2xl border border-dashed border-border-subtle">
+                  No hay pacientes en esta categoría con el filtro actual.
+                </div>
+              ) : (
+                itemsCarruselCobro.map((item: any) => {
+                  const isSelected = selectedPresupuestoId === item.id;
+
+                  return (
+                    <div
+                      key={item.id}
+                      onClick={() => {
+                        setXpressEnabled(false);
+                        if (item.tipo === 'reserva') {
+                          seleccionarReservaParaCobro(item.rawItem);
+                        } else {
+                          seleccionarPresupuestoParaCobro(item.rawItem);
+                        }
+                      }}
+                      className={`min-w-[245px] max-w-[270px] p-3 rounded-2xl border transition-all active:scale-95 cursor-pointer flex flex-col justify-between gap-2.5 shadow-2xs select-none snap-start shrink-0 ${
+                        isSelected
+                          ? 'bg-surface-clean-white border-primary ring-2 ring-primary/30 shadow-md'
+                          : 'bg-surface-subtle-ice/60 border-border-subtle hover:border-primary/40 hover:bg-surface-container/40'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <div className="w-8 h-8 rounded-xl bg-dental-deep-navy text-white font-display font-black text-xs flex items-center justify-center shrink-0 shadow-2xs">
+                            {item.nombre.replace(/Dra?\.?\s*/i, '').slice(0, 2).toUpperCase()}
+                          </div>
+                          <div className="min-w-0">
+                            <h5 className="font-display font-bold text-xs text-dental-deep-navy truncate leading-tight">
+                              {item.nombre}
+                            </h5>
+                            <span className="text-[10px] font-mono text-secondary truncate block">
+                              {item.cedula}
+                            </span>
+                          </div>
+                        </div>
+
+                        {isSelected ? (
+                          <span className="w-5 h-5 rounded-full bg-status-success text-white flex items-center justify-center shrink-0">
+                            <span className="material-symbols-outlined text-[14px]">check</span>
+                          </span>
+                        ) : (
+                          <span className="text-[9px] font-mono font-bold text-secondary shrink-0">
+                            {item.codigo}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex items-center justify-between gap-1 text-[10px]">
+                        <span className={`px-2 py-0.5 rounded-full font-bold border ${item.badgeColor}`}>
+                          {item.badgeText}
+                        </span>
+                        <span className="text-secondary truncate max-w-[110px] text-right">
+                          {item.doctor}
+                        </span>
+                      </div>
+
+                      <p className="text-[11px] text-dental-deep-navy font-medium truncate">
+                        {item.procedimiento}
+                      </p>
+
+                      <div className="pt-2 border-t border-border-subtle/70 flex items-center justify-between">
+                        <div>
+                          <span className="text-[9px] font-black uppercase text-secondary block leading-none">
+                            Por Cobrar
+                          </span>
+                          <span className="font-extrabold text-sm text-status-success font-mono block mt-0.5">
+                            ${item.saldoUsd.toFixed(2)} USD
+                          </span>
+                        </div>
+
+                        <button
+                          type="button"
+                          className={`px-2.5 py-1 rounded-xl text-[10px] font-black transition-all flex items-center gap-1 ${
+                            isSelected
+                              ? 'bg-primary text-white shadow-xs'
+                              : 'bg-surface-clean-white text-primary hover:bg-primary hover:text-white border border-border-subtle'
+                          }`}
+                        >
+                          <span>{item.tipo === 'reserva' ? 'Conciliar' : 'Cobrar'}</span>
+                          <span className="material-symbols-outlined text-[13px]">arrow_forward</span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+
           {/* Formulario de Cobro en Box */}
           <form
             id="form-cobro-box"
@@ -2252,7 +2927,27 @@ export const BillingView: React.FC = () => {
               </button>
             </div>
 
-            {(xpressEnabled || !presupuestoSeleccionado) && (
+            {(xpressEnabled || !presupuestoSeleccionado) && (() => {
+              const listaDeudas = xpressPacienteEncontrado?.presupuestosPendientes || [];
+              const tieneDeuda = listaDeudas.length > 0;
+              const deudaSel = tieneDeuda
+                ? listaDeudas.find((p) => p.id === xpressDeudaPresupuestoId) || listaDeudas[0]
+                : undefined;
+              const saldoDeudaSelUsd = deudaSel
+                ? deudaSel.saldoPendienteUsd !== undefined
+                  ? deudaSel.saldoPendienteUsd
+                  : Math.max(0, Number((deudaSel.montoTotalUsd - deudaSel.montoAbonadoUsd).toFixed(2)))
+                : 0;
+              const saldoDeudaSelBs = (saldoDeudaSelUsd * tasaBcv).toLocaleString('es-VE', {
+                minimumFractionDigits: 2,
+                maximumFractionDigits: 2,
+              });
+              const docSeleccionado = odontologos.find((d) => d.id === xpressOdontologoId);
+              const mostrarGridDoctores = !docSeleccionado || showAllOdontologos;
+              const higSeleccionada = higienistas.find((h) => h.id === xpressHigienistaId);
+              const mostrarGridHigienistas = !higSeleccionada || showAllHigienistas;
+
+              return (
               <div
                 className={`p-3.5 sm:p-4 rounded-2xl border flex flex-col gap-3 animate-in fade-in slide-in-from-top-2 duration-200 ${
                   xpressEnabled
@@ -2260,26 +2955,194 @@ export const BillingView: React.FC = () => {
                     : 'bg-surface-subtle-ice border-border-subtle'
                 }`}
               >
-                <div className="flex items-center gap-2">
-                  <div
-                    className={`w-8 h-8 rounded-xl text-white flex items-center justify-center shadow-xs ${
-                      xpressEnabled ? 'bg-emerald-600' : 'bg-primary'
-                    }`}
-                  >
-                    <span className="material-symbols-outlined text-[18px]">
-                      {xpressEnabled ? 'bolt' : 'person_add'}
-                    </span>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <div
+                      className={`w-8 h-8 rounded-xl text-white flex items-center justify-center shadow-xs ${
+                        xpressEnabled ? 'bg-emerald-600' : 'bg-primary'
+                      }`}
+                    >
+                      <span className="material-symbols-outlined text-[18px]">
+                        {xpressEnabled ? 'bolt' : 'person_add'}
+                      </span>
+                    </div>
+                    <h4
+                      className={`font-display font-extrabold text-xs sm:text-sm ${
+                        xpressEnabled ? 'text-emerald-950' : 'text-dental-deep-navy'
+                      }`}
+                    >
+                      {xpressEnabled ? 'Cobranza Xpress en Recepción' : 'Datos del Paciente y Tratamiento'}
+                    </h4>
                   </div>
-                  <h4
-                    className={`font-display font-extrabold text-xs sm:text-sm ${
-                      xpressEnabled ? 'text-emerald-950' : 'text-dental-deep-navy'
-                    }`}
-                  >
-                    {xpressEnabled ? 'Cobranza Xpress en Recepción' : 'Datos del Paciente y Tratamiento'}
-                  </h4>
+
+                  {tieneDeuda && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        seleccionarModoDeudaXpress(
+                          xpressModoDeuda === 'nuevo_cobro' ? 'pago_total' : 'nuevo_cobro',
+                          deudaSel
+                        )
+                      }
+                      className={`px-2.5 py-1.5 rounded-xl text-[10.5px] font-extrabold border flex items-center gap-1 transition-all active:scale-95 cursor-pointer shrink-0 ${
+                        xpressModoDeuda === 'nuevo_cobro'
+                          ? 'bg-dental-deep-navy text-white border-dental-deep-navy shadow-xs'
+                          : 'bg-white text-dental-deep-navy border-border-subtle hover:bg-surface-subtle-ice'
+                      }`}
+                    >
+                      <span className="material-symbols-outlined text-[14px]">
+                        {xpressModoDeuda === 'nuevo_cobro' ? 'account_balance_wallet' : 'add_circle'}
+                      </span>
+                      <span>{xpressModoDeuda === 'nuevo_cobro' ? 'Conciliar Deuda' : 'Cobro Nuevo Aparte'}</span>
+                    </button>
+                  )}
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                {/* 1er lugar: Cédula y Saldo Deudor perfectamente alineados en 2 filas */}
+                <div className="grid grid-cols-12 gap-x-3 gap-y-1 items-center">
+                  <div className="col-span-7 flex items-center justify-between gap-1">
+                    <label htmlFor="cobro-cedula" className="text-[11px] font-bold text-dental-deep-navy">
+                      Nro. de Cédula
+                    </label>
+                    {isSearchingXpressCedula ? (
+                      <span className="text-[9.5px] font-bold text-primary animate-pulse">Consultando...</span>
+                    ) : xpressPacienteEncontrado && !tieneDeuda ? (
+                      <span className="text-[9.5px] font-extrabold text-emerald-700">✓ Solvente</span>
+                    ) : null}
+                  </div>
+
+                  <div
+                    id="cobro-conciliacion-deuda"
+                    tabIndex={-1}
+                    className="col-span-5 flex items-baseline justify-end gap-1 focus:outline-none"
+                  >
+                    <span
+                      className={`font-display font-black text-xl sm:text-2xl font-mono leading-none tracking-tight ${
+                        tieneDeuda && xpressModoDeuda !== 'nuevo_cobro'
+                          ? 'text-rose-700'
+                          : 'text-emerald-700'
+                      }`}
+                    >
+                      ${tieneDeuda && xpressModoDeuda !== 'nuevo_cobro' ? saldoDeudaSelUsd.toFixed(2) : '0.00'}
+                    </span>
+                    <span
+                      className={`text-[10px] font-black uppercase leading-none ${
+                        tieneDeuda && xpressModoDeuda !== 'nuevo_cobro'
+                          ? 'text-rose-700'
+                          : 'text-emerald-700'
+                      }`}
+                    >
+                      USD
+                    </span>
+                  </div>
+
+                  <div className="col-span-7 flex items-center gap-1.5">
+                    <select
+                      value={xpressCedulaTipo}
+                      onChange={(e) => setXpressCedulaTipo(e.target.value as any)}
+                      aria-label="Tipo de documento"
+                      className="h-10 px-2 rounded-xl bg-white border border-border-subtle text-xs font-extrabold text-dental-deep-navy focus:outline-none focus:ring-2 focus:ring-primary"
+                    >
+                      <option value="V">V</option>
+                      <option value="E">E</option>
+                      <option value="J">J</option>
+                      <option value="G">G</option>
+                    </select>
+                    <input
+                      id="cobro-cedula"
+                      type="text"
+                      inputMode="numeric"
+                      required={xpressEnabled || !presupuestoSeleccionado}
+                      value={xpressCedulaNum}
+                      onChange={(e) => {
+                        const digits = e.target.value.replace(/[^0-9]/g, '').slice(0, 10);
+                        setXpressCedulaNum(digits);
+                        if (missingFieldId === 'cobro-cedula') setMissingFieldId(null);
+                      }}
+                      onBlur={() => {
+                        const digits = xpressCedulaNum.replace(/[^0-9]/g, '');
+                        if (digits.length >= 5) {
+                          void consultarPacienteYSaldoPorCedula(digits, true);
+                        }
+                      }}
+                      placeholder="Ej: 18456789"
+                      className={`flex-1 min-w-0 h-10 px-3 rounded-xl text-xs sm:text-sm font-mono font-bold text-dental-deep-navy focus:outline-none focus:ring-2 transition-all ${
+                        missingFieldId === 'cobro-cedula'
+                          ? 'bg-rose-50/70 border-2 border-rose-500 ring-2 ring-rose-500/30 focus:ring-rose-500'
+                          : tieneDeuda && xpressModoDeuda !== 'nuevo_cobro'
+                            ? 'bg-amber-50/60 border-2 border-amber-400 focus:ring-amber-500'
+                            : 'bg-white border border-border-subtle focus:ring-primary'
+                      }`}
+                    />
+                  </div>
+
+                  <div className="col-span-5 text-right flex flex-col justify-center leading-tight">
+                    {tieneDeuda && xpressModoDeuda !== 'nuevo_cobro' ? (
+                      <>
+                        <span className="text-[11px] font-mono font-bold text-dental-deep-navy whitespace-nowrap">
+                          ≈ {saldoDeudaSelBs} Bs.
+                        </span>
+                        <span className="text-[9.5px] font-mono text-secondary whitespace-nowrap">
+                          BCV {tasaBcv.toFixed(2)} Bs/$
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <span className="text-[10.5px] font-semibold text-secondary whitespace-nowrap">
+                          {xpressModoDeuda === 'nuevo_cobro' && tieneDeuda ? 'Cobro nuevo aparte' : 'Sin saldo pendiente'}
+                        </span>
+                        <span className="text-[9.5px] font-mono text-secondary/80 whitespace-nowrap">
+                          BCV {tasaBcv.toFixed(2)} Bs/$
+                        </span>
+                      </>
+                    )}
+                  </div>
+                </div>
+
+                {/* Selector si el paciente tiene más de 1 presupuesto pendiente + resumen compacto */}
+                {tieneDeuda && xpressModoDeuda !== 'nuevo_cobro' && deudaSel && (
+                  <div className="px-2.5 py-2 rounded-xl bg-amber-50/90 border border-amber-300/80 flex flex-col gap-1.5">
+                    {listaDeudas.length > 1 && (
+                      <select
+                        value={deudaSel.id}
+                        onChange={(e) => {
+                          const next = listaDeudas.find((p) => p.id === e.target.value);
+                          if (next) {
+                            vincularCamposDeudaXpress(next);
+                            if (xpressModoDeuda === 'pago_total' || xpressModoDeuda === 'amortizacion') {
+                              seleccionarModoDeudaXpress(xpressModoDeuda, next);
+                            }
+                          }
+                        }}
+                        className="h-8 px-2 rounded-lg bg-white border border-amber-300 text-[11px] font-bold text-dental-deep-navy focus:outline-none focus:ring-2 focus:ring-amber-500"
+                      >
+                        {listaDeudas.map((d) => {
+                          const s =
+                            d.saldoPendienteUsd !== undefined
+                              ? d.saldoPendienteUsd
+                              : Math.max(0, d.montoTotalUsd - d.montoAbonadoUsd);
+                          return (
+                            <option key={d.id} value={d.id}>
+                              {d.codigo} • {d.procedimiento} (Debe ${s.toFixed(2)})
+                            </option>
+                          );
+                        })}
+                      </select>
+                    )}
+                    <div className="flex flex-wrap items-center justify-between gap-1.5 text-[10.5px]">
+                      <span className="font-bold text-amber-950 truncate">
+                        <span className="font-mono text-primary">{deudaSel.codigo}</span> • Total ${deudaSel.montoTotalUsd.toFixed(2)} · Abonado{' '}
+                        <span className="text-emerald-700">${deudaSel.montoAbonadoUsd.toFixed(2)}</span>
+                      </span>
+                      <span className="text-[10px] font-semibold text-amber-900">
+                        Usa <strong>Pago Completo</strong> o <strong>Abono Parcial</strong> abajo
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                {/* Debajo: Nombre y Apellido + Tratamiento */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <div className="flex flex-col gap-1">
                     <label htmlFor="cobro-nombre" className="text-[11px] font-bold text-dental-deep-navy">Nombre y Apellido</label>
                     <input
@@ -2298,40 +3161,6 @@ export const BillingView: React.FC = () => {
                           : 'bg-white border border-border-subtle focus:ring-primary'
                       }`}
                     />
-                  </div>
-
-                  <div className="flex flex-col gap-1">
-                    <label htmlFor="cobro-cedula" className="text-[11px] font-bold text-dental-deep-navy">Nro. de Cédula</label>
-                    <div className="flex items-center gap-1.5">
-                      <select
-                        value={xpressCedulaTipo}
-                        onChange={(e) => setXpressCedulaTipo(e.target.value as any)}
-                        aria-label="Tipo de documento"
-                        className="h-10 px-2 rounded-xl bg-white border border-border-subtle text-xs font-extrabold text-dental-deep-navy focus:outline-none focus:ring-2 focus:ring-primary"
-                      >
-                        <option value="V">V</option>
-                        <option value="E">E</option>
-                        <option value="J">J</option>
-                        <option value="G">G</option>
-                      </select>
-                      <input
-                        id="cobro-cedula"
-                        type="text"
-                        inputMode="numeric"
-                        required={xpressEnabled || !presupuestoSeleccionado}
-                        value={xpressCedulaNum}
-                        onChange={(e) => {
-                          setXpressCedulaNum(e.target.value.replace(/[^0-9]/g, '').slice(0, 10));
-                          if (missingFieldId === 'cobro-cedula') setMissingFieldId(null);
-                        }}
-                        placeholder="Ej: 18456789"
-                        className={`flex-1 min-w-0 h-10 px-3 rounded-xl text-xs font-mono font-bold text-dental-deep-navy focus:outline-none focus:ring-2 transition-all ${
-                          missingFieldId === 'cobro-cedula'
-                            ? 'bg-rose-50/70 border-2 border-rose-500 ring-2 ring-rose-500/30 focus:ring-rose-500'
-                            : 'bg-white border border-border-subtle focus:ring-primary'
-                        }`}
-                      />
-                    </div>
                   </div>
 
                   <div className="flex flex-col gap-1">
@@ -2359,14 +3188,61 @@ export const BillingView: React.FC = () => {
                       ))}
                     </datalist>
                   </div>
+                </div>
 
-                  <div className="flex flex-col gap-1 sm:col-span-2 lg:col-span-4">
-                    <label className="text-[11px] font-bold text-dental-deep-navy flex items-center justify-between">
-                      <span>Odontólogo Responsable</span>
-                      {!xpressOdontologoId && (
-                        <span className="text-[10px] text-amber-600 font-bold">Selecciona un profesional</span>
-                      )}
-                    </label>
+                {/* Odontólogo Responsable: muestra solo la odontóloga resuelta/seleccionada al completar consulta */}
+                <div className="flex flex-col gap-1">
+                  <label className="text-[11px] font-bold text-dental-deep-navy flex items-center justify-between">
+                    <span>Odontólogo Responsable</span>
+                    {!docSeleccionado ? (
+                      <span className="text-[10px] text-amber-600 font-bold">Selecciona un profesional</span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setShowAllOdontologos((prev) => !prev)}
+                        className="text-[10px] text-primary hover:underline font-bold cursor-pointer"
+                      >
+                        {showAllOdontologos ? 'Ocultar lista' : 'Cambiar'}
+                      </button>
+                    )}
+                  </label>
+
+                  {!mostrarGridDoctores && docSeleccionado ? (
+                    <div
+                      id="cobro-odontologo"
+                      tabIndex={-1}
+                      className="p-2.5 rounded-xl bg-dental-deep-navy text-white flex items-center justify-between gap-2.5 shadow-xs"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        {docSeleccionado.avatar ? (
+                          <img
+                            src={docSeleccionado.avatar}
+                            alt={docSeleccionado.nombres}
+                            className="w-9 h-9 rounded-xl object-cover border border-white/40 shrink-0"
+                          />
+                        ) : (
+                          <div className="w-9 h-9 rounded-xl bg-primary text-white flex items-center justify-center font-display font-black text-xs shrink-0">
+                            {docSeleccionado.nombres
+                              .replace(/Dra?\.?\s*/i, '')
+                              .trim()
+                              .slice(0, 2)
+                              .toUpperCase()}
+                          </div>
+                        )}
+                        <div className="min-w-0">
+                          <span className="block text-xs font-extrabold leading-tight truncate">
+                            {docSeleccionado.nombres}
+                          </span>
+                          <span className="block text-[10px] text-surface-container truncate">
+                            {docSeleccionado.especialidad || 'Odontología'}
+                          </span>
+                        </div>
+                      </div>
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-200 text-[10px] font-bold shrink-0">
+                        Asignada
+                      </span>
+                    </div>
+                  ) : (
                     <div
                       id="cobro-odontologo"
                       tabIndex={-1}
@@ -2390,6 +3266,7 @@ export const BillingView: React.FC = () => {
                             data-active={isSelected ? 'true' : 'false'}
                             onClick={() => {
                               setXpressOdontologoId(doc.id);
+                              setShowAllOdontologos(false);
                               if (missingFieldId === 'cobro-odontologo') setMissingFieldId(null);
                             }}
                             className={`motion-dock-item p-2 rounded-xl border text-left flex items-center gap-2 transition-all active:scale-95 cursor-pointer min-w-0 ${
@@ -2429,10 +3306,125 @@ export const BillingView: React.FC = () => {
                         );
                       })}
                     </div>
-                  </div>
+                  )}
                 </div>
+
+                {/* Asistente / Higienista (mismo estilo compacto que Odontólogo Responsable, para métricas de tratamientos) */}
+                {higienistas.length > 0 && (
+                  <div className="flex flex-col gap-1">
+                    <label className="text-[11px] font-bold text-dental-deep-navy flex items-center justify-between">
+                      <span>Asistente / Higienista (Métricas)</span>
+                      {!higSeleccionada ? (
+                        <span className="text-[10px] text-secondary font-semibold">Opcional • Apoyo en Box</span>
+                      ) : (
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setXpressHigienistaId('');
+                              setShowAllHigienistas(false);
+                            }}
+                            className="text-[10px] text-rose-600 hover:underline font-bold cursor-pointer"
+                          >
+                            Quitar
+                          </button>
+                          {higienistas.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => setShowAllHigienistas((prev) => !prev)}
+                              className="text-[10px] text-primary hover:underline font-bold cursor-pointer"
+                            >
+                              {showAllHigienistas ? 'Ocultar lista' : 'Cambiar'}
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </label>
+
+                    {!mostrarGridHigienistas && higSeleccionada ? (
+                      <div className="p-2.5 rounded-xl bg-dental-deep-navy text-white flex items-center justify-between gap-2.5 shadow-xs">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          {higSeleccionada.avatar ? (
+                            <img
+                              src={higSeleccionada.avatar}
+                              alt={higSeleccionada.nombres}
+                              className="w-9 h-9 rounded-xl object-cover border border-white/40 shrink-0"
+                            />
+                          ) : (
+                            <div className="w-9 h-9 rounded-xl bg-primary text-white flex items-center justify-center font-display font-black text-xs shrink-0">
+                              {higSeleccionada.nombres.trim().slice(0, 2).toUpperCase()}
+                            </div>
+                          )}
+                          <div className="min-w-0">
+                            <span className="block text-xs font-extrabold leading-tight truncate">
+                              {higSeleccionada.nombres}
+                            </span>
+                            <span className="block text-[10px] text-surface-container truncate">
+                              {higSeleccionada.areaEspecialidad || 'Asistente / Higienista'}
+                            </span>
+                          </div>
+                        </div>
+                        <span className="px-2 py-0.5 rounded-full bg-sky-500/20 text-sky-200 text-[10px] font-bold shrink-0">
+                          Apoyo
+                        </span>
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2 p-2 rounded-2xl border bg-white/80 border-border-subtle">
+                        {higienistas.map((hig) => {
+                          const isSelected = xpressHigienistaId === hig.id;
+                          const initials = hig.nombres.trim().slice(0, 2).toUpperCase();
+                          return (
+                            <button
+                              key={hig.id}
+                              type="button"
+                              data-active={isSelected ? 'true' : 'false'}
+                              onClick={() => {
+                                setXpressHigienistaId(isSelected ? '' : hig.id);
+                                setShowAllHigienistas(false);
+                              }}
+                              className={`motion-dock-item p-2 rounded-xl border text-left flex items-center gap-2 transition-all active:scale-95 cursor-pointer min-w-0 ${
+                                isSelected
+                                  ? 'bg-dental-deep-navy text-white border-dental-deep-navy shadow-sm ring-2 ring-primary/40'
+                                  : 'bg-surface-subtle-ice/70 text-dental-deep-navy border-border-subtle hover:border-primary/40 hover:bg-white'
+                              }`}
+                            >
+                              {hig.avatar ? (
+                                <img
+                                  src={hig.avatar}
+                                  alt={hig.nombres}
+                                  className="w-9 h-9 rounded-xl object-cover border border-white/40 shrink-0 shadow-2xs"
+                                />
+                              ) : (
+                                <div
+                                  className={`w-9 h-9 rounded-xl flex items-center justify-center font-display font-black text-xs shrink-0 ${
+                                    isSelected ? 'bg-primary text-white' : 'bg-primary/15 text-primary'
+                                  }`}
+                                >
+                                  {initials}
+                                </div>
+                              )}
+                              <div className="min-w-0 flex-1">
+                                <span className="block text-[11px] font-extrabold leading-tight truncate">
+                                  {hig.nombres}
+                                </span>
+                                <span
+                                  className={`block text-[9.5px] truncate ${
+                                    isSelected ? 'text-surface-container' : 'text-secondary'
+                                  }`}
+                                >
+                                  {hig.areaEspecialidad || 'Higienista'}
+                                </span>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
-            )}
+              );
+            })()}
 
             {/* Alerta de Error / Prevención de Duplicados */}
             {errorCobro && (
@@ -2440,175 +3432,6 @@ export const BillingView: React.FC = () => {
                 <span className="material-symbols-outlined text-[18px] text-red-600 shrink-0">error</span>
                 <span>{errorCobro}</span>
               </div>
-            )}
-
-            {/* =========================================================================
-                CARRUSEL DE SELECCIÓN RÁPIDA: PACIENTES EN ESPERA DE COBRO (PROPUESTA 2)
-                - Operación táctil en 1 toque
-                - Píldoras: Saliendo de Box Hoy | Reservas de Citas | Saldos Pendientes
-               ========================================================================= */}
-            {!xpressEnabled && (
-            <div className="flex flex-col gap-3 p-3.5 sm:p-4 rounded-3xl bg-surface-subtle-ice border border-border-subtle">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                <div className="flex items-center gap-2">
-                  <div className="w-8 h-8 rounded-xl bg-primary text-white flex items-center justify-center shadow-2xs shrink-0">
-                    <span className="material-symbols-outlined text-[18px]">touch_app</span>
-                  </div>
-                  <div>
-                    <h4 className="font-display font-extrabold text-xs sm:text-sm text-dental-deep-navy">
-                      Pacientes en Espera de Cobro (1 Toque)
-                    </h4>
-                    <p className="text-[10px] text-secondary">
-                      Selecciona una tarjeta para autocompletar el saldo y cobrar en caja
-                    </p>
-                  </div>
-                </div>
-
-                {/* Píldoras de Segmento en una sola línea bien organizada */}
-                <div className="grid grid-cols-3 gap-1 bg-surface-clean-white p-1 rounded-xl border border-border-subtle w-full sm:w-auto shadow-2xs">
-                  <button
-                    type="button"
-                    onClick={() => setCarruselTab('box_hoy')}
-                    className={`px-2 sm:px-2.5 py-1 rounded-lg text-[10px] font-black transition-all cursor-pointer truncate text-center ${
-                      carruselTab === 'box_hoy'
-                        ? 'bg-status-success text-white shadow-xs'
-                        : 'text-secondary hover:text-dental-deep-navy'
-                    }`}
-                  >
-                    🟢 Box Hoy ({itemsBoxHoy.length})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setCarruselTab('reservas_citas')}
-                    className={`px-2 sm:px-2.5 py-1 rounded-lg text-[10px] font-black transition-all cursor-pointer truncate text-center ${
-                      carruselTab === 'reservas_citas'
-                        ? 'bg-primary text-white shadow-xs'
-                        : 'text-secondary hover:text-dental-deep-navy'
-                    }`}
-                  >
-                    🔵 Reservas ({reservasCitasPorConciliar.length})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setCarruselTab('saldos_pendientes')}
-                    className={`px-2 sm:px-2.5 py-1 rounded-lg text-[10px] font-black transition-all cursor-pointer truncate text-center ${
-                      carruselTab === 'saldos_pendientes'
-                        ? 'bg-amber-500 text-white shadow-xs'
-                        : 'text-secondary hover:text-dental-deep-navy'
-                    }`}
-                  >
-                    🟡 Saldos ({itemsSaldosPendientes.length})
-                  </button>
-                </div>
-              </div>
-
-              {/* Buscador Rápido Combobox */}
-              <div className="relative">
-                <span className="material-symbols-outlined text-[16px] text-secondary absolute left-3 top-2.5">
-                  search
-                </span>
-                <input
-                  type="text"
-                  value={busquedaRapidaCobro}
-                  onChange={(e) => setBusquedaRapidaCobro(e.target.value)}
-                  placeholder="Buscar paciente en carrusel por nombre, cédula o código..."
-                  className="w-full pl-8 pr-3 py-1.5 text-xs rounded-xl bg-surface-clean-white border border-border-subtle focus:outline-none focus:ring-1 focus:ring-primary font-medium text-dental-deep-navy placeholder:text-secondary"
-                />
-              </div>
-
-              {/* Carrusel Deslizante de Tarjetas Táctiles */}
-              <div className="flex gap-2.5 overflow-x-auto pb-2 pt-1 scrollbar-thin snap-x">
-                {itemsCarruselCobro.length === 0 ? (
-                  <div className="w-full p-4 text-center text-xs text-secondary bg-surface-clean-white rounded-2xl border border-dashed border-border-subtle">
-                    No hay pacientes en esta categoría con el filtro actual.
-                  </div>
-                ) : (
-                  itemsCarruselCobro.map((item: any) => {
-                    const isSelected = selectedPresupuestoId === item.id;
-
-                    return (
-                      <div
-                        key={item.id}
-                        onClick={() => {
-                          if (item.tipo === 'reserva') {
-                            seleccionarReservaParaCobro(item.rawItem);
-                          } else {
-                            seleccionarPresupuestoParaCobro(item.rawItem);
-                          }
-                        }}
-                        className={`min-w-[245px] max-w-[270px] p-3 rounded-2xl border transition-all active:scale-95 cursor-pointer flex flex-col justify-between gap-2.5 shadow-2xs select-none snap-start shrink-0 ${
-                          isSelected
-                            ? 'bg-surface-clean-white border-primary ring-2 ring-primary/30 shadow-md'
-                            : 'bg-surface-clean-white border-border-subtle hover:border-primary/40 hover:bg-surface-container/40'
-                        }`}
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="flex items-center gap-2 min-w-0">
-                            <div className="w-8 h-8 rounded-xl bg-dental-deep-navy text-white font-display font-black text-xs flex items-center justify-center shrink-0 shadow-2xs">
-                              {item.nombre.replace(/Dra?\.?\s*/i, '').slice(0, 2).toUpperCase()}
-                            </div>
-                            <div className="min-w-0">
-                              <h5 className="font-display font-bold text-xs text-dental-deep-navy truncate leading-tight">
-                                {item.nombre}
-                              </h5>
-                              <span className="text-[10px] font-mono text-secondary truncate block">
-                                {item.cedula}
-                              </span>
-                            </div>
-                          </div>
-
-                          {isSelected ? (
-                            <span className="w-5 h-5 rounded-full bg-status-success text-white flex items-center justify-center shrink-0">
-                              <span className="material-symbols-outlined text-[14px]">check</span>
-                            </span>
-                          ) : (
-                            <span className="text-[9px] font-mono font-bold text-secondary shrink-0">
-                              {item.codigo}
-                            </span>
-                          )}
-                        </div>
-
-                        <div className="flex items-center justify-between gap-1 text-[10px]">
-                          <span className={`px-2 py-0.5 rounded-full font-bold border ${item.badgeColor}`}>
-                            {item.badgeText}
-                          </span>
-                          <span className="text-secondary truncate max-w-[110px] text-right">
-                            {item.doctor}
-                          </span>
-                        </div>
-
-                        <p className="text-[11px] text-dental-deep-navy font-medium truncate">
-                          {item.procedimiento}
-                        </p>
-
-                        <div className="pt-2 border-t border-border-subtle/70 flex items-center justify-between">
-                          <div>
-                            <span className="text-[9px] font-black uppercase text-secondary block leading-none">
-                              Por Cobrar
-                            </span>
-                            <span className="font-extrabold text-sm text-status-success font-mono block mt-0.5">
-                              ${item.saldoUsd.toFixed(2)} USD
-                            </span>
-                          </div>
-
-                          <button
-                            type="button"
-                            className={`px-2.5 py-1 rounded-xl text-[10px] font-black transition-all flex items-center gap-1 ${
-                              isSelected
-                                ? 'bg-primary text-white shadow-xs'
-                                : 'bg-surface-subtle-ice text-primary hover:bg-primary hover:text-white'
-                            }`}
-                          >
-                            <span>{item.tipo === 'reserva' ? 'Conciliar' : 'Cobrar'}</span>
-                            <span className="material-symbols-outlined text-[13px]">arrow_forward</span>
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })
-                )}
-              </div>
-            </div>
             )}
 
             {/* Ficha Rica del Paciente / Presupuesto Seleccionado */}
@@ -2679,35 +3502,50 @@ export const BillingView: React.FC = () => {
               </div>
             )}
 
-            {/* Selector de Modalidad: Pago Completo vs Abono */}
+            {/* Selector de Modalidad: Pago Completo vs Abono + Botón Compacto OCR Cámara/Imagen en la misma línea */}
             <div className="flex flex-col gap-1.5">
               <label className="text-xs font-bold text-dental-deep-navy flex items-center justify-between">
                 <span>Tipo de Cobro</span>
-                <span className="text-[10px] text-secondary">Selecciona modalidad</span>
+                <span className="text-[10px] text-secondary">Modalidad y Comprobante OCR</span>
               </label>
-              <div className="grid grid-cols-2 gap-2">
+              <input
+                type="file"
+                accept="image/*"
+                id="foto-comprobante-ocr"
+                onChange={handleSubirComprobante}
+                className="hidden"
+              />
+              <div className="flex items-stretch gap-2">
                 <button
                   type="button"
                   onClick={() => {
+                    if (esConciliacionDeudaXpress && xpressPresupuestoDeudaActivo) {
+                      seleccionarModoDeudaXpress('pago_total', xpressPresupuestoDeudaActivo);
+                      return;
+                    }
                     setTipoPago('completo');
                     if (presupuestoSeleccionado) {
                       const saldo = presupuestoSeleccionado.saldoPendienteUsd !== undefined ? presupuestoSeleccionado.saldoPendienteUsd : Math.max(0, presupuestoSeleccionado.montoTotalUsd - presupuestoSeleccionado.montoAbonadoUsd);
                       setMontoUsd(saldo > 0 ? saldo : presupuestoSeleccionado.montoTotalUsd);
                     }
                   }}
-                  className={`py-2 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 border transition-all active:scale-95 cursor-pointer ${
+                  className={`flex-1 py-2 px-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 border transition-all active:scale-95 cursor-pointer ${
                     tipoPago === 'completo'
                       ? 'bg-dental-deep-navy text-white border-dental-deep-navy shadow-xs'
                       : 'bg-surface-clean-white border-border-subtle text-dental-deep-navy hover:bg-surface-subtle-ice'
                   }`}
                 >
                   <span className="material-symbols-outlined text-[16px]">verified</span>
-                  <span>Pago Completo (100% Saldo)</span>
+                  <span className="truncate">Pago Completo</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => {
+                    if (esConciliacionDeudaXpress && xpressPresupuestoDeudaActivo) {
+                      seleccionarModoDeudaXpress('amortizacion', xpressPresupuestoDeudaActivo);
+                      return;
+                    }
                     setTipoPago('abono');
                     if (presupuestoSeleccionado) {
                       const saldo = presupuestoSeleccionado.saldoPendienteUsd !== undefined ? presupuestoSeleccionado.saldoPendienteUsd : Math.max(0, presupuestoSeleccionado.montoTotalUsd - presupuestoSeleccionado.montoAbonadoUsd);
@@ -2716,26 +3554,133 @@ export const BillingView: React.FC = () => {
                       }
                     }
                   }}
-                  className={`py-2 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 border transition-all active:scale-95 cursor-pointer ${
+                  className={`flex-1 py-2 px-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 border transition-all active:scale-95 cursor-pointer ${
                     tipoPago === 'abono'
                       ? 'bg-dental-deep-navy text-white border-dental-deep-navy shadow-xs'
                       : 'bg-surface-clean-white border-border-subtle text-dental-deep-navy hover:bg-surface-subtle-ice'
                   }`}
                 >
                   <span className="material-symbols-outlined text-[16px]">pie_chart</span>
-                  <span>Abono Parcial</span>
+                  <span className="truncate">Abono Parcial</span>
                 </button>
+
+                <label
+                  htmlFor="foto-comprobante-ocr"
+                  title="Cámara o adjuntar imagen para lectura OCR"
+                  className={`px-3 py-2 rounded-xl border border-dashed flex items-center justify-center gap-1.5 text-xs font-extrabold cursor-pointer transition-all active:scale-95 shrink-0 ${
+                    fotoComprobante
+                      ? 'bg-emerald-50 border-emerald-400 text-emerald-800'
+                      : 'bg-primary/5 border-primary/50 text-primary hover:bg-primary/10'
+                  }`}
+                >
+                  <span className="material-symbols-outlined text-[18px]">
+                    {isScanningOcr || isCompressingFoto ? 'sync' : 'add_a_photo'}
+                  </span>
+                  <span className="hidden sm:inline">
+                    {isScanningOcr ? `${ocrProgreso}%` : fotoComprobante ? 'OCR ✓' : 'OCR'}
+                  </span>
+                </label>
               </div>
             </div>
 
+            {/* Estado compacto de OCR / Comprobante adjunto (solo visible al escanear o adjuntar) */}
+            {(isScanningOcr || ocrResultado || fotoComprobante) && (
+              <div className="p-2.5 rounded-2xl bg-surface-subtle-ice border border-border-subtle flex flex-col gap-2 animate-in fade-in">
+                {isScanningOcr && (
+                  <div className="flex items-center justify-between gap-2 text-xs font-bold text-primary animate-pulse">
+                    <span className="flex items-center gap-1.5">
+                      <span className="material-symbols-outlined text-[16px] animate-spin">sync</span>
+                      <span>Escaneando voucher OCR ({ocrProgreso}%)...</span>
+                    </span>
+                    <span className="text-[10px] font-black">Cero Servidor</span>
+                  </div>
+                )}
+
+                {fotoComprobante && (
+                  <div className="flex items-center gap-2.5 p-1.5 rounded-xl bg-white border border-primary/20">
+                    <img
+                      src={fotoComprobante}
+                      alt="Comprobante Bancario"
+                      onClick={() => setFotoAmpliadaModal(fotoComprobante)}
+                      className="w-11 h-11 rounded-lg object-cover border border-border-subtle cursor-pointer shrink-0"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p
+                        className={`text-[11px] font-extrabold truncate ${
+                          calidadFotoComprobante?.apta === false ? 'text-amber-900' : 'text-emerald-800'
+                        }`}
+                      >
+                        {calidadFotoComprobante
+                          ? calidadFotoComprobante.apta
+                            ? '✓ Comprobante apto'
+                            : '⚠️ Mejorar foto'
+                          : 'Comprobante adjunto'}
+                        {ocrResultado?.banco ? ` • ${ocrResultado.banco}` : ''}
+                      </p>
+                      <p className="text-[10px] text-secondary font-mono truncate">
+                        {ocrResultado?.referencia ? `Ref: ${ocrResultado.referencia}` : 'Sin ref. OCR'}
+                        {ocrResultado?.monto ? ` · ${ocrResultado.monto.toFixed(2)} ${ocrResultado.moneda || 'Bs'}` : ''}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setFotoAmpliadaModal(fotoComprobante)}
+                        className="p-1.5 rounded-lg bg-surface-subtle-ice text-dental-deep-navy hover:bg-primary hover:text-white transition-colors cursor-pointer"
+                        title="Ampliar"
+                      >
+                        <span className="material-symbols-outlined text-[15px]">zoom_in</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFotoComprobante(null);
+                          setOcrResultado(null);
+                          setOcrMontoAplicadoMsg(null);
+                          setCalidadFotoComprobante(null);
+                        }}
+                        className="p-1.5 rounded-lg bg-rose-50 text-rose-600 hover:bg-rose-600 hover:text-white transition-colors cursor-pointer"
+                        title="Quitar imagen"
+                      >
+                        <span className="material-symbols-outlined text-[15px]">delete</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {ocrMontoAplicadoMsg && (
+                  <div
+                    className={`text-[10.5px] font-bold px-2.5 py-1.5 rounded-lg border ${
+                      ocrMontoAplicadoMsg.startsWith('⚠️')
+                        ? 'text-amber-950 bg-amber-100/90 border-amber-300'
+                        : 'text-emerald-950 bg-emerald-100/90 border-emerald-300'
+                    }`}
+                  >
+                    {ocrMontoAplicadoMsg}
+                  </div>
+                )}
+
+                {ocrResultado && ocrResultado.coherenciaMonto === false && ocrResultado.monto && !ocrMontoAplicadoMsg && (
+                  <div className="text-[10px] font-bold text-amber-900 bg-amber-100/90 px-2 py-1 rounded-lg border border-amber-300">
+                    ⚠️ El monto OCR ({ocrResultado.monto} {ocrResultado.moneda || 'Bs'}) difiere del monto en caja — verifica antes de registrar.
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Costo Total del Tratamiento y Medición de Deuda (visible en Abono Parcial) */}
             {tipoPago === 'abono' && (() => {
-              const tienePresupuesto = !xpressEnabled && Boolean(presupuestoSeleccionado);
+              const presupuestoBase = esConciliacionDeudaXpress
+                ? xpressPresupuestoDeudaActivo
+                : !xpressEnabled
+                  ? presupuestoSeleccionado
+                  : undefined;
+              const tienePresupuesto = Boolean(presupuestoBase);
               const totalTratamiento = tienePresupuesto
-                ? Number(presupuestoSeleccionado!.montoTotalUsd || 0)
+                ? Number(presupuestoBase!.montoTotalUsd || 0)
                 : Number(costoTotalTratamientoUsd || 0);
               const abonadoPrevio = tienePresupuesto
-                ? Number(presupuestoSeleccionado!.montoAbonadoUsd || 0)
+                ? Number(presupuestoBase!.montoAbonadoUsd || 0)
                 : 0;
               const deudaDespuesPago = Math.max(0, Number((totalTratamiento - abonadoPrevio - Number(montoUsd || 0)).toFixed(2)));
               const deudaDespuesBs = deudaDespuesPago * tasaBcv;
@@ -2798,180 +3743,7 @@ export const BillingView: React.FC = () => {
               );
             })()}
 
-            {/* Bloque Agrupado: Comprobante + Datos OCR + Monto + Método + Referencia (cerca y legible) */}
-            <div className="flex flex-col gap-2 p-3 rounded-2xl bg-surface-subtle-ice border border-border-subtle">
-              <div className="flex items-center justify-between">
-                <label className="text-xs font-bold text-dental-deep-navy flex items-center gap-1.5">
-                  <span className="material-symbols-outlined text-[18px] text-primary">document_scanner</span>
-                  <span>Comprobante / Voucher (Lectura OCR Automática)</span>
-                </label>
-                <span className="text-[10px] bg-primary/10 text-primary font-bold px-2 py-0.5 rounded-full">
-                  Capa 1 Conciliación OCR
-                </span>
-              </div>
 
-              {isScanningOcr && (
-                <div className="p-2.5 rounded-xl bg-primary/10 border border-primary/20 flex items-center justify-between gap-2 animate-pulse">
-                  <div className="flex items-center gap-2 text-xs font-bold text-primary">
-                    <span className="material-symbols-outlined text-[18px] animate-spin">sync</span>
-                    <span>Escaneando voucher con OCR en cliente ({ocrProgreso}%)...</span>
-                  </div>
-                  <span className="text-[10px] font-black text-primary">Cero Servidor</span>
-                </div>
-              )}
-
-              {ocrResultado && (
-                <div
-                  className={`p-2.5 rounded-xl border flex flex-col gap-2 ${
-                    ocrResultado.referencia || ocrResultado.monto
-                      ? 'bg-emerald-50 border-emerald-200'
-                      : 'bg-amber-50 border-amber-200'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <span
-                      className={`text-xs font-black flex items-center gap-1 ${
-                        ocrResultado.referencia || ocrResultado.monto ? 'text-emerald-900' : 'text-amber-900'
-                      }`}
-                    >
-                      <span
-                        className={`material-symbols-outlined text-[16px] ${
-                          ocrResultado.referencia || ocrResultado.monto ? 'text-emerald-600' : 'text-amber-600'
-                        }`}
-                      >
-                        {ocrResultado.referencia || ocrResultado.monto ? 'check_circle' : 'info'}
-                      </span>
-                      {ocrResultado.referencia || ocrResultado.monto
-                        ? 'Datos OCR Detectados'
-                        : 'Sin lectura automática (ingresa manual)'}
-                    </span>
-                    {ocrResultado.banco && (
-                      <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-md bg-emerald-200/80 text-emerald-900 uppercase">
-                        {ocrResultado.banco}
-                      </span>
-                    )}
-                  </div>
-
-                  {/* Cuadrícula compacta con todos los datos OCR juntos */}
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 text-[11px]">
-                    <div className="px-2 py-1 rounded-lg bg-white/85 border border-emerald-200/70">
-                      <span className="text-[9.5px] font-bold text-secondary block">Referencia OCR</span>
-                      <span className="font-mono font-black text-dental-deep-navy">
-                        {ocrResultado.referencia || '—'}
-                      </span>
-                    </div>
-                    <div className="px-2 py-1 rounded-lg bg-white/85 border border-emerald-200/70">
-                      <span className="text-[9.5px] font-bold text-secondary block">Monto OCR</span>
-                      <span className="font-mono font-black text-dental-deep-navy">
-                        {ocrResultado.monto ? `${ocrResultado.monto.toFixed(2)} ${ocrResultado.moneda || 'Bs'}` : '—'}
-                      </span>
-                    </div>
-                    <div className="px-2 py-1 rounded-lg bg-white/85 border border-emerald-200/70 col-span-2 sm:col-span-1">
-                      <span className="text-[9.5px] font-bold text-secondary block">Motor / Estado</span>
-                      <span className="font-bold text-emerald-800">
-                        {ocrResultado.capaUsada === 'capa2_workers_ai'
-                          ? 'Workers AI'
-                          : ocrResultado.capaUsada === 'capa1_nativo'
-                          ? 'Nativo'
-                          : 'Tesseract'}
-                      </span>
-                    </div>
-                  </div>
-
-                  {ocrResultado.coherenciaMonto === false && ocrResultado.monto && (
-                    <div className="text-[10px] font-bold text-amber-900 bg-amber-100/90 px-2 py-1 rounded-lg border border-amber-300">
-                      ⚠️ El monto OCR ({ocrResultado.monto} {ocrResultado.moneda || 'Bs'}) difiere del monto en caja — verifica antes de registrar.
-                    </div>
-                  )}
-                </div>
-              )}
-
-              <input
-                type="file"
-                accept="image/*"
-                capture="environment"
-                id="foto-comprobante-camara"
-                onChange={handleSubirComprobante}
-                className="hidden"
-              />
-              <input
-                type="file"
-                accept="image/*"
-                id="foto-comprobante-galeria"
-                onChange={handleSubirComprobante}
-                className="hidden"
-              />
-
-              {fotoComprobante ? (
-                <div className="flex flex-col gap-2">
-                  <div className="flex items-center gap-3 p-2 rounded-xl bg-white border border-primary/25">
-                    <img
-                      src={fotoComprobante}
-                      alt="Comprobante Bancario"
-                      onClick={() => setFotoAmpliadaModal(fotoComprobante)}
-                      className="w-16 h-16 rounded-lg object-cover border border-border-subtle cursor-pointer shrink-0"
-                    />
-                    <div className="min-w-0 flex-1">
-                      {calidadFotoComprobante ? (
-                        <>
-                          <p
-                            className={`text-xs font-extrabold ${
-                              calidadFotoComprobante.apta ? 'text-emerald-800' : 'text-amber-900'
-                            }`}
-                          >
-                            {calidadFotoComprobante.apta ? '✓ Imagen apta' : '⚠️ Hay que mejorar la foto'}
-                          </p>
-                          <p className="text-[10.5px] text-secondary leading-snug">
-                            {calidadFotoComprobante.detalle}
-                          </p>
-                        </>
-                      ) : (
-                        <p className="text-xs font-bold text-dental-deep-navy">Comprobante adjunto</p>
-                      )}
-                    </div>
-                    <div className="flex items-center gap-1 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => setFotoAmpliadaModal(fotoComprobante)}
-                        className="p-1.5 rounded-lg bg-surface-subtle-ice text-dental-deep-navy hover:bg-primary hover:text-white transition-colors cursor-pointer"
-                        title="Ampliar"
-                      >
-                        <span className="material-symbols-outlined text-[16px]">zoom_in</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setFotoComprobante(null);
-                          setOcrResultado(null);
-                          setCalidadFotoComprobante(null);
-                        }}
-                        className="p-1.5 rounded-lg bg-rose-50 text-rose-600 hover:bg-rose-600 hover:text-white transition-colors cursor-pointer"
-                        title="Quitar imagen"
-                      >
-                        <span className="material-symbols-outlined text-[16px]">delete</span>
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              ) : (
-                <div className="grid grid-cols-2 gap-2">
-                  <label
-                    htmlFor="foto-comprobante-camara"
-                    className="py-2.5 px-2.5 rounded-xl border border-dashed border-primary/40 bg-white hover:bg-primary/5 text-primary text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-all active:scale-[0.98] text-center"
-                  >
-                    <span className="material-symbols-outlined text-[18px] shrink-0">photo_camera</span>
-                    <span>{isCompressingFoto ? 'Procesando...' : 'Abrir Cámara'}</span>
-                  </label>
-                  <label
-                    htmlFor="foto-comprobante-galeria"
-                    className="py-2.5 px-2.5 rounded-xl border border-dashed border-primary/40 bg-white hover:bg-primary/5 text-dental-deep-navy text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-all active:scale-[0.98] text-center"
-                  >
-                    <span className="material-symbols-outlined text-[18px] shrink-0 text-primary">photo_library</span>
-                    <span>{isCompressingFoto ? 'Procesando...' : 'Adjuntar de Galería'}</span>
-                  </label>
-                </div>
-              )}
-            </div>
 
             {/* Montos en USD y Equivalente en Bs en la misma línea con divisa en fuente más grande */}
             <div className="grid grid-cols-2 gap-2.5">
@@ -3317,251 +4089,413 @@ export const BillingView: React.FC = () => {
           })()}
 
           {/* =========================================================================
-              TARJETA: PACIENTES DEUDORES & HISTORIAL DETALLADO DE ABONOS (FECHA Y HORA)
+              TARJETA: PACIENTES CON ABONOS Y DEUDAS (KPI + DONUT + FILAS COMPACTAS + MODAL)
              ========================================================================= */}
-          {!vistaCajero && (
-            <div className="bg-surface-clean-white rounded-2xl p-4 shadow-sm border border-amber-300/60 flex flex-col gap-3">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-border-subtle pb-3">
-                <div className="flex items-center gap-2.5">
-                  <div className="w-10 h-10 rounded-2xl bg-amber-500/15 text-amber-800 flex items-center justify-center shadow-xs">
-                    <span className="material-symbols-outlined text-[22px]">account_balance_wallet</span>
+          {!vistaCajero && (() => {
+            const totalDeudaGlobalUsd = Number(
+              itemsSaldosPendientes
+                .reduce(
+                  (acc: number, p: any) =>
+                    acc + Number(p.saldoPendienteUsd ?? Math.max(0, p.montoTotalUsd - p.montoAbonadoUsd)),
+                  0
+                )
+                .toFixed(2)
+            );
+            const totalAbonadoGlobalUsd = Number(
+              itemsSaldosPendientes
+                .reduce((acc: number, p: any) => acc + Number(p.montoAbonadoUsd || 0), 0)
+                .toFixed(2)
+            );
+            const totalBaseGlobalUsd = totalDeudaGlobalUsd + totalAbonadoGlobalUsd;
+            const pctPagadoGlobal =
+              totalBaseGlobalUsd > 0 ? Math.round((totalAbonadoGlobalUsd / totalBaseGlobalUsd) * 100) : 0;
+            const radio = 17;
+            const circunferencia = 2 * Math.PI * radio;
+            const dashPagado = (pctPagadoGlobal / 100) * circunferencia;
+
+            const formatFechaCortaRow = (raw?: string) => {
+              if (!raw) return 'Hoy';
+              const norm = raw.includes('T') || raw.endsWith('Z') ? raw : `${raw.replace(' ', 'T')}Z`;
+              const d = new Date(norm);
+              if (isNaN(d.getTime())) return String(raw).slice(0, 10);
+              return d.toLocaleDateString('es-VE', {
+                timeZone: 'America/Caracas',
+                day: '2-digit',
+                month: '2-digit',
+                year: '2-digit',
+              });
+            };
+
+            return (
+              <div className="bg-surface-clean-white rounded-2xl p-4 shadow-sm border border-amber-300/60 flex flex-col gap-3">
+                {/* Título + KPI de cantidad de pacientes y gráfico circular Deuda vs Pagos */}
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-border-subtle pb-3">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="w-10 h-10 rounded-2xl bg-amber-500/15 text-amber-800 flex items-center justify-center shadow-xs shrink-0">
+                      <span className="material-symbols-outlined text-[22px]">account_balance_wallet</span>
+                    </div>
+                    <div className="min-w-0">
+                      <h3 className="font-display font-bold text-base text-dental-deep-navy truncate">
+                        Pacientes con abonos y deudas
+                      </h3>
+                      <p className="text-xs text-secondary truncate">
+                        Seguimiento de saldos pendientes y pagos ejecutados
+                      </p>
+                    </div>
                   </div>
-                  <div>
-                    <h3 className="font-display font-bold text-base text-dental-deep-navy">
-                      Pacientes Deudores & Seguimiento de Abonos ({itemsSaldosPendientes.length})
-                    </h3>
-                    <p className="text-xs text-secondary">
-                      Saldos pendientes con registro detallado de fecha y hora de cada pago para notificación
-                    </p>
+
+                  {/* KPI + Círculo Gráfico a la altura del título */}
+                  <div className="flex items-center gap-3 bg-surface-subtle-ice px-3 py-2 rounded-2xl border border-border-subtle shrink-0">
+                    <div className="relative w-11 h-11 flex items-center justify-center shrink-0">
+                      <svg viewBox="0 0 44 44" className="w-11 h-11 -rotate-90">
+                        <circle
+                          cx="22"
+                          cy="22"
+                          r={radio}
+                          fill="none"
+                          stroke="#fecdd3"
+                          strokeWidth="5"
+                        />
+                        <circle
+                          cx="22"
+                          cy="22"
+                          r={radio}
+                          fill="none"
+                          stroke="#10b981"
+                          strokeWidth="5"
+                          strokeLinecap="round"
+                          strokeDasharray={`${dashPagado} ${circunferencia}`}
+                        />
+                      </svg>
+                      <span className="absolute text-[9.5px] font-black text-dental-deep-navy font-mono">
+                        {pctPagadoGlobal}%
+                      </span>
+                    </div>
+
+                    <div className="flex flex-col text-[11px] leading-tight">
+                      <span className="font-extrabold text-dental-deep-navy">
+                        {itemsSaldosPendientes.length}{' '}
+                        {itemsSaldosPendientes.length === 1 ? 'paciente' : 'pacientes'}
+                      </span>
+                      <span className="font-mono text-rose-700 font-bold">
+                        Deuda: ${totalDeudaGlobalUsd.toFixed(2)}
+                      </span>
+                      <span className="font-mono text-emerald-700 font-bold">
+                        Pagado: ${totalAbonadoGlobalUsd.toFixed(2)}
+                      </span>
+                    </div>
                   </div>
                 </div>
-                <span className="px-3 py-1 rounded-full bg-amber-100 text-amber-900 text-xs font-extrabold border border-amber-200 w-fit">
-                  Por Cobrar: ${itemsSaldosPendientes.reduce((acc: number, p: any) => acc + Number(p.saldoPendienteUsd ?? Math.max(0, p.montoTotalUsd - p.montoAbonadoUsd)), 0).toFixed(2)} USD
-                </span>
-              </div>
 
-              {itemsSaldosPendientes.length === 0 ? (
-                <div className="p-5 text-center text-xs text-secondary bg-surface-subtle-ice rounded-xl border border-dashed border-border-subtle">
-                  Sin pacientes con saldo pendiente en este momento.
-                </div>
-              ) : (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                  {itemsSaldosPendientes.map((deudor: any) => {
-                    const totalUsd = Number(deudor.montoTotalUsd || 0);
-                    const abonadoUsd = Number(deudor.montoAbonadoUsd || 0);
-                    const saldoUsd = Number(
-                      deudor.saldoPendienteUsd !== undefined
-                        ? deudor.saldoPendienteUsd
-                        : Math.max(0, totalUsd - abonadoUsd)
-                    );
-                    const saldoBs = saldoUsd * tasaBcv;
+                {itemsSaldosPendientes.length === 0 ? (
+                  <div className="p-5 text-center text-xs text-secondary bg-surface-subtle-ice rounded-xl border border-dashed border-border-subtle">
+                    Sin pacientes con saldo pendiente en este momento.
+                  </div>
+                ) : (
+                  <div className="flex flex-col gap-2">
+                    {itemsSaldosPendientes.map((deudor: any) => {
+                      const totalUsd = Number(deudor.montoTotalUsd || 0);
+                      const abonadoUsd = Number(deudor.montoAbonadoUsd || 0);
+                      const saldoUsd = Number(
+                        deudor.saldoPendienteUsd !== undefined
+                          ? deudor.saldoPendienteUsd
+                          : Math.max(0, totalUsd - abonadoUsd)
+                      );
 
-                    const historialPagos = [
-                      ...(pagosPorDeudor[deudor.id] ||
-                        pagosRealizados.filter((pg) => pg.presupuestoId === deudor.id)),
-                    ].sort((a, b) => {
-                      const ta = new Date((a.selladoUtc || a.fechaPago || '').replace(' ', 'T')).getTime() || 0;
-                      const tb = new Date((b.selladoUtc || b.fechaPago || '').replace(' ', 'T')).getTime() || 0;
-                      return tb - ta;
-                    });
-
-                    const formatFechaHoraCaracas = (raw?: string) => {
-                      if (!raw) return 'Sin fecha';
-                      const norm = raw.includes('T') || raw.endsWith('Z') ? raw : `${raw.replace(' ', 'T')}Z`;
-                      const d = new Date(norm);
-                      if (isNaN(d.getTime())) return raw;
-                      return d.toLocaleString('es-VE', {
-                        timeZone: 'America/Caracas',
-                        day: '2-digit',
-                        month: '2-digit',
-                        year: 'numeric',
-                        hour: '2-digit',
-                        minute: '2-digit',
-                        hour12: true,
-                      });
-                    };
-
-                    const formatMetodoLabel = (m?: string) => {
-                      if (m === 'pago_movil') return 'Pago Móvil';
-                      if (m === 'efectivo_usd' || m === 'divisas_efectivo') return 'Efectivo USD';
-                      if (m === 'efectivo_bs') return 'Efectivo Bs.';
-                      if (m === 'punto_venta') return 'Punto de Venta';
-                      if (m === 'transferencia') return 'Transferencia';
-                      if (m === 'binance') return 'Binance Pay';
-                      return m || 'Pago';
-                    };
-
-                    const buildPayloadDeudor = (): DebtorBalanceSharePayload => ({
-                      codigo: deudor.codigo || 'PRE-ABONO',
-                      sedeNombre: deudor.sedeId === 'tovar' ? 'Colonia Tovar' : 'La Victoria',
-                      paciente: deudor.pacienteNombre || 'Paciente',
-                      cedula: deudor.pacienteCedula || 'Sin cédula',
-                      procedimiento: deudor.procedimiento || 'Tratamiento Odontológico',
-                      costoTotalUsd: totalUsd,
-                      abonadoUsd,
-                      saldoPendienteUsd: saldoUsd,
-                      saldoPendienteBs: saldoBs.toLocaleString('es-VE', {
-                        minimumFractionDigits: 2,
-                        maximumFractionDigits: 2,
-                      }),
-                      tasaBcv,
-                      pagos: historialPagos.map((pg) => ({
-                        fechaHora: formatFechaHoraCaracas(pg.selladoUtc || pg.fechaPago),
-                        metodo: formatMetodoLabel(pg.metodo),
-                        referencia: pg.referencia || undefined,
-                        montoUsd: Number(pg.montoUsd || 0),
-                      })),
-                    });
-
-                    const handleCompartirCualquierApp = async () => {
-                      try {
-                        const res = await shareOrDownloadDebtorBalance(buildPayloadDeudor());
-                        if (res.status === 'shared') {
-                          setShareFeedback(`Estado de cuenta de ${deudor.pacienteNombre} compartido con imagen PNG.`);
-                        } else if (res.status === 'downloaded') {
-                          setShareFeedback(`Imagen PNG de saldo pendiente descargada y mensaje copiado para ${deudor.pacienteNombre}.`);
-                        }
-                      } catch (err: any) {
-                        setShareFeedback(err?.message || 'No se pudo generar la imagen de saldo pendiente.');
-                      }
-                    };
-
-                    const handleWhatsappDirectoDeudor = async () => {
-                      const payload = buildPayloadDeudor();
-                      const mensaje = buildDebtorWhatsappMessage(payload);
-                      try {
-                        const blob = await generateDebtorBalancePngBlob(payload);
-                        const safeId = (payload.codigo || 'saldo').replace(/[^a-zA-Z0-9_-]/g, '_');
-                        const url = URL.createObjectURL(blob);
-                        const link = document.createElement('a');
-                        link.href = url;
-                        link.download = `EstadoCuenta_OdontoSalud_${safeId}.png`;
-                        document.body.appendChild(link);
-                        link.click();
-                        document.body.removeChild(link);
-                        window.setTimeout(() => URL.revokeObjectURL(url), 1500);
-                      } catch {}
-
-                      const telDigits = String(deudor.pacienteTelefono || '').replace(/[^0-9]/g, '');
-                      if (telDigits.length >= 10) {
-                        const waNum = telDigits.startsWith('58') ? telDigits : `58${telDigits.replace(/^0+/, '')}`;
-                        window.open(`https://wa.me/${waNum}?text=${encodeURIComponent(mensaje)}`, '_blank', 'noopener,noreferrer');
-                        setShareFeedback(`Imagen PNG lista y WhatsApp abierto directo para ${deudor.pacienteNombre}.`);
-                      } else {
-                        if (navigator.clipboard) {
-                          await navigator.clipboard.writeText(mensaje).catch(() => {});
-                        }
-                        setShareFeedback(`Imagen PNG descargada y mensaje copiado (el paciente no tiene teléfono registrado).`);
-                      }
-                    };
-
-                    return (
-                      <div
-                        key={deudor.id}
-                        className="p-3.5 rounded-2xl bg-surface-subtle-ice border border-amber-200/80 flex flex-col gap-2.5"
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="min-w-0">
-                            <h4 className="font-display font-extrabold text-sm text-dental-deep-navy truncate">
-                              {deudor.pacienteNombre || 'Paciente'}
-                            </h4>
-                            <span className="text-[11px] font-mono text-secondary block">
-                              {deudor.pacienteCedula || 'Sin cédula'} • {deudor.codigo}
-                            </span>
-                          </div>
-                          <div className="text-right shrink-0">
-                            <span className="text-[10px] font-bold uppercase text-rose-700 block">Debe</span>
-                            <span className="font-display font-black text-base text-rose-700 tabular-nums">
-                              ${saldoUsd.toFixed(2)}
-                            </span>
-                            <span className="text-[10px] text-secondary block">
-                              ≈ {saldoBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Bs.
-                            </span>
-                          </div>
-                        </div>
-
-                        <div className="text-[11px] text-dental-deep-navy bg-white/80 rounded-xl p-2 border border-border-subtle/70 flex flex-col gap-1">
-                          <span className="font-bold truncate">{deudor.procedimiento || 'Tratamiento'}</span>
-                          <div className="flex items-center justify-between text-[10.5px] text-secondary">
-                            <span>Costo Total: <strong className="text-dental-deep-navy">${totalUsd.toFixed(2)}</strong></span>
-                            <span>Abonado: <strong className="text-emerald-700">${abonadoUsd.toFixed(2)}</strong></span>
-                          </div>
-                        </div>
-
-                        {/* Registro detallado de fecha y hora de los pagos */}
-                        <div className="flex flex-col gap-1">
-                          <span className="text-[10px] font-black uppercase tracking-wider text-secondary">
-                            Historial de Pagos (Fecha y Hora)
-                          </span>
-                          {historialPagos.length === 0 ? (
-                            <span className="text-[10.5px] text-secondary italic">
-                              Abono inicial registrado (${abonadoUsd.toFixed(2)} USD)
-                            </span>
-                          ) : (
-                            <div className="flex flex-col gap-1 max-h-28 overflow-y-auto pr-1">
-                              {historialPagos.map((pg) => (
-                                <div
-                                  key={pg.id}
-                                  className="px-2 py-1 rounded-lg bg-white border border-border-subtle/60 text-[10.5px] flex items-center justify-between gap-2"
-                                >
-                                  <div className="min-w-0">
-                                    <span className="font-mono font-bold text-dental-deep-navy block truncate">
-                                      {formatFechaHoraCaracas(pg.selladoUtc || pg.fechaPago)}
-                                    </span>
-                                    <span className="text-[9.5px] text-secondary">
-                                      {pg.metodo}{pg.referencia ? ` • Ref: ${pg.referencia}` : ''}
-                                    </span>
-                                  </div>
-                                  <span className="font-mono font-extrabold text-emerald-700 shrink-0">
-                                    +${Number(pg.montoUsd || 0).toFixed(2)}
-                                  </span>
-                                </div>
-                              ))}
+                      return (
+                        <div
+                          key={deudor.id}
+                          className="p-3 rounded-xl bg-surface-subtle-ice border border-amber-200/80 flex items-center justify-between gap-2.5 hover:border-amber-400 transition-all"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="px-1.5 py-0.5 rounded-md bg-white border border-border-subtle text-[10px] font-mono font-bold text-secondary shrink-0">
+                                {formatFechaCortaRow(deudor.createdAt)}
+                              </span>
+                              <h4 className="font-display font-extrabold text-xs sm:text-sm text-dental-deep-navy truncate">
+                                {deudor.pacienteNombre || 'Paciente'}
+                              </h4>
                             </div>
-                          )}
+                            <span className="text-[11px] font-mono text-secondary block mt-0.5 truncate">
+                              {deudor.pacienteCedula || 'Sin cédula'} • {deudor.procedimiento || 'Tratamiento'}
+                            </span>
+                          </div>
+
+                          <div className="flex items-center gap-2.5 shrink-0">
+                            <div className="text-right">
+                              <span className="font-display font-black text-sm sm:text-base text-rose-700 font-mono block leading-none">
+                                ${saldoUsd.toFixed(2)}
+                              </span>
+                              <span className="text-[9.5px] font-bold text-secondary uppercase">Pendiente</span>
+                            </div>
+
+                            <button
+                              type="button"
+                              onClick={() => setDeudorModalItem(deudor)}
+                              className="px-2.5 py-1.5 rounded-xl bg-dental-deep-navy hover:bg-primary text-white text-[11px] font-bold flex items-center gap-1 active:scale-95 transition-all cursor-pointer"
+                            >
+                              <span className="material-symbols-outlined text-[15px]">visibility</span>
+                              <span>Ver detalles</span>
+                            </button>
+                          </div>
                         </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
 
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5 pt-1">
-                          <button
-                            type="button"
-                            onClick={handleCompartirCualquierApp}
-                            title="Compartir imagen PNG y detalle hacia cualquier aplicación"
-                            className="py-2 px-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold flex items-center justify-center gap-1 active:scale-95 transition-all cursor-pointer"
-                          >
-                            <span className="material-symbols-outlined text-[15px]">share</span>
-                            <span>Compartir App</span>
-                          </button>
+          {/* Ventana Flotante: Detalles de Deuda, Historial de Abonos y Cobranza WhatsApp */}
+          {deudorModalItem && (() => {
+            const deudor: any = deudorModalItem;
+            const totalUsd = Number(deudor.montoTotalUsd || 0);
+            const abonadoUsd = Number(deudor.montoAbonadoUsd || 0);
+            const saldoUsd = Number(
+              deudor.saldoPendienteUsd !== undefined
+                ? deudor.saldoPendienteUsd
+                : Math.max(0, totalUsd - abonadoUsd)
+            );
+            const saldoBs = saldoUsd * tasaBcv;
 
-                          <button
-                            type="button"
-                            onClick={handleWhatsappDirectoDeudor}
-                            title="Descarga imagen PNG lista y abre WhatsApp directo al número del paciente"
-                            className="py-2 px-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold flex items-center justify-center gap-1 active:scale-95 transition-all cursor-pointer"
-                          >
-                            <span className="material-symbols-outlined text-[15px]">chat</span>
-                            <span>WhatsApp Directo</span>
-                          </button>
+            const historialPagos = [
+              ...(pagosPorDeudor[deudor.id] ||
+                pagosRealizados.filter((pg) => pg.presupuestoId === deudor.id)),
+            ].sort((a, b) => {
+              const ta = new Date((a.selladoUtc || a.fechaPago || '').replace(' ', 'T')).getTime() || 0;
+              const tb = new Date((b.selladoUtc || b.fechaPago || '').replace(' ', 'T')).getTime() || 0;
+              return tb - ta;
+            });
 
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setXpressEnabled(false);
-                              seleccionarPresupuestoParaCobro(deudor);
-                              document.getElementById('cobro-monto-usd')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                            }}
-                            className="py-2 px-2 rounded-xl bg-primary hover:bg-dental-deep-navy text-white text-[11px] font-bold flex items-center justify-center gap-1 active:scale-95 transition-all cursor-pointer"
-                          >
-                            <span className="material-symbols-outlined text-[15px]">payments</span>
-                            <span>Abonar / Liquidar</span>
-                          </button>
-                        </div>
+            const formatFechaHoraCaracas = (raw?: string) => {
+              if (!raw) return 'Sin fecha';
+              const norm = raw.includes('T') || raw.endsWith('Z') ? raw : `${raw.replace(' ', 'T')}Z`;
+              const d = new Date(norm);
+              if (isNaN(d.getTime())) return raw;
+              return d.toLocaleString('es-VE', {
+                timeZone: 'America/Caracas',
+                day: '2-digit',
+                month: '2-digit',
+                year: 'numeric',
+                hour: '2-digit',
+                minute: '2-digit',
+                hour12: true,
+              });
+            };
+
+            const formatMetodoLabel = (m?: string) => {
+              if (m === 'pago_movil') return 'Pago Móvil';
+              if (m === 'efectivo_usd' || m === 'divisas_efectivo') return 'Efectivo USD';
+              if (m === 'efectivo_bs') return 'Efectivo Bs.';
+              if (m === 'punto_venta') return 'Punto de Venta';
+              if (m === 'transferencia') return 'Transferencia';
+              if (m === 'binance') return 'Binance Pay';
+              return m || 'Pago';
+            };
+
+            const buildPayloadDeudor = (): DebtorBalanceSharePayload => ({
+              codigo: deudor.codigo || 'PRE-ABONO',
+              sedeNombre: deudor.sedeId === 'tovar' ? 'Colonia Tovar' : 'La Victoria',
+              paciente: deudor.pacienteNombre || 'Paciente',
+              cedula: deudor.pacienteCedula || 'Sin cédula',
+              procedimiento: deudor.procedimiento || 'Tratamiento Odontológico',
+              costoTotalUsd: totalUsd,
+              abonadoUsd,
+              saldoPendienteUsd: saldoUsd,
+              saldoPendienteBs: saldoBs.toLocaleString('es-VE', {
+                minimumFractionDigits: 2,
+                maximumFractionDigits: 2,
+              }),
+              tasaBcv,
+              pagos: historialPagos.map((pg) => ({
+                fechaHora: formatFechaHoraCaracas(pg.selladoUtc || pg.fechaPago),
+                metodo: formatMetodoLabel(pg.metodo),
+                referencia: pg.referencia || undefined,
+                montoUsd: Number(pg.montoUsd || 0),
+              })),
+            });
+
+            const handleCompartirCualquierApp = async () => {
+              try {
+                const res = await shareOrDownloadDebtorBalance(buildPayloadDeudor());
+                if (res.status === 'shared') {
+                  setShareFeedback(`Estado de cuenta de ${deudor.pacienteNombre} compartido con imagen PNG.`);
+                } else if (res.status === 'downloaded') {
+                  setShareFeedback(`Imagen PNG de saldo pendiente descargada y mensaje copiado para ${deudor.pacienteNombre}.`);
+                }
+              } catch (err: any) {
+                setShareFeedback(err?.message || 'No se pudo generar la imagen de saldo pendiente.');
+              }
+            };
+
+            const handleWhatsappRecordatorio = async () => {
+              const payload = buildPayloadDeudor();
+              const mensaje = buildDebtorWhatsappMessage(payload);
+              try {
+                const blob = await generateDebtorBalancePngBlob(payload);
+                const safeId = (payload.codigo || 'saldo').replace(/[^a-zA-Z0-9_-]/g, '_');
+                const url = URL.createObjectURL(blob);
+                const link = document.createElement('a');
+                link.href = url;
+                link.download = `EstadoCuenta_OdontoSalud_${safeId}.png`;
+                document.body.appendChild(link);
+                link.click();
+                document.body.removeChild(link);
+                window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+              } catch {}
+
+              if (navigator.clipboard) {
+                await navigator.clipboard.writeText(mensaje).catch(() => {});
+              }
+
+              const telDigits = String(deudor.pacienteTelefono || '').replace(/[^0-9]/g, '');
+              if (telDigits.length >= 10) {
+                const waNum = telDigits.startsWith('58') ? telDigits : `58${telDigits.replace(/^0+/, '')}`;
+                window.open(`https://wa.me/${waNum}?text=${encodeURIComponent(mensaje)}`, '_blank', 'noopener,noreferrer');
+                setShareFeedback(`WhatsApp abierto con recordatorio amable para ${deudor.pacienteNombre} e imagen PNG descargada.`);
+              } else {
+                window.open(`https://wa.me/?text=${encodeURIComponent(mensaje)}`, '_blank', 'noopener,noreferrer');
+                setShareFeedback(`WhatsApp abierto con el mensaje listo (elige el contacto) e imagen PNG descargada.`);
+              }
+            };
+
+            return (
+              <div
+                className="fixed inset-0 z-[70] bg-dental-deep-navy/75 motion-focus-backdrop flex items-center justify-center p-3 animate-in fade-in duration-200"
+                onClick={() => setDeudorModalItem(null)}
+              >
+                <div
+                  onClick={(e) => e.stopPropagation()}
+                  className="motion-shared-modal bg-surface-clean-white w-full max-w-md rounded-2xl overflow-hidden shadow-2xl border border-border-subtle flex flex-col max-h-[90vh]"
+                >
+                  <div className="px-4 py-3 bg-gradient-to-r from-[#17121D] via-amber-800 to-amber-500 text-white flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <span className="text-[10px] font-mono font-black uppercase tracking-wider text-amber-100 block">
+                        Estado de Cuenta • {deudor.codigo}
+                      </span>
+                      <h4 className="font-display font-extrabold text-sm sm:text-base truncate">
+                        {deudor.pacienteNombre || 'Paciente'}
+                      </h4>
+                      <span className="text-[11px] font-mono text-white/90 block">
+                        {deudor.pacienteCedula || 'Sin cédula'} • Sede {deudor.sedeId === 'tovar' ? 'Colonia Tovar' : 'La Victoria'}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setDeudorModalItem(null)}
+                      className="w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center shrink-0 cursor-pointer"
+                      aria-label="Cerrar detalle"
+                    >
+                      <span className="material-symbols-outlined text-[18px]">close</span>
+                    </button>
+                  </div>
+
+                  <div className="p-4 flex flex-col gap-3 overflow-y-auto">
+                    <div className="p-2.5 rounded-xl bg-surface-subtle-ice border border-border-subtle">
+                      <span className="text-[10px] font-bold uppercase text-secondary block">Tratamiento</span>
+                      <span className="text-xs font-extrabold text-dental-deep-navy">
+                        {deudor.procedimiento || 'Tratamiento Odontológico'}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-2 text-center">
+                      <div className="p-2 rounded-xl bg-surface-subtle-ice border border-border-subtle">
+                        <span className="text-[9.5px] font-bold uppercase text-secondary block">Total</span>
+                        <span className="font-display font-black text-sm text-dental-deep-navy font-mono">
+                          ${totalUsd.toFixed(2)}
+                        </span>
                       </div>
-                    );
-                  })}
+                      <div className="p-2 rounded-xl bg-emerald-50 border border-emerald-200">
+                        <span className="text-[9.5px] font-bold uppercase text-emerald-900 block">Abonado</span>
+                        <span className="font-display font-black text-sm text-emerald-700 font-mono">
+                          ${abonadoUsd.toFixed(2)}
+                        </span>
+                      </div>
+                      <div className="p-2 rounded-xl bg-rose-50 border border-rose-200">
+                        <span className="text-[9.5px] font-bold uppercase text-rose-900 block">Pendiente</span>
+                        <span className="font-display font-black text-sm text-rose-700 font-mono">
+                          ${saldoUsd.toFixed(2)}
+                        </span>
+                        <span className="text-[9px] font-mono text-rose-800 block">
+                          ≈ {saldoBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Bs.
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-col gap-1.5">
+                      <span className="text-[10px] font-black uppercase tracking-wider text-secondary">
+                        Historial de Pagos (Fecha y Hora)
+                      </span>
+                      {historialPagos.length === 0 ? (
+                        <span className="text-[11px] text-secondary italic">
+                          Abono inicial registrado (${abonadoUsd.toFixed(2)} USD)
+                        </span>
+                      ) : (
+                        <div className="flex flex-col gap-1.5 max-h-40 overflow-y-auto pr-1">
+                          {historialPagos.map((pg) => (
+                            <div
+                              key={pg.id}
+                              className="px-2.5 py-1.5 rounded-lg bg-surface-subtle-ice border border-border-subtle text-[11px] flex items-center justify-between gap-2"
+                            >
+                              <div className="min-w-0">
+                                <span className="font-mono font-bold text-dental-deep-navy block truncate">
+                                  {formatFechaHoraCaracas(pg.selladoUtc || pg.fechaPago)}
+                                </span>
+                                <span className="text-[10px] text-secondary">
+                                  {formatMetodoLabel(pg.metodo)}{pg.referencia ? ` • Ref: ${pg.referencia}` : ''}
+                                </span>
+                              </div>
+                              <span className="font-mono font-extrabold text-emerald-700 shrink-0">
+                                +${Number(pg.montoUsd || 0).toFixed(2)}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="flex flex-col gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={handleWhatsappRecordatorio}
+                        className="w-full py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold flex items-center justify-center gap-1.5 shadow-sm active:scale-95 transition-all cursor-pointer"
+                      >
+                        <span className="material-symbols-outlined text-[17px]">chat</span>
+                        <span>Enviar WhatsApp (Recordatorio de Cobranza)</span>
+                      </button>
+
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          onClick={handleCompartirCualquierApp}
+                          className="py-2 px-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center justify-center gap-1 active:scale-95 transition-all cursor-pointer"
+                        >
+                          <span className="material-symbols-outlined text-[15px]">share</span>
+                          <span>Compartir PNG</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const item = deudor;
+                            setDeudorModalItem(null);
+                            setXpressEnabled(false);
+                            seleccionarPresupuestoParaCobro(item);
+                            document.getElementById('cobro-monto-usd')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                          }}
+                          className="py-2 px-2.5 rounded-xl bg-primary hover:bg-dental-deep-navy text-white text-xs font-bold flex items-center justify-center gap-1 active:scale-95 transition-all cursor-pointer"
+                        >
+                          <span className="material-symbols-outlined text-[15px]">payments</span>
+                          <span>Abonar / Liquidar</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
                 </div>
-              )}
-            </div>
-          )}
+              </div>
+            );
+          })()}
 
           {/* Tarjeta de Estadísticas en Función del Tiempo (oculta en Vista Cajero de 1 día) */}
           {!vistaCajero && (

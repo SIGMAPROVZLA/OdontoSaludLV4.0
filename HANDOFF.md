@@ -4,50 +4,52 @@
 estado_sesion: libre          # libre | en_curso
 entorno_activo: ninguno       # ryzen7 | ryzen5 | nube | ninguno
 rama_activa: main
-ultimo_commit: 058ecd4
-actualizado_utc: 2026-12-28T17:46Z
+ultimo_commit: 1466a43
+actualizado_utc: 2026-12-28T19:52Z
 ```
 
-- **Fecha de cierre:** 2026-12-26
-- **Equipo de origen:** Remote Linux Devbox (Antigravity)
+- **Fecha de cierre:** 2026-12-28
+- **Equipo de origen:** `RYZEN7` (Laptop Windows)
 - **Rama activa:** `main` (sincronizada con `origin/main` en `https://github.com/SIGMAPROVZLA/OdontoSaludLV4.0.git`)
-- **Worker en producción:** `odontosalud-api` versión **`98433212-7c23-4aba-ad41-251d9080693a`**
-- **Frontend en producción:** `https://app.odontosaludlv.com` (`HTTP 200`)
+- **Worker en producción:** `odontosalud-api` versión **`4a42321f-fddd-4701-b6fc-1dd2e8bdd655`** (`https://odontosalud-api.raymondsigmapro.workers.dev`)
+- **Frontend en producción:** `https://app.odontosaludlv.com` (`https://ed499d74.odontosalud-app.pages.dev`)
 
 ---
 
-## 1. Qué Quedó Completado y Verificado Hoy (2026-12-26)
+## 1. Qué Quedó Completado y Verificado Hoy (2026-12-28)
 
-### A. Activación en Producción de VictorIA — Telegram Bot (Fase 3A)
-- **Bot verificado:** `@OdontoSaludLV_bot` (*OdontoSalud La Victoria*, ID `8685559571`).
-- **Secretos cargados en `odontosalud-api`:** `JWT_SECRET`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, `TELEGRAM_ALLOWED_CHAT_IDS` (`427381702`). *(Cero secretos en Git).*
-- **Webhook migrado y validado:** `https://odontosalud-api.raymondsigmapro.workers.dev/api/webhooks/telegram` (`HTTP 401` sin cabecera secreta, `HTTP 200 OK` con firma válida, `pending_update_count: 0`, `allowed_updates: ["message"]`).
-- **Prevención de colisión:** eliminado `TELEGRAM_BOT_TOKEN` del Worker legado `victoriapro-v8-engine` (`Remaining: GEMINI_API_KEY, JWT_SECRET`).
-- **Mensaje de confirmación enviado** a `427381702` (`ok: true`).
+### A. Cobranza Xpress: Conciliación por Cédula, OCR Automático e Higienistas/Asistentes
+- **Consulta de saldo deudor por cédula (`src/server/index.ts`, `src/services/api.ts`):**
+  - `GET /api/pacientes/cedula/:cedula` (autenticado) ahora consulta `presupuestos` activos con saldo pendiente y devuelve `saldoDeudorTotalUsd` y `presupuestosPendientes` (manteniendo máscara sin datos financieros en consultas públicas).
+  - En `BillingView.tsx`, `#cobro-cedula` consulta automáticamente por cédula (debounce + `onBlur`), autocompleta el nombre y muestra el **Saldo Pendiente (USD + Bs BCV)** alineado en 2 filas junto a la cédula.
+  - Al registrar **Pago Total** o **Amortización** de una deuda detectada en Xpress, se enruta a `POST /api/presupuestos/cobro` para rebajar atómicamente el presupuesto existente en D1; se dejó solo el botón `Cobro Nuevo Aparte` para registrar un tratamiento independiente.
+  - Corregido `POST /api/cobros/xpress` para devolver `tipoPago: tipoPagoFinal` (`'abono'` o `'completo'`).
+- **OCR compacto integrado con saldos (`src/utils/bankOcrScanner.ts`, `BillingView.tsx`):**
+  - Añadido `parseLocalizedAmount` en `bankOcrScanner.ts` para montos en formato venezolano (`1.250,50`) y punto decimal (`1250.50`) + pruebas en `src/utils/bankOcrScanner.test.ts`.
+  - Botón compacto con ícono de cámara/imagen (`add_a_photo`) en la misma fila de **Tipo de Cobro** (`Pago Completo` / `Abono Parcial`); el OCR autocompleta `montoUsd`, `referencia`, `metodo` y clasifica Pago Total vs. Amortización en ambos órdenes (Cédula → OCR y OCR → Cédula).
+- **Asistente / Higienista en Cobro Xpress (`src/server/index.ts`, `src/types/clinical.ts`, `BillingView.tsx`):**
+  - Selector compacto de **Asistente / Higienista (Métricas)** con el mismo estilo que *Odontólogo Responsable* (contrae a tarjeta única tras seleccionar).
+  - Persistido `higienista_id` e `higienista_nombre` en `presupuestos` y `pagos` (`ensureControlDataTables` + endpoints de cobro y consulta).
 
-### B. Endurecimiento de Concurrencia, Cuotas y Observabilidad (Fases 1 y 2)
-- **Migración D1 `0004` creada y aplicada en producción (`odontosalud-db`):** `migrations/0004_victoria_idempotency_and_quotas.sql` (`victoria_tg_updates`, `victoria_daily_quotas` e índice `idx_victoria_tg_updates_created_at`). Smoke test `INSERT OR IGNORE`: `1 → 0`.
-- **Idempotencia atómica Telegram (`src/server/victoriaMessaging.ts`):** `claimTelegramUpdateId` usa `INSERT OR IGNORE` en D1 (+ limpieza `> 7 días`) con fallback seguro a KV.
-- **Cuota diaria atómica (`src/server/victoriaCore.ts`):** `consumeVictoriaDailyQuota` usa `INSERT ... ON CONFLICT DO UPDATE ... WHERE count < ?3 RETURNING count` en D1 con fallback seguro a KV.
-- **Observabilidad sin PII:** logs JSON estructurados en `sendTelegramMessage` (token oculto, `chat_id` enmascarado), `logVictoriaChannelEvent` y `POST /api/webhooks/telegram`.
+### B. Reorganización de Vista Cobros y "Pacientes con abonos y deudas"
+- Carrusel **Pacientes en Espera de Cobro (1 Toque)** movido justo debajo de la grilla de pestañas.
+- Tarjeta renombrada a **Pacientes con abonos y deudas** con KPI de cantidad de pacientes + **gráfico circular SVG (Donut)** de Deuda vs. Pagado, filas compactas (`fecha`, `nombre`, `cédula`, `monto pendiente`, `Ver detalles`) y **ventana flotante** con historial completo, botón **Enviar WhatsApp** con recordatorio amable de cobranza + descarga PNG, **Compartir PNG** y **Abonar / Liquidar**.
+- Verificada también la ventana flotante de **Cierre Total / Parcial** ya operativa en producción.
 
-### C. Documentación Enriquecida y Respaldo en Google Drive
-- `docs/ARQUITECTURA_ENTORNO_Y_VICTORIA.md` (3 diagramas Mermaid + matriz de riesgos actualizada).
-- `docs/INFORME_DETALLADO_VICTORIA.md` (capacidades, niveles 0–3, Telegram, WhatsApp Fase 3B, Admin y roadmap).
-- Subidos a Google Drive en **`OdontoSalud 2026 / Arquitectura_y_VictorIA_4.0`**: `https://drive.google.com/drive/folders/1iJasXaQbNBILuVmCtVAfUqd1HndVNZJK`.
-
-### D. Verificación Final
+### C. Verificación y Despliegue a Producción
 - `npx tsc --noEmit`: `0` errores
-- `npx vitest run`: **5/5 archivos • 42/42 pruebas aprobadas** (`1.00s`)
-- `npm run build`: `115` módulos en **`4.72s`**
+- `npx vitest run`: **6/6 archivos • 45/45 pruebas aprobadas**
+- `npm run build`: **115 módulos compilados en 9.46s**
+- `npx wrangler deploy`: Worker `odontosalud-api` v`4a42321f-fddd-4701-b6fc-1dd2e8bdd655`
+- `npx wrangler pages deploy dist --project-name=odontosalud-app`: desplegado en `app.odontosaludlv.com`
 
 ---
 
 ## 2. Exacto Paso 1 Para el Próximo Turno
 1. Ejecutar `git status -sb` y `git pull --rebase origin main`.
-2. **Higiene de seguridad recomendada:** revocar o bajar a solo lectura el token temporal `CF_WORKERS_API_TOKEN` en Cloudflare Dashboard (y opcionalmente rotar `TELEGRAM_BOT_TOKEN` vía `@BotFather → /revoke` en ventana planificada).
-3. **Pendientes previos del backlog:**
-   - **Vista Cobros:** ventana flotante con resumen de Cierre Total y Cierre Parcial (Compartir / Descargar PNG de alta calidad reutilizando `src/utils/receiptImageGenerator.ts`).
+2. **Higiene de seguridad recomendada:** revocar o bajar a solo lectura el token temporal `CF_WORKERS_API_TOKEN` en Cloudflare Dashboard (y rotar `TELEGRAM_BOT_TOKEN` vía `@BotFather → /revoke` si aplica).
+3. **Pendientes del backlog:**
+   - **Métricas de Higienistas/Asistentes en Data / Dashboard:** explotar `higienista_id` / `higienista_nombre` recién guardados en `presupuestos` y `pagos` para reportes de productividad.
    - **Fase 3B (WhatsApp Cloud API):** al cargar credenciales Meta Business, migrar `acquireWhatsAppBurstLock` de KV a **Durable Object** por teléfono.
    - **Fase 3 (Facturación Legal SENIAT):** en espera de documentación oficial de la Imprenta Digital.
    - Revisar rotación de claves de los 7 usuarios activos desde **Admin** y estado de `usr-7`.

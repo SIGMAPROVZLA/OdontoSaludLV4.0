@@ -114,24 +114,48 @@ export function parseBankReceiptText(
   const montoUsdMatch = clean.match(/(?:usd|\$|d[oó]lares)\s*[:]?\s*([\d\.,]+)/i) ||
     clean.match(/monto\s*[:]?\s*\$\s*([\d\.,]+)/i);
 
+function parseLocalizedAmount(raw: string): number {
+  const s = (raw || '').trim();
+  if (!s) return NaN;
+  const hasComma = s.includes(',');
+  const hasDot = s.includes('.');
+  if (hasComma && hasDot) {
+    // Determinar cuál es el separador decimal según el último símbolo
+    if (s.lastIndexOf(',') > s.lastIndexOf('.')) {
+      return parseFloat(s.replace(/\./g, '').replace(',', '.'));
+    }
+    return parseFloat(s.replace(/,/g, ''));
+  }
+  if (hasComma) {
+    const parts = s.split(',');
+    if (parts.length === 2 && parts[1].length <= 2) {
+      return parseFloat(`${parts[0]}.${parts[1]}`);
+    }
+    return parseFloat(s.replace(/,/g, ''));
+  }
+  if (hasDot) {
+    const parts = s.split('.');
+    // Ej: 1.250.000 -> separador de miles; 1250.50 -> decimal
+    if (parts.length === 2 && parts[1].length <= 2) {
+      return parseFloat(s);
+    }
+    return parseFloat(s.replace(/\./g, ''));
+  }
+  return parseFloat(s);
+}
+
   if (montoBsMatch && montoBsMatch[1]) {
     moneda = 'BS';
-    const numStr = montoBsMatch[1].replace(/\./g, '').replace(',', '.');
-    const val = parseFloat(numStr);
+    const val = parseLocalizedAmount(montoBsMatch[1]);
     if (!isNaN(val) && val > 0) monto = val;
   } else if (montoUsdMatch && montoUsdMatch[1]) {
     moneda = 'USD';
-    const numStr = montoUsdMatch[1].replace(/,/g, '');
-    const val = parseFloat(numStr);
+    const val = parseLocalizedAmount(montoUsdMatch[1]);
     if (!isNaN(val) && val > 0) monto = val;
   } else {
     const genMatch = clean.match(/monto\s*[:]?\s*([\d\.,]+)/i);
     if (genMatch && genMatch[1]) {
-      const rawNum = genMatch[1];
-      const normalizedGen = rawNum.includes(',') && rawNum.includes('.')
-        ? rawNum.replace(/\./g, '').replace(',', '.')
-        : rawNum.replace(',', '.');
-      const parsed = parseFloat(normalizedGen);
+      const parsed = parseLocalizedAmount(genMatch[1]);
       if (!isNaN(parsed) && parsed > 0) {
         monto = parsed;
         moneda = 'BS';
