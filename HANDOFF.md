@@ -1,5 +1,13 @@
 # HANDOFF — OdontoSaludLV 4.0
 
+```yaml
+estado_sesion: libre          # libre | en_curso
+entorno_activo: ninguno       # ryzen7 | ryzen5 | nube | ninguno
+rama_activa: main
+ultimo_commit: 5efaf39
+actualizado_utc: 2026-12-28T16:45Z
+```
+
 - **Fecha de cierre:** 2026-12-26
 - **Equipo de origen:** Remote Linux Devbox (Antigravity)
 - **Rama activa:** `main` (sincronizada con `origin/main` en `https://github.com/SIGMAPROVZLA/OdontoSaludLV4.0.git`)

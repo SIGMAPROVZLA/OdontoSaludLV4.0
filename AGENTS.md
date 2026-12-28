@@ -150,6 +150,8 @@ Los agentes deben evitar saltar directamente al código en tareas de mediano o a
    - Garantizar contraste óptimo y ergonomía visual para ambientes de consultorio médico (WCAG 2.1 AA >= 4.5:1).
 4. **Calidad y Verificación (`tdd` / `coderabbit-review`):**
    - Pruebas unitarias y de tipos (`npx tsc --noEmit`) obligatorias para la lógica financiera (presupuestos, cobros, honorarios, cierres) y la máquina de estados del odontograma antes de cada confirmación.
+5. **Trabajo por Turno Multi-Entorno (`trabajo-por-turno`):**
+   - Al recibir **“inicia sesión de trabajo”** o **“cierre de sesión de trabajo”**, aplicar siempre [`.agents/skills/trabajo-por-turno/SKILL.md`](.agents/skills/trabajo-por-turno/SKILL.md) para coordinar **`ryzen7` (Laptop)**, **`ryzen5` (PC Potente)** y **`nube` (Teléfono/Web)** mediante el encabezado `estado_sesion` de `HANDOFF.md` y ramas `wip/<entorno>-<tema>` si hay trabajo paralelo.
 
 ---
 
