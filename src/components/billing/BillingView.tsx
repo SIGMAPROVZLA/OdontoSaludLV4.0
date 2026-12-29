@@ -612,8 +612,8 @@ export const BillingView: React.FC = () => {
   const METODOS_PAGO: { id: MetodoPago; label: string; icon: string; esEfectivo?: boolean }[] = [
     { id: 'pago_movil', label: 'Pago Móvil', icon: 'smartphone' },
     { id: 'efectivo_usd', label: 'Efectivo USD', icon: 'payments', esEfectivo: true },
-    { id: 'efectivo_bs', label: 'Efectivo Bolívares', icon: 'local_atm', esEfectivo: true },
-    { id: 'punto_venta', label: 'Punto de Venta', icon: 'credit_card' },
+    { id: 'efectivo_bs', label: 'Efectivo Bs.', icon: 'local_atm', esEfectivo: true },
+    { id: 'punto_venta', label: 'Punto Venta', icon: 'credit_card' },
     { id: 'transferencia', label: 'Transferencia', icon: 'account_balance' },
     { id: 'binance', label: 'Binance Pay', icon: 'currency_bitcoin' },
   ];
@@ -3807,7 +3807,7 @@ export const BillingView: React.FC = () => {
                   </span>
                 )}
               </label>
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+              <div className="grid grid-cols-3 gap-1.5">
                 {METODOS_PAGO.map((m) => {
                   const isSelected = metodo === m.id;
                   return (
@@ -3818,14 +3818,14 @@ export const BillingView: React.FC = () => {
                         setMetodo(m.id);
                         if (missingFieldId === 'cobro-metodo-pago') setMissingFieldId(null);
                       }}
-                      className={`p-2.5 rounded-xl border text-xs font-bold flex items-center gap-2 transition-all active:scale-95 cursor-pointer ${
+                      className={`px-2 py-2 rounded-xl border text-[11px] sm:text-xs font-bold flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 text-center leading-tight transition-all active:scale-95 cursor-pointer ${
                         isSelected
                           ? 'bg-primary text-surface-clean-white border-primary shadow-sm'
                           : 'bg-surface-clean-white border-border-subtle text-dental-deep-navy hover:bg-surface-subtle-ice'
                       }`}
                     >
-                      <span className="material-symbols-outlined text-[18px]">{m.icon}</span>
-                      <span>{m.label}</span>
+                      <span className="material-symbols-outlined text-[17px] shrink-0">{m.icon}</span>
+                      <span className="truncate max-w-full">{m.label}</span>
                     </button>
                   );
                 })}

@@ -281,87 +281,77 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({ onNavigateTab })
       </section>
 
       {/* =========================================================================
-          SELECTOR DE PESTAÑAS INDEPENDIENTES DE LA VISTA SUPERADMIN
+          SELECTOR DE PESTAÑAS INDEPENDIENTES DE LA VISTA SUPERADMIN (GRILLA 3x2)
          ========================================================================= */}
-      <section className="bg-surface-clean-white rounded-2xl p-2 shadow-sm border border-border-subtle flex items-center justify-between gap-2 overflow-x-auto scrollbar-thin">
-        <div className="flex items-center gap-1.5 min-w-max">
-          <button
-            type="button"
-            onClick={() => setSubTab('usuarios_auth')}
-            className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all active:scale-95 flex items-center gap-1.5 cursor-pointer ${
-              subTab === 'usuarios_auth'
-                ? 'bg-dental-deep-navy text-white shadow-md'
-                : 'text-secondary hover:text-dental-deep-navy hover:bg-surface-subtle-ice'
-            }`}
-          >
-            <span className={`material-symbols-outlined text-[17px] ${subTab === 'usuarios_auth' ? 'text-vibrant-cyan' : 'text-primary'}`}>shield_person</span>
-            <span>Autenticación de Usuarios & RBAC</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setSubTab('victoria_ia')}
-            className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all active:scale-95 flex items-center gap-1.5 cursor-pointer ${
-              subTab === 'victoria_ia'
-                ? 'bg-dental-deep-navy text-white shadow-md'
-                : 'text-secondary hover:text-dental-deep-navy hover:bg-surface-subtle-ice'
-            }`}
-          >
-            <span className={`material-symbols-outlined text-[17px] ${subTab === 'victoria_ia' ? 'text-fuchsia-300' : 'text-fuchsia-600'}`}>smart_toy</span>
-            <span>Control VictorIA</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setSubTab('paletas')}
-            className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all active:scale-95 flex items-center gap-1.5 cursor-pointer ${
-              subTab === 'paletas'
-                ? 'bg-dental-deep-navy text-white shadow-md'
-                : 'text-secondary hover:text-dental-deep-navy hover:bg-surface-subtle-ice'
-            }`}
-          >
-            <span className={`material-symbols-outlined text-[17px] ${subTab === 'paletas' ? 'text-vibrant-cyan' : 'text-primary'}`}>palette</span>
-            <span>Paletas &amp; Efectos UX</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setSubTab('motion_apis')}
-            className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all active:scale-95 flex items-center gap-1.5 cursor-pointer ${
-              subTab === 'motion_apis'
-                ? 'bg-dental-deep-navy text-white shadow-md'
-                : 'text-secondary hover:text-dental-deep-navy hover:bg-surface-subtle-ice'
-            }`}
-          >
-            <span className={`material-symbols-outlined text-[17px] ${subTab === 'motion_apis' ? 'text-vibrant-cyan' : 'text-primary'}`}>query_stats</span>
-            <span>Motion Graphics de APIs & Diagrama</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setSubTab('novedades')}
-            className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all active:scale-95 flex items-center gap-1.5 cursor-pointer ${
-              subTab === 'novedades'
-                ? 'bg-dental-deep-navy text-white shadow-md'
-                : 'text-secondary hover:text-dental-deep-navy hover:bg-surface-subtle-ice'
-            }`}
-          >
-            <span className="material-symbols-outlined text-[17px] text-amber-400">new_releases</span>
-            <span>Reporte de Novedades & Cinemática</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setSubTab('auditoria')}
-            className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all active:scale-95 flex items-center gap-1.5 cursor-pointer ${
-              subTab === 'auditoria'
-                ? 'bg-dental-deep-navy text-white shadow-md'
-                : 'text-secondary hover:text-dental-deep-navy hover:bg-surface-subtle-ice'
-            }`}
-          >
-            <span className="material-symbols-outlined text-[17px] text-cyan-400">policy</span>
-            <span>Auditoría Forense ({auditorias.length})</span>
-          </button>
+      <section className="bg-surface-clean-white rounded-2xl p-2 shadow-sm border border-border-subtle">
+        <div className="grid grid-cols-3 gap-1.5">
+          {[
+            {
+              id: 'usuarios_auth' as const,
+              label: 'Usuarios & RBAC',
+              icon: 'shield_person',
+              iconActive: 'text-vibrant-cyan',
+              iconIdle: 'text-primary',
+            },
+            {
+              id: 'victoria_ia' as const,
+              label: 'Control VictorIA',
+              icon: 'smart_toy',
+              iconActive: 'text-fuchsia-300',
+              iconIdle: 'text-fuchsia-600',
+            },
+            {
+              id: 'paletas' as const,
+              label: 'Paletas & UX',
+              icon: 'palette',
+              iconActive: 'text-vibrant-cyan',
+              iconIdle: 'text-primary',
+            },
+            {
+              id: 'motion_apis' as const,
+              label: 'APIs & Diagrama',
+              icon: 'query_stats',
+              iconActive: 'text-vibrant-cyan',
+              iconIdle: 'text-primary',
+            },
+            {
+              id: 'novedades' as const,
+              label: 'Novedades',
+              icon: 'new_releases',
+              iconActive: 'text-amber-300',
+              iconIdle: 'text-amber-500',
+            },
+            {
+              id: 'auditoria' as const,
+              label: `Auditoría (${auditorias.length})`,
+              icon: 'policy',
+              iconActive: 'text-cyan-300',
+              iconIdle: 'text-cyan-600',
+            },
+          ].map((tab) => {
+            const active = subTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setSubTab(tab.id)}
+                className={`px-2 py-2.5 rounded-xl text-[11px] sm:text-xs font-bold transition-all active:scale-95 flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 text-center leading-tight cursor-pointer ${
+                  active
+                    ? 'bg-dental-deep-navy text-white shadow-md'
+                    : 'bg-surface-subtle-ice/60 text-secondary hover:text-dental-deep-navy hover:bg-surface-subtle-ice border border-border-subtle/60'
+                }`}
+              >
+                <span
+                  className={`material-symbols-outlined text-[18px] shrink-0 ${
+                    active ? tab.iconActive : tab.iconIdle
+                  }`}
+                >
+                  {tab.icon}
+                </span>
+                <span className="truncate max-w-full">{tab.label}</span>
+              </button>
+            );
+          })}
         </div>
       </section>
 

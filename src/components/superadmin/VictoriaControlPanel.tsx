@@ -22,6 +22,14 @@ export const VictoriaControlPanel: React.FC<VictoriaControlPanelProps> = ({ onAu
   const [auditReport, setAuditReport] = useState<VictoriaChatAuditReport | null>(null);
   const [isAuditing, setIsAuditing] = useState(false);
   const [auditError, setAuditError] = useState<string | null>(null);
+  const [selectedDayIdx, setSelectedDayIdx] = useState<number>(6);
+  const [selectedIntentFilter, setSelectedIntentFilter] = useState<string>('todas');
+  const [chartReady, setChartReady] = useState(false);
+
+  useEffect(() => {
+    const id = requestAnimationFrame(() => setChartReady(true));
+    return () => cancelAnimationFrame(id);
+  }, [status]);
 
   const [overlayOpen, setOverlayOpen] = useState(false);
   const [overlayStatus, setOverlayStatus] = useState<ToothOverlayStatus>('loading');
@@ -581,78 +589,233 @@ export const VictoriaControlPanel: React.FC<VictoriaControlPanelProps> = ({ onAu
       {/* Gráfico Ligero 7 Días + Auditoría IA & Auto-ajuste Asistido */}
       {ef && (
         <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
-          {/* Gráfico Ligero SVG 7 Días */}
+          {/* Gráfico Profesional Animado SVG 7 Días (Área + Barras Memoria + Alertas) */}
           <div className="xl:col-span-5 bg-surface-clean-white rounded-3xl p-5 border border-border-subtle shadow-soft-elevated flex flex-col justify-between gap-3">
-            <div className="flex items-center justify-between gap-2 border-b border-border-subtle pb-2.5">
-              <div>
-                <h3 className="font-display font-extrabold text-sm text-dental-deep-navy">
-                  Pulso de Conversaciones (7 Días)
-                </h3>
-                <p className="text-[11px] text-secondary">
-                  Volumen diario, continuidad con memoria y alertas (👎 / bloqueos)
-                </p>
-              </div>
-              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-teal-50 text-teal-800 border border-teal-200 shrink-0">
-                SVG Vivo
-              </span>
-            </div>
-
             {(() => {
               const serie = ef.serieDiaria7d || [];
-              const maxVal = Math.max(1, ...serie.map((d) => d.total));
+              const maxVal = Math.max(4, ...serie.map((d) => d.total));
+              const activeDay = serie[Math.min(selectedDayIdx, Math.max(0, serie.length - 1))];
+              const W = 360;
+              const H = 148;
+              const padL = 26;
+              const padR = 14;
+              const padT = 18;
+              const padB = 24;
+              const plotW = W - padL - padR;
+              const plotH = H - padT - padB;
+              const stepX = serie.length > 1 ? plotW / (serie.length - 1) : plotW;
+
+              const points = serie.map((d, idx) => {
+                const x = padL + idx * stepX;
+                const y = padT + plotH - (d.total / maxVal) * plotH;
+                const memH = (d.conMemoria / maxVal) * plotH;
+                return { ...d, idx, x, y, memH };
+              });
+
+              const linePath = points
+                .map((p, i) => {
+                  if (i === 0) return `M ${p.x.toFixed(1)} ${p.y.toFixed(1)}`;
+                  const prev = points[i - 1];
+                  const cx = ((prev.x + p.x) / 2).toFixed(1);
+                  return `C ${cx} ${prev.y.toFixed(1)}, ${cx} ${p.y.toFixed(1)}, ${p.x.toFixed(1)} ${p.y.toFixed(1)}`;
+                })
+                .join(' ');
+
+              const areaPath =
+                points.length > 0
+                  ? `${linePath} L ${points[points.length - 1].x.toFixed(1)} ${(padT + plotH).toFixed(1)} L ${points[0].x.toFixed(1)} ${(padT + plotH).toFixed(1)} Z`
+                  : '';
+
               return (
-                <div className="flex flex-col gap-2">
-                  <div className="grid grid-cols-7 gap-1.5 items-end h-36 pt-3 px-1">
-                    {serie.map((day) => {
-                      const totalH = day.total > 0 ? Math.max(12, Math.round((day.total / maxVal) * 100)) : 4;
-                      const memH = day.conMemoria > 0 ? Math.max(8, Math.round((day.conMemoria / maxVal) * 100)) : 0;
-                      const alertH = day.alertas > 0 ? Math.max(8, Math.round((day.alertas / maxVal) * 100)) : 0;
-                      return (
-                        <div
-                          key={day.fecha}
-                          className="flex flex-col items-center gap-1 h-full justify-end group"
-                          title={`${day.fecha}: ${day.total} chats • ${day.conMemoria} con memoria • ${day.alertas} alertas`}
-                        >
-                          <span className="text-[10px] font-mono font-bold text-dental-deep-navy tabular-nums">
-                            {day.total}
+                <>
+                  <div className="flex items-start justify-between gap-2 border-b border-border-subtle pb-2.5">
+                    <div>
+                      <h3 className="font-display font-extrabold text-sm text-dental-deep-navy">
+                        Pulso de Conversaciones (7 Días)
+                      </h3>
+                      <p className="text-[11px] text-secondary">
+                        Toca un día para ver detalle de memoria y alertas
+                      </p>
+                    </div>
+                    {activeDay && (
+                      <div className="text-right shrink-0 px-2.5 py-1 rounded-xl bg-surface-subtle-ice border border-border-subtle">
+                        <span className="text-[10px] font-black text-dental-deep-navy block leading-none">
+                          {activeDay.label}: {activeDay.total} chats
+                        </span>
+                        <span className="text-[9px] font-bold text-teal-700">
+                          {activeDay.conMemoria} mem ·{' '}
+                          <span className={activeDay.alertas > 0 ? 'text-rose-600' : 'text-secondary'}>
+                            {activeDay.alertas} aler.
                           </span>
-                          <div className="w-full max-w-[28px] h-24 rounded-lg bg-surface-subtle-ice border border-border-subtle/80 relative overflow-hidden flex items-end justify-center">
-                            <div
-                              className="w-full bg-primary/80 rounded-t-md transition-all duration-500"
-                              style={{ height: `${totalH}%` }}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="w-full overflow-hidden">
+                    <svg
+                      viewBox={`0 0 ${W} ${H}`}
+                      className="w-full h-40 select-none"
+                      role="img"
+                      aria-label="Pulso de conversaciones de los últimos 7 días"
+                    >
+                      <defs>
+                        <linearGradient id="vicPulseAreaGrad" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="0%" stopColor="var(--color-primary, #6d28d9)" stopOpacity="0.32" />
+                          <stop offset="100%" stopColor="var(--color-primary, #6d28d9)" stopOpacity="0.02" />
+                        </linearGradient>
+                        <linearGradient id="vicMemBarGrad" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="0%" stopColor="#14b8a6" stopOpacity="0.85" />
+                          <stop offset="100%" stopColor="#0d9488" stopOpacity="0.35" />
+                        </linearGradient>
+                      </defs>
+
+                      {/* Grilla horizontal */}
+                      {[0, 0.5, 1].map((ratio) => {
+                        const y = padT + plotH * (1 - ratio);
+                        const val = Math.round(maxVal * ratio);
+                        return (
+                          <g key={ratio}>
+                            <line
+                              x1={padL}
+                              y1={y}
+                              x2={W - padR}
+                              y2={y}
+                              stroke="currentColor"
+                              strokeOpacity="0.1"
+                              strokeDasharray={ratio === 0 ? undefined : '3 3'}
                             />
-                            {memH > 0 && (
-                              <div
-                                className="absolute bottom-0 left-0 w-1/2 bg-teal-400/90 rounded-tl-md transition-all duration-500"
-                                style={{ height: `${memH}%` }}
+                            <text
+                              x={padL - 5}
+                              y={y + 3}
+                              textAnchor="end"
+                              className="fill-slate-400 text-[9px] font-mono"
+                            >
+                              {val}
+                            </text>
+                          </g>
+                        );
+                      })}
+
+                      {/* Área suave animada */}
+                      {areaPath && (
+                        <path
+                          d={areaPath}
+                          fill="url(#vicPulseAreaGrad)"
+                          style={{
+                            opacity: chartReady ? 1 : 0,
+                            transition: 'opacity 600ms ease-out',
+                          }}
+                        />
+                      )}
+
+                      {/* Barras de Memoria animadas */}
+                      {points.map((p) => {
+                        const barH = chartReady ? Math.max(p.conMemoria > 0 ? 4 : 0, p.memH) : 0;
+                        return (
+                          <rect
+                            key={`mem-${p.fecha}`}
+                            x={p.x - 6}
+                            y={padT + plotH - barH}
+                            width={12}
+                            height={barH}
+                            rx={3}
+                            fill="url(#vicMemBarGrad)"
+                            style={{ transition: 'all 550ms cubic-bezier(0.22, 1, 0.36, 1)' }}
+                          />
+                        );
+                      })}
+
+                      {/* Línea principal */}
+                      {linePath && (
+                        <path
+                          d={linePath}
+                          fill="none"
+                          stroke="var(--color-primary, #6d28d9)"
+                          strokeWidth="2.5"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          style={{
+                            opacity: chartReady ? 1 : 0,
+                            transition: 'opacity 500ms ease-out',
+                          }}
+                        />
+                      )}
+
+                      {/* Nodos interactivos y etiquetas X */}
+                      {points.map((p) => {
+                        const isSel = p.idx === selectedDayIdx;
+                        return (
+                          <g
+                            key={p.fecha}
+                            onMouseEnter={() => setSelectedDayIdx(p.idx)}
+                            onClick={() => setSelectedDayIdx(p.idx)}
+                            className="cursor-pointer"
+                          >
+                            <rect
+                              x={p.x - 18}
+                              y={padT}
+                              width={36}
+                              height={plotH + padB}
+                              fill="transparent"
+                            />
+                            {p.alertas > 0 && (
+                              <circle
+                                cx={p.x}
+                                cy={p.y}
+                                r={isSel ? 8 : 6.5}
+                                fill="#f43f5e"
+                                fillOpacity="0.22"
                               />
                             )}
-                            {alertH > 0 && (
-                              <div
-                                className="absolute bottom-0 right-0 w-1/2 bg-rose-500/90 rounded-tr-md transition-all duration-500"
-                                style={{ height: `${alertH}%` }}
-                              />
+                            <circle
+                              cx={p.x}
+                              cy={p.y}
+                              r={isSel ? 5 : 3.5}
+                              fill={p.alertas > 0 ? '#f43f5e' : 'var(--color-primary, #6d28d9)'}
+                              stroke="#ffffff"
+                              strokeWidth="1.8"
+                              style={{ transition: 'r 200ms ease' }}
+                            />
+                            {(isSel || p.total > 0) && (
+                              <text
+                                x={p.x}
+                                y={Math.max(11, p.y - 8)}
+                                textAnchor="middle"
+                                className="fill-slate-700 text-[9px] font-mono font-bold"
+                              >
+                                {p.total}
+                              </text>
                             )}
-                          </div>
-                          <span className="text-[10px] font-bold text-secondary">{day.label}</span>
-                        </div>
-                      );
-                    })}
+                            <text
+                              x={p.x}
+                              y={H - 6}
+                              textAnchor="middle"
+                              className={`text-[9.5px] font-bold ${
+                                isSel ? 'fill-slate-900' : 'fill-slate-400'
+                              }`}
+                            >
+                              {p.label}
+                            </text>
+                          </g>
+                        );
+                      })}
+                    </svg>
                   </div>
 
                   {/* Leyenda compacta */}
                   <div className="flex flex-wrap items-center justify-center gap-3 pt-1 border-t border-border-subtle text-[10px] font-bold text-secondary">
                     <span className="inline-flex items-center gap-1">
-                      <span className="w-2.5 h-2.5 rounded-sm bg-primary/80" /> Total chats
+                      <span className="w-2.5 h-2.5 rounded-full bg-primary" /> Curva Total
                     </span>
                     <span className="inline-flex items-center gap-1">
-                      <span className="w-2.5 h-2.5 rounded-sm bg-teal-400" /> Con memoria
+                      <span className="w-2.5 h-2.5 rounded-sm bg-teal-500" /> Con memoria
                     </span>
                     <span className="inline-flex items-center gap-1">
-                      <span className="w-2.5 h-2.5 rounded-sm bg-rose-500" /> Alertas (👎/seg.)
+                      <span className="w-2.5 h-2.5 rounded-full bg-rose-500" /> Alertas (👎/seg.)
                     </span>
                   </div>
-                </div>
+                </>
               );
             })()}
           </div>
@@ -780,82 +943,227 @@ export const VictoriaControlPanel: React.FC<VictoriaControlPanelProps> = ({ onAu
         </div>
       )}
 
-      {/* Trazabilidad Reciente no-PHI & Top Intenciones */}
+      {/* Gráfico Interactivo de Intenciones (%) & Últimas Interacciones (Cero PII) */}
       {ef && (
-        <div className="bg-surface-clean-white rounded-3xl p-5 border border-border-subtle shadow-soft-elevated flex flex-col gap-3">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-border-subtle pb-2.5">
+        <div className="bg-surface-clean-white rounded-3xl p-5 border border-border-subtle shadow-soft-elevated flex flex-col gap-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle pb-2.5">
             <div>
               <h3 className="font-display font-extrabold text-sm text-dental-deep-navy">
-                Intenciones Frecuentes &amp; Últimas Interacciones (Cero PII)
+                Distribución de Intenciones &amp; Trazas Recientes (Cero PII)
               </h3>
               <p className="text-[11px] text-secondary">
-                Trazas auditables en D1 (`victoria_conversaciones`) sin almacenar contenido médico sensible
+                Toca cualquier intención para filtrar las interacciones de abajo
               </p>
             </div>
-            <div className="flex flex-wrap gap-1.5">
-              {ef.topIntenciones.length === 0 ? (
-                <span className="text-[11px] text-secondary italic">Sin interacciones aún</span>
-              ) : (
-                ef.topIntenciones.map((t) => (
-                  <span
-                    key={t.intencion}
-                    className="text-[10px] font-bold px-2.5 py-1 rounded-full bg-indigo-50 text-indigo-800 border border-indigo-200"
-                  >
-                    {t.intencion}: {t.total}
-                  </span>
-                ))
-              )}
-            </div>
+            {selectedIntentFilter !== 'todas' && (
+              <button
+                type="button"
+                onClick={() => setSelectedIntentFilter('todas')}
+                className="text-[10px] font-black px-2.5 py-1 rounded-full bg-dental-deep-navy text-white flex items-center gap-1 cursor-pointer active:scale-95"
+              >
+                <span>Filtro: {selectedIntentFilter}</span>
+                <span>×</span>
+              </button>
+            )}
           </div>
 
-          {ef.ultimasInteracciones.length === 0 ? (
-            <p className="text-xs text-secondary italic py-2">
-              Aún no hay conversaciones registradas. Usa el botón «Probar Motor (Ping)» o abre VictorIA en la landing para generar trazas en vivo.
-            </p>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs">
-              {ef.ultimasInteracciones.map((row) => (
-                <div
-                  key={row.id}
-                  className="p-2.5 rounded-xl bg-surface-subtle-ice border border-border-subtle flex items-center justify-between gap-2"
-                >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-[10px] font-black uppercase px-1.5 py-0.5 rounded bg-dental-deep-navy text-white">
-                        {row.canal}
+          {/* Gráfico Donut + Barras con Porcentajes (Interactivo) */}
+          {ef.topIntenciones.length > 0 && (() => {
+            const INTENT_COLORS: Record<string, string> = {
+              tarifas: '#14b8a6',
+              general: '#6366f1',
+              pagos: '#f59e0b',
+              ubicacion: '#06b6d4',
+              urgencia: '#f43f5e',
+              reserva: '#10b981',
+              horarios: '#8b5cf6',
+            };
+            const totalInt = Math.max(
+              1,
+              ef.topIntenciones.reduce((acc, item) => acc + item.total, 0)
+            );
+            const r = 38;
+            const circ = 2 * Math.PI * r;
+            let offsetAcc = 0;
+
+            return (
+              <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-center p-3.5 rounded-2xl bg-surface-subtle-ice border border-border-subtle">
+                {/* Donut SVG */}
+                <div className="md:col-span-4 flex items-center justify-center">
+                  <div className="relative w-28 h-28">
+                    <svg viewBox="0 0 100 100" className="w-full h-full -rotate-90">
+                      <circle
+                        cx="50"
+                        cy="50"
+                        r={r}
+                        fill="none"
+                        stroke="currentColor"
+                        strokeOpacity="0.08"
+                        strokeWidth="14"
+                      />
+                      {ef.topIntenciones.map((item) => {
+                        const frac = item.total / totalInt;
+                        const segLen = Math.max(0.5, frac * circ);
+                        const dashOffset = -offsetAcc;
+                        offsetAcc += segLen;
+                        const color = INTENT_COLORS[item.intencion] || '#64748b';
+                        const isSelected = selectedIntentFilter === item.intencion;
+                        return (
+                          <circle
+                            key={item.intencion}
+                            cx="50"
+                            cy="50"
+                            r={r}
+                            fill="none"
+                            stroke={color}
+                            strokeWidth={isSelected ? '16' : '13'}
+                            strokeDasharray={`${chartReady ? segLen : 0} ${circ}`}
+                            strokeDashoffset={dashOffset}
+                            opacity={
+                              selectedIntentFilter === 'todas' || isSelected ? 1 : 0.35
+                            }
+                            onClick={() =>
+                              setSelectedIntentFilter((prev) =>
+                                prev === item.intencion ? 'todas' : item.intencion
+                              )
+                            }
+                            className="cursor-pointer"
+                            style={{ transition: 'all 500ms ease-out' }}
+                          />
+                        );
+                      })}
+                    </svg>
+                    <div className="absolute inset-0 flex flex-col items-center justify-center text-center pointer-events-none">
+                      <span className="font-display font-black text-lg text-dental-deep-navy leading-none tabular-nums">
+                        {selectedIntentFilter === 'todas'
+                          ? totalInt
+                          : `${Math.round(
+                              ((ef.topIntenciones.find((i) => i.intencion === selectedIntentFilter)?.total || 0) /
+                                totalInt) *
+                                100
+                            )}%`}
                       </span>
-                      <span className="font-bold text-dental-deep-navy truncate">{row.intencion}</span>
-                      {row.requiereHumano && (
-                        <span className="text-[9px] font-black px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-900">
-                          Handoff
-                        </span>
-                      )}
-                      {row.blockedSecurity && (
-                        <span className="text-[9px] font-black px-1.5 py-0.5 rounded-full bg-rose-100 text-rose-800">
-                          Bloqueado
-                        </span>
-                      )}
+                      <span className="text-[9px] font-bold uppercase text-secondary mt-0.5 truncate max-w-[66px]">
+                        {selectedIntentFilter === 'todas' ? 'consultas' : selectedIntentFilter}
+                      </span>
                     </div>
-                    {row.preguntaRedactada && (
-                      <p className="text-[11px] text-dental-deep-navy/90 truncate mt-0.5 italic">
-                        “{row.preguntaRedactada}”
-                      </p>
-                    )}
-                    <span className="text-[10px] text-secondary block truncate mt-0.5">
-                      {row.nivel} • {row.modelo}
-                      {row.turnIndex && row.turnIndex > 1 ? ` • T${row.turnIndex}` : ''}
-                      {row.usedContext ? ' • Memoria' : ''}
-                      {row.isRepeatFallback ? ' • Repetida' : ''}
-                      {row.feedback === 1 ? ' • 👍' : row.feedback === -1 ? ' • 👎' : ''}
+                  </div>
+                </div>
+
+                {/* Barras horizontales con % */}
+                <div className="md:col-span-8 flex flex-col gap-2">
+                  {ef.topIntenciones.map((item) => {
+                    const pct = (item.total / totalInt) * 100;
+                    const color = INTENT_COLORS[item.intencion] || '#64748b';
+                    const isSelected = selectedIntentFilter === item.intencion;
+                    return (
+                      <button
+                        key={item.intencion}
+                        type="button"
+                        onClick={() =>
+                          setSelectedIntentFilter((prev) =>
+                            prev === item.intencion ? 'todas' : item.intencion
+                          )
+                        }
+                        className={`w-full text-left p-2 rounded-xl border transition-all cursor-pointer ${
+                          isSelected
+                            ? 'bg-white border-dental-deep-navy shadow-xs'
+                            : 'bg-white/70 border-border-subtle hover:border-primary/40'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between text-[11px] font-bold mb-1">
+                          <span className="inline-flex items-center gap-1.5 text-dental-deep-navy capitalize">
+                            <span
+                              className="w-2.5 h-2.5 rounded-full shrink-0"
+                              style={{ backgroundColor: color }}
+                            />
+                            {item.intencion}
+                          </span>
+                          <span className="font-mono text-dental-deep-navy tabular-nums">
+                            {pct.toFixed(1)}%{' '}
+                            <span className="text-secondary font-normal">({item.total})</span>
+                          </span>
+                        </div>
+                        <div className="h-2 rounded-full bg-surface-subtle-ice overflow-hidden">
+                          <div
+                            className="h-full rounded-full transition-all duration-500"
+                            style={{
+                              width: `${chartReady ? Math.max(4, pct) : 0}%`,
+                              backgroundColor: color,
+                            }}
+                          />
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })()}
+
+          {(() => {
+            const filteredRows =
+              selectedIntentFilter === 'todas'
+                ? ef.ultimasInteracciones
+                : ef.ultimasInteracciones.filter((r) => r.intencion === selectedIntentFilter);
+
+            if (filteredRows.length === 0) {
+              return (
+                <p className="text-xs text-secondary italic py-2">
+                  {selectedIntentFilter === 'todas'
+                    ? 'Aún no hay conversaciones registradas. Usa el botón «Probar Motor (Ping)» o abre VictorIA en la landing para generar trazas en vivo.'
+                    : `No hay trazas recientes para la intención "${selectedIntentFilter}".`}
+                </p>
+              );
+            }
+
+            return (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs">
+                {filteredRows.map((row) => (
+                  <div
+                    key={row.id}
+                    className="p-2.5 rounded-xl bg-surface-subtle-ice border border-border-subtle flex items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="text-[10px] font-black uppercase px-1.5 py-0.5 rounded bg-dental-deep-navy text-white">
+                          {row.canal}
+                        </span>
+                        <span className="font-bold text-dental-deep-navy truncate capitalize">
+                          {row.intencion}
+                        </span>
+                        {row.requiereHumano && (
+                          <span className="text-[9px] font-black px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-900">
+                            Handoff
+                          </span>
+                        )}
+                        {row.blockedSecurity && (
+                          <span className="text-[9px] font-black px-1.5 py-0.5 rounded-full bg-rose-100 text-rose-800">
+                            Bloqueado
+                          </span>
+                        )}
+                      </div>
+                      {row.preguntaRedactada && (
+                        <p className="text-[11px] text-dental-deep-navy/90 truncate mt-0.5 italic">
+                          “{row.preguntaRedactada}”
+                        </p>
+                      )}
+                      <span className="text-[10px] text-secondary block truncate mt-0.5">
+                        {row.nivel} • {row.modelo}
+                        {row.turnIndex && row.turnIndex > 1 ? ` • T${row.turnIndex}` : ''}
+                        {row.usedContext ? ' • Memoria' : ''}
+                        {row.isRepeatFallback ? ' • Repetida' : ''}
+                        {row.feedback === 1 ? ' • 👍' : row.feedback === -1 ? ' • 👎' : ''}
+                      </span>
+                    </div>
+                    <span className="text-[10px] font-mono text-secondary shrink-0">
+                      {row.createdAt.slice(0, 16)}
                     </span>
                   </div>
-                  <span className="text-[10px] font-mono text-secondary shrink-0">
-                    {row.createdAt.slice(0, 16)}
-                  </span>
-                </div>
-              ))}
-            </div>
-          )}
+                ))}
+              </div>
+            );
+          })()}
         </div>
       )}
 
