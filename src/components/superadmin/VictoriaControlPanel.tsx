@@ -1,7 +1,11 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { ApiClient } from '../../services/api';
 import { ToothLoadingOverlay, type ToothOverlayStatus } from '../booking/ToothLoadingOverlay';
-import type { VictoriaAdminStatusPayload, VictoriaRuntimeConfig } from '../../types/clinical';
+import type {
+  VictoriaAdminStatusPayload,
+  VictoriaChatAuditReport,
+  VictoriaRuntimeConfig,
+} from '../../types/clinical';
 
 interface VictoriaControlPanelProps {
   onAuditEvent?: () => void;
@@ -14,6 +18,10 @@ export const VictoriaControlPanel: React.FC<VictoriaControlPanelProps> = ({ onAu
 
   const [chatCapInput, setChatCapInput] = useState<number>(250);
   const [reportCapInput, setReportCapInput] = useState<number>(40);
+  const [guidelinesInput, setGuidelinesInput] = useState<string>('');
+  const [auditReport, setAuditReport] = useState<VictoriaChatAuditReport | null>(null);
+  const [isAuditing, setIsAuditing] = useState(false);
+  const [auditError, setAuditError] = useState<string | null>(null);
 
   const [overlayOpen, setOverlayOpen] = useState(false);
   const [overlayStatus, setOverlayStatus] = useState<ToothOverlayStatus>('loading');
@@ -38,6 +46,7 @@ export const VictoriaControlPanel: React.FC<VictoriaControlPanelProps> = ({ onAu
       setStatus(res.data);
       setChatCapInput(res.data.config.maxDailyChatAi);
       setReportCapInput(res.data.config.maxDailyReportAi);
+      setGuidelinesInput(res.data.config.customGuidelines || '');
     } else {
       setError(res.error || 'No se pudo cargar el tablero de control de VictorIA.');
     }
@@ -91,6 +100,32 @@ export const VictoriaControlPanel: React.FC<VictoriaControlPanelProps> = ({ onAu
     } finally {
       setIsPinging(false);
     }
+  };
+
+  const handleAuditChats = async (forceRefresh = false) => {
+    setIsAuditing(true);
+    setAuditError(null);
+    try {
+      const res = await ApiClient.auditarChatsVictoria({ forceRefresh });
+      if (res.ok && res.report) {
+        setAuditReport(res.report);
+      } else {
+        setAuditError(res.error || 'No se pudo generar el reporte de auditoría.');
+      }
+    } finally {
+      setIsAuditing(false);
+    }
+  };
+
+  const handleApplySuggestedRule = (rule: string) => {
+    const cleanRule = rule.trim();
+    if (!cleanRule) return;
+    const current = guidelinesInput.trim();
+    if (current.toLowerCase().includes(cleanRule.toLowerCase())) return;
+    const nextText = current ? `${current}\n- ${cleanRule}` : `- ${cleanRule}`;
+    const bounded = nextText.slice(0, 500);
+    setGuidelinesInput(bounded);
+    applyConfigPatch({ customGuidelines: bounded }, 'Aplicando regla de auto-ajuste a VictorIA...');
   };
 
   const cfg = status?.config;
@@ -543,6 +578,208 @@ export const VictoriaControlPanel: React.FC<VictoriaControlPanelProps> = ({ onAu
         </div>
       )}
 
+      {/* Gráfico Ligero 7 Días + Auditoría IA & Auto-ajuste Asistido */}
+      {ef && (
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
+          {/* Gráfico Ligero SVG 7 Días */}
+          <div className="xl:col-span-5 bg-surface-clean-white rounded-3xl p-5 border border-border-subtle shadow-soft-elevated flex flex-col justify-between gap-3">
+            <div className="flex items-center justify-between gap-2 border-b border-border-subtle pb-2.5">
+              <div>
+                <h3 className="font-display font-extrabold text-sm text-dental-deep-navy">
+                  Pulso de Conversaciones (7 Días)
+                </h3>
+                <p className="text-[11px] text-secondary">
+                  Volumen diario, continuidad con memoria y alertas (👎 / bloqueos)
+                </p>
+              </div>
+              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-teal-50 text-teal-800 border border-teal-200 shrink-0">
+                SVG Vivo
+              </span>
+            </div>
+
+            {(() => {
+              const serie = ef.serieDiaria7d || [];
+              const maxVal = Math.max(1, ...serie.map((d) => d.total));
+              return (
+                <div className="flex flex-col gap-2">
+                  <div className="grid grid-cols-7 gap-1.5 items-end h-36 pt-3 px-1">
+                    {serie.map((day) => {
+                      const totalH = day.total > 0 ? Math.max(12, Math.round((day.total / maxVal) * 100)) : 4;
+                      const memH = day.conMemoria > 0 ? Math.max(8, Math.round((day.conMemoria / maxVal) * 100)) : 0;
+                      const alertH = day.alertas > 0 ? Math.max(8, Math.round((day.alertas / maxVal) * 100)) : 0;
+                      return (
+                        <div
+                          key={day.fecha}
+                          className="flex flex-col items-center gap-1 h-full justify-end group"
+                          title={`${day.fecha}: ${day.total} chats • ${day.conMemoria} con memoria • ${day.alertas} alertas`}
+                        >
+                          <span className="text-[10px] font-mono font-bold text-dental-deep-navy tabular-nums">
+                            {day.total}
+                          </span>
+                          <div className="w-full max-w-[28px] h-24 rounded-lg bg-surface-subtle-ice border border-border-subtle/80 relative overflow-hidden flex items-end justify-center">
+                            <div
+                              className="w-full bg-primary/80 rounded-t-md transition-all duration-500"
+                              style={{ height: `${totalH}%` }}
+                            />
+                            {memH > 0 && (
+                              <div
+                                className="absolute bottom-0 left-0 w-1/2 bg-teal-400/90 rounded-tl-md transition-all duration-500"
+                                style={{ height: `${memH}%` }}
+                              />
+                            )}
+                            {alertH > 0 && (
+                              <div
+                                className="absolute bottom-0 right-0 w-1/2 bg-rose-500/90 rounded-tr-md transition-all duration-500"
+                                style={{ height: `${alertH}%` }}
+                              />
+                            )}
+                          </div>
+                          <span className="text-[10px] font-bold text-secondary">{day.label}</span>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* Leyenda compacta */}
+                  <div className="flex flex-wrap items-center justify-center gap-3 pt-1 border-t border-border-subtle text-[10px] font-bold text-secondary">
+                    <span className="inline-flex items-center gap-1">
+                      <span className="w-2.5 h-2.5 rounded-sm bg-primary/80" /> Total chats
+                    </span>
+                    <span className="inline-flex items-center gap-1">
+                      <span className="w-2.5 h-2.5 rounded-sm bg-teal-400" /> Con memoria
+                    </span>
+                    <span className="inline-flex items-center gap-1">
+                      <span className="w-2.5 h-2.5 rounded-sm bg-rose-500" /> Alertas (👎/seg.)
+                    </span>
+                  </div>
+                </div>
+              );
+            })()}
+          </div>
+
+          {/* Auditoría IA + Auto-ajuste Asistido (1 Clic) */}
+          <div className="xl:col-span-7 bg-surface-clean-white rounded-3xl p-5 border border-border-subtle shadow-soft-elevated flex flex-col gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle pb-2.5">
+              <div>
+                <h3 className="font-display font-extrabold text-sm text-dental-deep-navy">
+                  Auditoría IA &amp; Auto-ajuste Asistido (0 PII)
+                </h3>
+                <p className="text-[11px] text-secondary">
+                  Resume preguntas frecuentes, anomalías y sugiere reglas que aplicas con 1 clic
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={isAuditing}
+                onClick={() => handleAuditChats(Boolean(auditReport))}
+                className="h-9 px-3.5 rounded-xl bg-gradient-to-r from-primary to-fuchsia-600 text-white font-bold text-xs shadow-sm active:scale-95 transition-transform flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                <span className={`material-symbols-outlined text-[16px] ${isAuditing ? 'animate-spin' : ''}`}>
+                  {isAuditing ? 'progress_activity' : 'auto_awesome'}
+                </span>
+                <span>{isAuditing ? 'Analizando 7d...' : auditReport ? 'Re-auditar 7d' : 'Auditar Chats (7d)'}</span>
+              </button>
+            </div>
+
+            {auditError && (
+              <p className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2 font-semibold">
+                {auditError}
+              </p>
+            )}
+
+            {auditReport && (
+              <div className="flex flex-col gap-2.5 p-3.5 rounded-2xl bg-surface-subtle-ice border border-border-subtle text-xs">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <span className="font-extrabold text-dental-deep-navy">
+                    Muestra: {auditReport.muestraAnalizada} chats (7d)
+                  </span>
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-fuchsia-50 text-fuchsia-700 border border-fuchsia-200">
+                    {auditReport.modelo} {auditReport.cached ? '• Caché' : ''}
+                  </span>
+                </div>
+                <p className="text-dental-deep-navy leading-relaxed">{auditReport.resumen}</p>
+
+                {auditReport.preguntasFrecuentes.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {auditReport.preguntasFrecuentes.map((pf, idx) => (
+                      <span
+                        key={idx}
+                        className="text-[10px] font-bold px-2 py-0.5 rounded-lg bg-white border border-border-subtle text-dental-deep-navy"
+                        title={pf.ejemplo}
+                      >
+                        {pf.tema} ({pf.frecuencia})
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                {auditReport.anomaliasYVacios.length > 0 && (
+                  <ul className="space-y-1 text-[11px] text-amber-900 bg-amber-50/80 border border-amber-200 rounded-xl p-2.5 list-disc list-inside">
+                    {auditReport.anomaliasYVacios.map((a, idx) => (
+                      <li key={idx}>{a}</li>
+                    ))}
+                  </ul>
+                )}
+
+                {auditReport.reglasSugeridas.length > 0 && (
+                  <div className="flex flex-col gap-1.5">
+                    <span className="text-[10px] font-black uppercase text-primary">
+                      Reglas sugeridas (aprobación humana 1 clic):
+                    </span>
+                    {auditReport.reglasSugeridas.map((regla, idx) => (
+                      <div
+                        key={idx}
+                        className="flex items-center justify-between gap-2 p-2 rounded-xl bg-white border border-border-subtle"
+                      >
+                        <span className="text-[11px] text-dental-deep-navy leading-snug">{regla}</span>
+                        <button
+                          type="button"
+                          onClick={() => handleApplySuggestedRule(regla)}
+                          className="shrink-0 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-extrabold active:scale-95 transition-transform cursor-pointer"
+                        >
+                          + Aplicar
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Editor de Directrices Activas */}
+            <div className="flex flex-col gap-1.5">
+              <div className="flex items-center justify-between text-[11px] font-bold text-dental-deep-navy">
+                <span>Directrices activas aprobadas (se inyectan en vivo a VictorIA)</span>
+                <span className="font-mono text-[10px] text-secondary">{guidelinesInput.length}/500</span>
+              </div>
+              <textarea
+                rows={3}
+                maxLength={500}
+                value={guidelinesInput}
+                onChange={(e) => setGuidelinesInput(e.target.value)}
+                placeholder="Ej: - Recordar que la evaluación incluye radiografía periapical RVG.&#10;- Si preguntan por blanqueamiento, ofrecer evaluación previa."
+                className="w-full p-2.5 rounded-xl bg-surface-subtle-ice border border-border-subtle text-xs text-dental-deep-navy focus:outline-none focus:ring-2 focus:ring-primary resize-none"
+              />
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={() =>
+                    applyConfigPatch(
+                      { customGuidelines: guidelinesInput },
+                      'Guardando directrices activas de VictorIA...'
+                    )
+                  }
+                  className="h-9 px-4 rounded-xl bg-dental-deep-navy hover:bg-primary text-white font-bold text-xs active:scale-95 transition-all flex items-center gap-1.5 cursor-pointer"
+                >
+                  <span className="material-symbols-outlined text-[16px]">tune</span>
+                  <span>Guardar Directrices</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Trazabilidad Reciente no-PHI & Top Intenciones */}
       {ef && (
         <div className="bg-surface-clean-white rounded-3xl p-5 border border-border-subtle shadow-soft-elevated flex flex-col gap-3">
@@ -593,7 +830,17 @@ export const VictoriaControlPanel: React.FC<VictoriaControlPanelProps> = ({ onAu
                           Handoff
                         </span>
                       )}
+                      {row.blockedSecurity && (
+                        <span className="text-[9px] font-black px-1.5 py-0.5 rounded-full bg-rose-100 text-rose-800">
+                          Bloqueado
+                        </span>
+                      )}
                     </div>
+                    {row.preguntaRedactada && (
+                      <p className="text-[11px] text-dental-deep-navy/90 truncate mt-0.5 italic">
+                        “{row.preguntaRedactada}”
+                      </p>
+                    )}
                     <span className="text-[10px] text-secondary block truncate mt-0.5">
                       {row.nivel} • {row.modelo}
                       {row.turnIndex && row.turnIndex > 1 ? ` • T${row.turnIndex}` : ''}

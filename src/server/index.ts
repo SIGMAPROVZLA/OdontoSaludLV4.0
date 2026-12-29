@@ -12,9 +12,11 @@ import {
   type RawPresupuestoRow,
 } from '../utils/clinicReportEngine';
 import {
+  generateVictoriaChatAuditReport,
   generateVictoriaExecutiveAnalysis,
   getVictoriaRuntimeConfig,
   handleVictoriaPatientChat,
+  redactPiiForChatHistory,
   saveVictoriaRuntimeConfig,
 } from './victoriaCore';
 import {
@@ -7257,10 +7259,13 @@ app.post('/api/public/victoria/chat', async (c) => {
     maxDailyChat: vCfg.maxDailyChatAi,
     sessionId,
     canal: 'web',
+    customGuidelines: vCfg.customGuidelines,
     context: clinicContext,
   });
 
-  // Registro resumido no-PHI para métricas de atención y memoria VictorIA
+  // Registro resumido no-PHI (con pregunta redactada sin PII) para métricas y auditoría IA
+  const preguntaRedactada = redactPiiForChatHistory(message);
+  const blockedSecurity = reply.modelUsed === 'guardia-seguridad-prompt' ? 1 : 0;
   try {
     await db
       .prepare(
@@ -7281,13 +7286,15 @@ app.post('/api/public/victoria/chat', async (c) => {
     try { await db.prepare(`ALTER TABLE victoria_conversaciones ADD COLUMN used_context INTEGER DEFAULT 0`).run(); } catch {}
     try { await db.prepare(`ALTER TABLE victoria_conversaciones ADD COLUMN is_repeat_fallback INTEGER DEFAULT 0`).run(); } catch {}
     try { await db.prepare(`ALTER TABLE victoria_conversaciones ADD COLUMN feedback INTEGER DEFAULT 0`).run(); } catch {}
+    try { await db.prepare(`ALTER TABLE victoria_conversaciones ADD COLUMN pregunta_redactada TEXT`).run(); } catch {}
+    try { await db.prepare(`ALTER TABLE victoria_conversaciones ADD COLUMN blocked_security INTEGER DEFAULT 0`).run(); } catch {}
 
     await db
       .prepare(
         `INSERT INTO victoria_conversaciones (
           id, canal, sede_id, intencion, nivel_resolucion, modelo_usado, requiere_humano,
-          session_id, turn_index, used_context, is_repeat_fallback, feedback
-        ) VALUES (?, 'web', ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`
+          session_id, turn_index, used_context, is_repeat_fallback, feedback, pregunta_redactada, blocked_security
+        ) VALUES (?, 'web', ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`
       )
       .bind(
         traceId,
@@ -7299,7 +7306,9 @@ app.post('/api/public/victoria/chat', async (c) => {
         sessionId,
         reply.turnIndex || 1,
         reply.usedContext ? 1 : 0,
-        reply.isRepeatFallback ? 1 : 0
+        reply.isRepeatFallback ? 1 : 0,
+        preguntaRedactada,
+        blockedSecurity
       )
       .run();
   } catch {}
@@ -7684,7 +7693,16 @@ app.get('/api/victoria/status', async (c) => {
     isRepeatFallback?: boolean;
     turnIndex?: number;
     feedback?: number;
+    preguntaRedactada?: string;
+    blockedSecurity?: boolean;
     createdAt: string;
+  }> = [];
+  const serieDiaria7d: Array<{
+    fecha: string;
+    label: string;
+    total: number;
+    conMemoria: number;
+    alertas: number;
   }> = [];
 
   try {
@@ -7707,8 +7725,15 @@ app.get('/api/victoria/status', async (c) => {
     try { await db.prepare(`ALTER TABLE victoria_conversaciones ADD COLUMN used_context INTEGER DEFAULT 0`).run(); } catch {}
     try { await db.prepare(`ALTER TABLE victoria_conversaciones ADD COLUMN is_repeat_fallback INTEGER DEFAULT 0`).run(); } catch {}
     try { await db.prepare(`ALTER TABLE victoria_conversaciones ADD COLUMN feedback INTEGER DEFAULT 0`).run(); } catch {}
+    try { await db.prepare(`ALTER TABLE victoria_conversaciones ADD COLUMN pregunta_redactada TEXT`).run(); } catch {}
+    try { await db.prepare(`ALTER TABLE victoria_conversaciones ADD COLUMN blocked_security INTEGER DEFAULT 0`).run(); } catch {}
 
-    const [aggRow, canalRes, intRes, recentRes]: any = await Promise.all([
+    const baseDate = new Date(`${hoyVe}T12:00:00Z`);
+    const desde7dDate = new Date(baseDate);
+    desde7dDate.setUTCDate(desde7dDate.getUTCDate() - 6);
+    const desde7d = desde7dDate.toISOString().slice(0, 10);
+
+    const [aggRow, canalRes, intRes, recentRes, dailyRes]: any = await Promise.all([
       db
         .prepare(
           `SELECT
@@ -7744,13 +7769,52 @@ app.get('/api/victoria/status', async (c) => {
                   COALESCE(is_repeat_fallback, 0) AS is_repeat_fallback,
                   COALESCE(turn_index, 1) AS turn_index,
                   COALESCE(feedback, 0) AS feedback,
+                  COALESCE(pregunta_redactada, '') AS pregunta_redactada,
+                  COALESCE(blocked_security, 0) AS blocked_security,
                   created_at
           FROM victoria_conversaciones
           ORDER BY created_at DESC
           LIMIT 6`
         )
         .all(),
+      db
+        .prepare(
+          `SELECT
+            DATE(created_at, '-4 hours') AS dia,
+            COUNT(*) AS total,
+            SUM(CASE WHEN COALESCE(used_context, 0) = 1 THEN 1 ELSE 0 END) AS con_memoria,
+            SUM(CASE WHEN COALESCE(feedback, 0) = -1 OR COALESCE(is_repeat_fallback, 0) = 1 OR COALESCE(blocked_security, 0) = 1 THEN 1 ELSE 0 END) AS alertas
+          FROM victoria_conversaciones
+          WHERE DATE(created_at, '-4 hours') >= ?
+          GROUP BY dia
+          ORDER BY dia ASC`
+        )
+        .bind(desde7d)
+        .all(),
     ]);
+
+    const dailyMap = new Map<string, { total: number; conMemoria: number; alertas: number }>();
+    for (const r of (dailyRes?.results || []) as any[]) {
+      dailyMap.set(String(r.dia || ''), {
+        total: Number(r.total || 0),
+        conMemoria: Number(r.con_memoria || 0),
+        alertas: Number(r.alertas || 0),
+      });
+    }
+    const dayNames = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
+    for (let i = 6; i >= 0; i--) {
+      const d = new Date(baseDate);
+      d.setUTCDate(d.getUTCDate() - i);
+      const iso = d.toISOString().slice(0, 10);
+      const found = dailyMap.get(iso) || { total: 0, conMemoria: 0, alertas: 0 };
+      serieDiaria7d.push({
+        fecha: iso,
+        label: i === 0 ? 'Hoy' : dayNames[d.getUTCDay()],
+        total: found.total,
+        conMemoria: found.conMemoria,
+        alertas: found.alertas,
+      });
+    }
 
     totalConversaciones = Number(aggRow?.total || 0);
     conversacionesHoy = Number(aggRow?.hoy || 0);
@@ -7788,6 +7852,8 @@ app.get('/api/victoria/status', async (c) => {
       isRepeatFallback: Boolean(r.is_repeat_fallback),
       turnIndex: Number(r.turn_index || 1),
       feedback: Number(r.feedback || 0),
+      preguntaRedactada: String(r.pregunta_redactada || ''),
+      blockedSecurity: Boolean(r.blocked_security),
       createdAt: String(r.created_at || ''),
     }));
   } catch {}
@@ -7841,8 +7907,66 @@ app.get('/api/victoria/status', async (c) => {
       porCanal,
       topIntenciones,
       ultimasInteracciones,
+      serieDiaria7d,
     },
   });
+});
+
+// Auditoría IA de conversaciones anonimizadas (últimos 7 días) para auto-ajuste asistido
+app.post('/api/victoria/audit-chats', async (c) => {
+  const denied = requireRoles(c, ['superadmin', 'directora_clinica']);
+  if (denied) return denied;
+
+  const body = (await c.req.json().catch(() => ({}))) as Record<string, any>;
+  const forceRefresh = Boolean(body.forceRefresh);
+  const hoyVe = getFechaHoyVenezuelaIso();
+  const baseDate = new Date(`${hoyVe}T12:00:00Z`);
+  baseDate.setUTCDate(baseDate.getUTCDate() - 6);
+  const desde7d = baseDate.toISOString().slice(0, 10);
+
+  const vCfg = await getVictoriaRuntimeConfig(c.env.CACHE);
+  let samples: Array<{
+    intencion: string;
+    nivel: string;
+    feedback: number;
+    isRepeatFallback: boolean;
+    blockedSecurity: boolean;
+    preguntaRedactada: string;
+  }> = [];
+
+  try {
+    const res: any = await c.env.DB.prepare(
+      `SELECT intencion, nivel_resolucion, COALESCE(feedback, 0) AS feedback,
+              COALESCE(is_repeat_fallback, 0) AS is_repeat_fallback,
+              COALESCE(blocked_security, 0) AS blocked_security,
+              COALESCE(pregunta_redactada, '') AS pregunta_redactada
+       FROM victoria_conversaciones
+       WHERE DATE(created_at, '-4 hours') >= ?
+       ORDER BY created_at DESC
+       LIMIT 120`
+    )
+      .bind(desde7d)
+      .all();
+
+    samples = ((res?.results || []) as any[]).map((r) => ({
+      intencion: String(r.intencion || 'general'),
+      nivel: String(r.nivel_resolucion || 'nivel_0_d1'),
+      feedback: Number(r.feedback || 0),
+      isRepeatFallback: Boolean(r.is_repeat_fallback),
+      blockedSecurity: Boolean(r.blocked_security),
+      preguntaRedactada: String(r.pregunta_redactada || ''),
+    }));
+  } catch {}
+
+  const report = await generateVictoriaChatAuditReport({
+    env: c.env,
+    samples,
+    hoyVeIso: hoyVe,
+    forceRefresh,
+    maxDailyReports: vCfg.maxDailyReportAi,
+  });
+
+  return c.json({ ok: true, report });
 });
 
 app.put('/api/victoria/config', async (c) => {

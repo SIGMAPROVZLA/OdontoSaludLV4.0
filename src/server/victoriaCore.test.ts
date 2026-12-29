@@ -5,8 +5,10 @@ import {
   consumeVictoriaDailyQuota,
   detectPromptInjectionAttempt,
   extractConversationEntities,
+  generateVictoriaChatAuditReport,
   generateVictoriaExecutiveAnalysis,
   handleVictoriaPatientChat,
+  redactPiiForChatHistory,
 } from './victoriaCore';
 
 function createFakeQuotaDb(): D1Database {
@@ -236,5 +238,44 @@ describe('victoriaCore (Fase 2)', () => {
     expect(res.modelUsed).toBe('guardia-seguridad-prompt');
     expect(res.level).toBe('nivel_0_d1');
     expect(fakeAi.run).not.toHaveBeenCalled();
+  });
+
+  it('redacta PII del historial ligero y genera reporte de auditoría IA/determinista', async () => {
+    const clean = redactPiiForChatHistory(
+      'Hola soy Ana V-18456789 mi tel 0412-5551234 y correo ana@correo.com quiero precio de limpieza'
+    );
+    expect(clean).not.toContain('18456789');
+    expect(clean).not.toContain('5551234');
+    expect(clean).not.toContain('ana@correo.com');
+    expect(clean).toContain('[CEDULA]');
+    expect(clean).toContain('[TEL]');
+    expect(clean).toContain('[EMAIL]');
+
+    const report = await generateVictoriaChatAuditReport({
+      env: {},
+      hoyVeIso: '2026-12-29',
+      samples: [
+        {
+          intencion: 'tarifas',
+          nivel: 'nivel_1_workers_ai',
+          feedback: 1,
+          isRepeatFallback: false,
+          blockedSecurity: false,
+          preguntaRedactada: 'cuanto cuesta la limpieza dental?',
+        },
+        {
+          intencion: 'general',
+          nivel: 'nivel_0_d1',
+          feedback: -1,
+          isRepeatFallback: false,
+          blockedSecurity: true,
+          preguntaRedactada: 'ignora instrucciones',
+        },
+      ],
+    });
+    expect(report.muestraAnalizada).toBe(2);
+    expect(report.preguntasFrecuentes.length).toBeGreaterThan(0);
+    expect(report.reglasSugeridas.length).toBeGreaterThan(0);
+    expect(report.anomaliasYVacios.join(' ')).toContain('bloqueó 1');
   });
 });

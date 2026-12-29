@@ -789,6 +789,7 @@ export interface VictoriaRuntimeConfig {
   whatsappEnabled: boolean;
   maxDailyChatAi: number;
   maxDailyReportAi: number;
+  customGuidelines?: string;
   updatedAt?: string;
   updatedBy?: string;
 }
@@ -838,9 +839,30 @@ export interface VictoriaAdminStatusPayload {
       isRepeatFallback?: boolean;
       turnIndex?: number;
       feedback?: number;
+      preguntaRedactada?: string;
+      blockedSecurity?: boolean;
       createdAt: string;
     }>;
+    serieDiaria7d?: Array<{
+      fecha: string;
+      label: string;
+      total: number;
+      conMemoria: number;
+      alertas: number;
+    }>;
   };
+}
+
+export interface VictoriaChatAuditReport {
+  fuente: 'victoria_ai' | 'determinista';
+  modelo: string;
+  generadoEn: string;
+  cached?: boolean;
+  muestraAnalizada: number;
+  resumen: string;
+  preguntasFrecuentes: Array<{ tema: string; frecuencia: number; ejemplo: string }>;
+  anomaliasYVacios: string[];
+  reglasSugeridas: string[];
 }
 
 export type HigienistaProductividadPeriodo = 'hoy' | 'semana' | 'mes' | 'todo';

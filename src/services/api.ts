@@ -34,6 +34,7 @@ import {
   InformePeriodoTipo,
   InformeSedeFiltro,
   VictoriaAdminStatusPayload,
+  VictoriaChatAuditReport,
   VictoriaRuntimeConfig,
 } from '../types/clinical';
 import { getAuthToken } from '../utils/userSession';
@@ -1866,6 +1867,25 @@ export class ApiClient {
       return data;
     } catch (err: any) {
       return { ok: false, error: err?.message || 'Error de conexión al probar VictorIA.' };
+    }
+  }
+
+  static async auditarChatsVictoria(params?: {
+    forceRefresh?: boolean;
+  }): Promise<{ ok: boolean; report?: VictoriaChatAuditReport; error?: string }> {
+    try {
+      const res = await fetch(`${API_BASE_URL}/victoria/audit-chats`, {
+        method: 'POST',
+        headers: this.getHeaders(),
+        body: JSON.stringify({ forceRefresh: Boolean(params?.forceRefresh) }),
+      });
+      const data = (await res.json().catch(() => ({}))) as any;
+      if (!res.ok || !data?.ok || !data?.report) {
+        return { ok: false, error: data?.error || 'No se pudo generar la auditoría de chats.' };
+      }
+      return { ok: true, report: data.report as VictoriaChatAuditReport };
+    } catch (err: any) {
+      return { ok: false, error: err?.message || 'Error de conexión al auditar chats.' };
     }
   }
 
