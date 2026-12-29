@@ -2411,6 +2411,7 @@ app.post('/api/cobros/xpress', async (c) => {
   const {
     pacienteNombre,
     pacienteCedula,
+    pacienteTelefono,
     tratamiento,
     odontologoId,
     odontologoNombre,
@@ -2433,6 +2434,10 @@ app.post('/api/cobros/xpress', async (c) => {
 
   const nombreClean = typeof pacienteNombre === 'string' ? pacienteNombre.trim() : '';
   const cedulaRaw = typeof pacienteCedula === 'string' ? pacienteCedula.trim().toUpperCase() : '';
+  const telefonoClean =
+    typeof pacienteTelefono === 'string'
+      ? pacienteTelefono.replace(/[^0-9+\-\s()]/g, '').trim().slice(0, 24)
+      : '';
   const tratamientoClean = typeof tratamiento === 'string' ? tratamiento.trim() : '';
 
   if (nombreClean.length < 3) {
@@ -2562,9 +2567,15 @@ app.post('/api/cobros/xpress', async (c) => {
       db
         .prepare(
           `INSERT INTO pacientes (id, cedula, nombres, apellidos, telefono, email, sexo, fecha_nacimiento, condicion_medica_id)
-           VALUES (?, ?, ?, ?, '', '', 'Femenino', '', 'ninguna')`
+           VALUES (?, ?, ?, ?, ?, '', 'Femenino', '', 'ninguna')`
         )
-        .bind(pacienteId, cedulaRaw, nombres, apellidos)
+        .bind(pacienteId, cedulaRaw, nombres, apellidos, telefonoClean)
+    );
+  } else if (telefonoClean) {
+    statements.push(
+      db
+        .prepare(`UPDATE pacientes SET telefono = ? WHERE id = ?`)
+        .bind(telefonoClean, pacienteId)
     );
   }
 
@@ -7260,6 +7271,8 @@ app.post('/api/public/victoria/chat', async (c) => {
     sessionId,
     canal: 'web',
     customGuidelines: vCfg.customGuidelines,
+    botName: vCfg.botName,
+    personaTone: vCfg.personaTone,
     context: clinicContext,
   });
 
@@ -7426,7 +7439,15 @@ async function logVictoriaChannelEvent(
   intencion: string,
   nivel: string,
   modelo: string,
-  requiereHumano: boolean
+  requiereHumano: boolean,
+  extra?: {
+    sessionId?: string;
+    turnIndex?: number;
+    usedContext?: boolean;
+    isRepeatFallback?: boolean;
+    preguntaRedactada?: string;
+    blockedSecurity?: boolean;
+  }
 ) {
   try {
     await db
@@ -7445,8 +7466,10 @@ async function logVictoriaChannelEvent(
       .run();
     await db
       .prepare(
-        `INSERT INTO victoria_conversaciones (id, canal, sede_id, intencion, nivel_resolucion, modelo_usado, requiere_humano)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO victoria_conversaciones (
+          id, canal, sede_id, intencion, nivel_resolucion, modelo_usado, requiere_humano,
+          session_id, turn_index, used_context, is_repeat_fallback, feedback, pregunta_redactada, blocked_security
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`
       )
       .bind(
         `VIC-${Date.now()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`,
@@ -7455,7 +7478,13 @@ async function logVictoriaChannelEvent(
         intencion,
         nivel,
         modelo,
-        requiereHumano ? 1 : 0
+        requiereHumano ? 1 : 0,
+        extra?.sessionId || null,
+        extra?.turnIndex || 1,
+        extra?.usedContext ? 1 : 0,
+        extra?.isRepeatFallback ? 1 : 0,
+        extra?.preguntaRedactada || '',
+        extra?.blockedSecurity ? 1 : 0
       )
       .run();
   } catch (err) {
@@ -7508,11 +7537,21 @@ app.post('/api/webhooks/telegram', async (c) => {
 
       const hoyVe = getFechaHoyVenezuelaIso();
       const clinicContext = await loadVictoriaClinicContextFromD1(c.env, 'victoria');
+      const tgSessionId = `tg_${String(chatId)}`;
+      let tgChatReply: any = null;
       const replyHtml = await handleTelegramCommand({
         env: c.env,
         text,
         hoyVeIso: hoyVe,
         clinicContext,
+        sessionId: tgSessionId,
+        maxDailyChat: vCfg.maxDailyChatAi,
+        customGuidelines: vCfg.customGuidelines,
+        botName: vCfg.botName,
+        personaTone: vCfg.personaTone,
+        onChatReply: (r) => {
+          tgChatReply = r;
+        },
         loadReport: async (periodo) => {
           const res = await computeClinicReportFromD1(c.env, { sedeRaw: 'ambas', periodoRaw: periodo });
           return res.report;
@@ -7524,10 +7563,18 @@ app.post('/api/webhooks/telegram', async (c) => {
         c.env.DB,
         'telegram',
         'ambas',
-        text.startsWith('/') ? text.split(/\s+/)[0] : 'consulta_admin',
-        'telegram_bot',
-        'victoria-telegram',
-        false
+        text.startsWith('/') ? text.split(/\s+/)[0] : tgChatReply?.intent || 'consulta_admin',
+        tgChatReply?.level || 'telegram_bot',
+        tgChatReply?.modelUsed || 'victoria-telegram',
+        Boolean(tgChatReply?.requiresHuman),
+        {
+          sessionId: tgSessionId,
+          turnIndex: tgChatReply?.turnIndex || 1,
+          usedContext: Boolean(tgChatReply?.usedContext),
+          isRepeatFallback: Boolean(tgChatReply?.isRepeatFallback),
+          preguntaRedactada: redactPiiForChatHistory(text),
+          blockedSecurity: tgChatReply?.modelUsed === 'guardia-seguridad-prompt',
+        }
       );
     } catch (err) {
       console.error(
@@ -7601,11 +7648,17 @@ app.post('/api/webhooks/whatsapp', async (c) => {
           const sedeDetectada: SedeId = /tovar|colonia/i.test(lock.combinedText) ? 'tovar' : 'victoria';
           const clinicContext = await loadVictoriaClinicContextFromD1(c.env, sedeDetectada);
           const hoyVe = getFechaHoyVenezuelaIso();
+          const waSessionId = `wa_${fromPhone.replace(/[^0-9]/g, '').slice(-15)}`;
           const reply = await handleVictoriaPatientChat({
             env: c.env,
             message: lock.combinedText,
             hoyVeIso: hoyVe,
             maxDailyChat: vCfg.maxDailyChatAi,
+            sessionId: waSessionId,
+            canal: 'whatsapp',
+            customGuidelines: vCfg.customGuidelines,
+            botName: vCfg.botName,
+            personaTone: vCfg.personaTone,
             context: clinicContext,
           });
 
@@ -7623,7 +7676,15 @@ app.post('/api/webhooks/whatsapp', async (c) => {
             reply.intent,
             reply.level,
             reply.modelUsed,
-            reply.requiresHuman
+            reply.requiresHuman,
+            {
+              sessionId: waSessionId,
+              turnIndex: reply.turnIndex || 1,
+              usedContext: Boolean(reply.usedContext),
+              isRepeatFallback: Boolean(reply.isRepeatFallback),
+              preguntaRedactada: redactPiiForChatHistory(lock.combinedText),
+              blockedSecurity: reply.modelUsed === 'guardia-seguridad-prompt',
+            }
           );
         }
       }
@@ -8046,17 +8107,21 @@ app.get('/api/analytics/higienistas-productividad', async (c) => {
 
   const higQuery =
     sede === 'ambas'
-      ? db.prepare(`SELECT id, nombres, cargo, sede_id, estado FROM staff_higienistas ORDER BY nombres ASC`)
+      ? db.prepare(
+          `SELECT id, nombres, COALESCE(area_especialidad, 'Higienista / Asistente') AS cargo, sede_id, estado
+           FROM staff_higienistas ORDER BY nombres ASC`
+        )
       : db
           .prepare(
-            `SELECT id, nombres, cargo, sede_id, estado FROM staff_higienistas WHERE sede_id = ? OR sede_id = 'ambas' ORDER BY nombres ASC`
+            `SELECT id, nombres, COALESCE(area_especialidad, 'Higienista / Asistente') AS cargo, sede_id, estado
+             FROM staff_higienistas WHERE sede_id = ? OR sede_id = 'ambas' ORDER BY nombres ASC`
           )
           .bind(sede);
 
   const pagosWhere: string[] = [`COALESCE(pg.estado, 'confirmado') != 'anulado'`];
   const pagosParams: string[] = [];
   if (desde) {
-    pagosWhere.push(`DATE(pg.created_at, '-4 hours') >= ?`);
+    pagosWhere.push(`DATE(pg.fecha_pago, '-4 hours') >= ?`);
     pagosParams.push(desde);
   }
   if (sede !== 'ambas') {
@@ -8085,7 +8150,7 @@ app.get('/api/analytics/higienistas-productividad', async (c) => {
           COUNT(*) AS cobros_count,
           ROUND(SUM(COALESCE(pg.monto_usd, 0)), 2) AS cobrado_usd,
           ROUND(SUM(COALESCE(pg.monto_bs, 0)), 2) AS cobrado_bs,
-          MAX(pg.created_at) AS ultima_actividad
+          MAX(pg.fecha_pago) AS ultima_actividad
         FROM pagos pg
         LEFT JOIN presupuestos pr ON pg.presupuesto_id = pr.id
         WHERE ${pagosWhere.join(' AND ')}
@@ -8098,7 +8163,7 @@ app.get('/api/analytics/higienistas-productividad', async (c) => {
         `SELECT
           NULLIF(TRIM(higienista_id), '') AS hig_id,
           COUNT(*) AS presupuestos_count,
-          ROUND(SUM(COALESCE(total_usd, 0)), 2) AS presupuestado_usd
+          ROUND(SUM(COALESCE(monto_total_usd, 0)), 2) AS presupuestado_usd
         FROM presupuestos
         WHERE ${presWhere.join(' AND ')}
         GROUP BY hig_id`

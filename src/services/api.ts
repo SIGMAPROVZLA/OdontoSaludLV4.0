@@ -853,6 +853,7 @@ export class ApiClient {
     datos: {
       pacienteNombre: string;
       pacienteCedula: string;
+      pacienteTelefono?: string;
       tratamiento: string;
       odontologoId: string;
       odontologoNombre?: string;

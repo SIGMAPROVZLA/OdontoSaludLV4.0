@@ -172,7 +172,7 @@ export const VictoriaAssistantModal: React.FC = () => {
             {/* Header del Chat */}
             <div className="flex items-center justify-between pb-2.5 border-b border-border-subtle shrink-0">
               <div className="flex items-center gap-2.5">
-                <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-fuchsia-600 to-primary text-white flex items-center justify-center shadow-sm">
+                <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-dental-deep-navy to-primary text-white flex items-center justify-center shadow-sm">
                   <span className="material-symbols-outlined text-[22px]">smart_toy</span>
                 </div>
                 <div>
@@ -225,7 +225,7 @@ export const VictoriaAssistantModal: React.FC = () => {
                   <div className="flex items-center gap-1.5 mt-0.5 px-1 flex-wrap">
                     <span className="text-[10px] text-secondary">{m.timestamp}</span>
                     {m.badge && (
-                      <span className="text-[9px] font-bold px-1.5 py-0.2 rounded-full bg-fuchsia-50 text-fuchsia-700 border border-fuchsia-200">
+                      <span className="text-[9px] font-bold px-1.5 py-0.2 rounded-full bg-primary/10 text-primary border border-primary/20">
                         {m.badge}
                       </span>
                     )}

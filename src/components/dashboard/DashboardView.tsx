@@ -12,6 +12,7 @@ import { PulsoDetailModal, PulsoKpiType } from './PulsoDetailModal';
 import { OdontologaPerformanceCard } from './OdontologaPerformanceCard';
 import { PulsoPerformanceMotionDial } from './PulsoPerformanceMotionDial';
 import { PortalReservaAdminCard } from './PortalReservaAdminCard';
+import { VictoriaTelegramCard } from './VictoriaTelegramCard';
 import {
   EVENT_SESION_ACTUALIZADA,
   getActiveSessionUser,
@@ -502,6 +503,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigateTab }) =
           ))}
         </div>
       </section>
+
+      {/* Tarjeta de Comandos Telegram + Barra Resumida Animada (Termómetro Ejecutivo) */}
+      <VictoriaTelegramCard onNavigateTab={onNavigateTab} />
 
       {/* Tarjeta Resumen de Rendimiento con KPIs Animados en Filas por Odontóloga */}
       <OdontologaPerformanceCard

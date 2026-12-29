@@ -201,6 +201,7 @@ export const BillingView: React.FC = () => {
   // Estado para Cobranza Xpress en Recepción (Selector Verde/Rojo)
   const [xpressEnabled, setXpressEnabled] = useState(false);
   const [xpressNombre, setXpressNombre] = useState('');
+  const [xpressTelefono, setXpressTelefono] = useState('');
   const [xpressCedulaTipo, setXpressCedulaTipo] = useState<'V' | 'E' | 'J' | 'G'>('V');
   const [xpressCedulaNum, setXpressCedulaNum] = useState('');
   const [xpressTratamiento, setXpressTratamiento] = useState('');
@@ -1263,7 +1264,11 @@ export const BillingView: React.FC = () => {
         return;
       }
 
-      const nombreResuelto = pac?.nombres || pendientes[0]?.pacienteNombre || '';
+      const esEnmascarado = Boolean((pac as any)?.masked) || String(pac?.nombres || '').includes('****');
+      const nombreResuelto = (!esEnmascarado ? pac?.nombres : '') || pendientes[0]?.pacienteNombre || '';
+      const telefonoResuelto = !esEnmascarado && pac?.telefono && !String(pac.telefono).includes('****')
+        ? String(pac.telefono)
+        : '';
       const cedulaResuelta = pac?.cedula || pendientes[0]?.pacienteCedula || `${xpressCedulaTipo}-${cleanDigits}`;
       const saldoTotal = Number(
         pendientes
@@ -1289,6 +1294,9 @@ export const BillingView: React.FC = () => {
       if (nombreResuelto) {
         setXpressNombre(nombreResuelto);
         if (missingFieldId === 'cobro-nombre') setMissingFieldId(null);
+      }
+      if (telefonoResuelto) {
+        setXpressTelefono(telefonoResuelto);
       }
 
       if (pendientes.length > 0) {
@@ -1644,6 +1652,7 @@ export const BillingView: React.FC = () => {
           {
             pacienteNombre: nombreTrim,
             pacienteCedula: cedulaFormateada,
+            pacienteTelefono: xpressTelefono.trim() || undefined,
             tratamiento: tratTrim,
             odontologoId: xpressOdontologoId,
             odontologoNombre: docSeleccionado?.nombres,
@@ -1708,6 +1717,7 @@ export const BillingView: React.FC = () => {
         });
 
         setXpressNombre('');
+        setXpressTelefono('');
         setXpressCedulaNum('');
         setXpressTratamiento('');
         setXpressOdontologoId('');
@@ -2998,104 +3008,88 @@ export const BillingView: React.FC = () => {
                   )}
                 </div>
 
-                {/* 1er lugar: Cédula y Saldo Deudor perfectamente alineados en 2 filas */}
-                <div className="grid grid-cols-12 gap-x-3 gap-y-1 items-center">
-                  <div className="col-span-7 flex items-center justify-between gap-1">
-                    <label htmlFor="cobro-cedula" className="text-[11px] font-bold text-dental-deep-navy">
-                      Nro. de Cédula
-                    </label>
-                    {isSearchingXpressCedula ? (
-                      <span className="text-[9.5px] font-bold text-primary animate-pulse">Consultando...</span>
-                    ) : xpressPacienteEncontrado && !tieneDeuda ? (
-                      <span className="text-[9.5px] font-extrabold text-emerald-700">✓ Solvente</span>
-                    ) : null}
+                {/* 1er lugar: Cédula y Saldo (USD + Bs alineados al borde inferior del campo cédula, sin tasa BCV) */}
+                <div className="grid grid-cols-12 gap-x-3 items-stretch">
+                  <div className="col-span-7 flex flex-col justify-between gap-1">
+                    <div className="flex items-center justify-between gap-1">
+                      <label htmlFor="cobro-cedula" className="text-[11px] font-bold text-dental-deep-navy">
+                        Nro. de Cédula
+                      </label>
+                      {isSearchingXpressCedula ? (
+                        <span className="text-[9.5px] font-bold text-primary animate-pulse">Consultando...</span>
+                      ) : xpressPacienteEncontrado && !tieneDeuda ? (
+                        <span className="text-[9.5px] font-extrabold text-emerald-700">✓ Solvente</span>
+                      ) : null}
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <select
+                        value={xpressCedulaTipo}
+                        onChange={(e) => setXpressCedulaTipo(e.target.value as any)}
+                        aria-label="Tipo de documento"
+                        className="h-10 px-2 rounded-xl bg-white border border-border-subtle text-xs font-extrabold text-dental-deep-navy focus:outline-none focus:ring-2 focus:ring-primary"
+                      >
+                        <option value="V">V</option>
+                        <option value="E">E</option>
+                        <option value="J">J</option>
+                        <option value="G">G</option>
+                      </select>
+                      <input
+                        id="cobro-cedula"
+                        type="text"
+                        inputMode="numeric"
+                        required={xpressEnabled || !presupuestoSeleccionado}
+                        value={xpressCedulaNum}
+                        onChange={(e) => {
+                          const digits = e.target.value.replace(/[^0-9]/g, '').slice(0, 10);
+                          setXpressCedulaNum(digits);
+                          if (missingFieldId === 'cobro-cedula') setMissingFieldId(null);
+                        }}
+                        onBlur={() => {
+                          const digits = xpressCedulaNum.replace(/[^0-9]/g, '');
+                          if (digits.length >= 5) {
+                            void consultarPacienteYSaldoPorCedula(digits, true);
+                          }
+                        }}
+                        placeholder="Ej: 18456789"
+                        className={`flex-1 min-w-0 h-10 px-3 rounded-xl text-xs sm:text-sm font-mono font-bold text-dental-deep-navy focus:outline-none focus:ring-2 transition-all ${
+                          missingFieldId === 'cobro-cedula'
+                            ? 'bg-rose-50/70 border-2 border-rose-500 ring-2 ring-rose-500/30 focus:ring-rose-500'
+                            : tieneDeuda && xpressModoDeuda !== 'nuevo_cobro'
+                              ? 'bg-amber-50/60 border-2 border-amber-400 focus:ring-amber-500'
+                              : 'bg-white border border-border-subtle focus:ring-primary'
+                        }`}
+                      />
+                    </div>
                   </div>
 
                   <div
                     id="cobro-conciliacion-deuda"
                     tabIndex={-1}
-                    className="col-span-5 flex items-baseline justify-end gap-1 focus:outline-none"
+                    className="col-span-5 flex flex-col justify-end items-end gap-1 text-right focus:outline-none pb-0.5"
                   >
-                    <span
-                      className={`font-display font-black text-xl sm:text-2xl font-mono leading-none tracking-tight ${
-                        tieneDeuda && xpressModoDeuda !== 'nuevo_cobro'
-                          ? 'text-rose-700'
-                          : 'text-emerald-700'
-                      }`}
-                    >
-                      ${tieneDeuda && xpressModoDeuda !== 'nuevo_cobro' ? saldoDeudaSelUsd.toFixed(2) : '0.00'}
+                    <div className="flex items-baseline justify-end gap-1 leading-none">
+                      <span
+                        className={`font-display font-black text-xl sm:text-2xl font-mono leading-none tracking-tight ${
+                          tieneDeuda && xpressModoDeuda !== 'nuevo_cobro'
+                            ? 'text-rose-700'
+                            : 'text-emerald-700'
+                        }`}
+                      >
+                        ${tieneDeuda && xpressModoDeuda !== 'nuevo_cobro' ? saldoDeudaSelUsd.toFixed(2) : '0.00'}
+                      </span>
+                      <span
+                        className={`text-[10px] font-black uppercase leading-none ${
+                          tieneDeuda && xpressModoDeuda !== 'nuevo_cobro'
+                            ? 'text-rose-700'
+                            : 'text-emerald-700'
+                        }`}
+                      >
+                        USD
+                      </span>
+                    </div>
+                    <span className="text-xs sm:text-sm font-mono font-bold text-dental-deep-navy leading-none whitespace-nowrap">
+                      ≈ {tieneDeuda && xpressModoDeuda !== 'nuevo_cobro' ? saldoDeudaSelBs : '0,00'} Bs.
                     </span>
-                    <span
-                      className={`text-[10px] font-black uppercase leading-none ${
-                        tieneDeuda && xpressModoDeuda !== 'nuevo_cobro'
-                          ? 'text-rose-700'
-                          : 'text-emerald-700'
-                      }`}
-                    >
-                      USD
-                    </span>
-                  </div>
-
-                  <div className="col-span-7 flex items-center gap-1.5">
-                    <select
-                      value={xpressCedulaTipo}
-                      onChange={(e) => setXpressCedulaTipo(e.target.value as any)}
-                      aria-label="Tipo de documento"
-                      className="h-10 px-2 rounded-xl bg-white border border-border-subtle text-xs font-extrabold text-dental-deep-navy focus:outline-none focus:ring-2 focus:ring-primary"
-                    >
-                      <option value="V">V</option>
-                      <option value="E">E</option>
-                      <option value="J">J</option>
-                      <option value="G">G</option>
-                    </select>
-                    <input
-                      id="cobro-cedula"
-                      type="text"
-                      inputMode="numeric"
-                      required={xpressEnabled || !presupuestoSeleccionado}
-                      value={xpressCedulaNum}
-                      onChange={(e) => {
-                        const digits = e.target.value.replace(/[^0-9]/g, '').slice(0, 10);
-                        setXpressCedulaNum(digits);
-                        if (missingFieldId === 'cobro-cedula') setMissingFieldId(null);
-                      }}
-                      onBlur={() => {
-                        const digits = xpressCedulaNum.replace(/[^0-9]/g, '');
-                        if (digits.length >= 5) {
-                          void consultarPacienteYSaldoPorCedula(digits, true);
-                        }
-                      }}
-                      placeholder="Ej: 18456789"
-                      className={`flex-1 min-w-0 h-10 px-3 rounded-xl text-xs sm:text-sm font-mono font-bold text-dental-deep-navy focus:outline-none focus:ring-2 transition-all ${
-                        missingFieldId === 'cobro-cedula'
-                          ? 'bg-rose-50/70 border-2 border-rose-500 ring-2 ring-rose-500/30 focus:ring-rose-500'
-                          : tieneDeuda && xpressModoDeuda !== 'nuevo_cobro'
-                            ? 'bg-amber-50/60 border-2 border-amber-400 focus:ring-amber-500'
-                            : 'bg-white border border-border-subtle focus:ring-primary'
-                      }`}
-                    />
-                  </div>
-
-                  <div className="col-span-5 text-right flex flex-col justify-center leading-tight">
-                    {tieneDeuda && xpressModoDeuda !== 'nuevo_cobro' ? (
-                      <>
-                        <span className="text-[11px] font-mono font-bold text-dental-deep-navy whitespace-nowrap">
-                          ≈ {saldoDeudaSelBs} Bs.
-                        </span>
-                        <span className="text-[9.5px] font-mono text-secondary whitespace-nowrap">
-                          BCV {tasaBcv.toFixed(2)} Bs/$
-                        </span>
-                      </>
-                    ) : (
-                      <>
-                        <span className="text-[10.5px] font-semibold text-secondary whitespace-nowrap">
-                          {xpressModoDeuda === 'nuevo_cobro' && tieneDeuda ? 'Cobro nuevo aparte' : 'Sin saldo pendiente'}
-                        </span>
-                        <span className="text-[9.5px] font-mono text-secondary/80 whitespace-nowrap">
-                          BCV {tasaBcv.toFixed(2)} Bs/$
-                        </span>
-                      </>
-                    )}
                   </div>
                 </div>
 
@@ -3141,9 +3135,9 @@ export const BillingView: React.FC = () => {
                   </div>
                 )}
 
-                {/* Debajo: Nombre y Apellido + Tratamiento */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <div className="flex flex-col gap-1">
+                {/* Debajo: Nombre y Apellido + Teléfono en la misma línea */}
+                <div className="grid grid-cols-12 gap-2">
+                  <div className="col-span-7 flex flex-col gap-1">
                     <label htmlFor="cobro-nombre" className="text-[11px] font-bold text-dental-deep-navy">Nombre y Apellido</label>
                     <input
                       id="cobro-nombre"
@@ -3163,31 +3157,45 @@ export const BillingView: React.FC = () => {
                     />
                   </div>
 
-                  <div className="flex flex-col gap-1">
-                    <label htmlFor="cobro-tratamiento" className="text-[11px] font-bold text-dental-deep-navy">Tratamiento</label>
+                  <div className="col-span-5 flex flex-col gap-1">
+                    <label htmlFor="cobro-telefono" className="text-[11px] font-bold text-dental-deep-navy">Teléfono</label>
                     <input
-                      id="cobro-tratamiento"
-                      type="text"
-                      list="xpress-tratamientos-list"
-                      required={xpressEnabled || !presupuestoSeleccionado}
-                      value={xpressTratamiento}
-                      onChange={(e) => {
-                        setXpressTratamiento(e.target.value);
-                        if (missingFieldId === 'cobro-tratamiento') setMissingFieldId(null);
-                      }}
-                      placeholder="Ej: Profilaxis Dental / Consulta"
-                      className={`w-full h-10 px-3 rounded-xl text-xs font-semibold text-dental-deep-navy focus:outline-none focus:ring-2 transition-all ${
-                        missingFieldId === 'cobro-tratamiento'
-                          ? 'bg-rose-50/70 border-2 border-rose-500 ring-2 ring-rose-500/30 focus:ring-rose-500'
-                          : 'bg-white border border-border-subtle focus:ring-primary'
-                      }`}
+                      id="cobro-telefono"
+                      type="tel"
+                      inputMode="tel"
+                      value={xpressTelefono}
+                      onChange={(e) => setXpressTelefono(e.target.value.slice(0, 20))}
+                      placeholder="0412-1234567"
+                      className="w-full h-10 px-2.5 rounded-xl text-xs font-mono font-semibold text-dental-deep-navy bg-white border border-border-subtle focus:outline-none focus:ring-2 focus:ring-primary"
                     />
-                    <datalist id="xpress-tratamientos-list">
-                      {tratamientosCatalogo.map((t) => (
-                        <option key={t} value={t} />
-                      ))}
-                    </datalist>
                   </div>
+                </div>
+
+                {/* Tratamiento */}
+                <div className="flex flex-col gap-1">
+                  <label htmlFor="cobro-tratamiento" className="text-[11px] font-bold text-dental-deep-navy">Tratamiento</label>
+                  <input
+                    id="cobro-tratamiento"
+                    type="text"
+                    list="xpress-tratamientos-list"
+                    required={xpressEnabled || !presupuestoSeleccionado}
+                    value={xpressTratamiento}
+                    onChange={(e) => {
+                      setXpressTratamiento(e.target.value);
+                      if (missingFieldId === 'cobro-tratamiento') setMissingFieldId(null);
+                    }}
+                    placeholder="Ej: Profilaxis Dental / Consulta"
+                    className={`w-full h-10 px-3 rounded-xl text-xs font-semibold text-dental-deep-navy focus:outline-none focus:ring-2 transition-all ${
+                      missingFieldId === 'cobro-tratamiento'
+                        ? 'bg-rose-50/70 border-2 border-rose-500 ring-2 ring-rose-500/30 focus:ring-rose-500'
+                        : 'bg-white border border-border-subtle focus:ring-primary'
+                    }`}
+                  />
+                  <datalist id="xpress-tratamientos-list">
+                    {tratamientosCatalogo.map((t) => (
+                      <option key={t} value={t} />
+                    ))}
+                  </datalist>
                 </div>
 
                 {/* Odontólogo Responsable: muestra solo la odontóloga resuelta/seleccionada al completar consulta */}

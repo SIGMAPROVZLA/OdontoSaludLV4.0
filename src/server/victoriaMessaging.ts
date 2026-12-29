@@ -1,8 +1,10 @@
-import type { InformeCompletoPayload } from '../types/clinical';
+import type { InformeCompletoPayload, VictoriaPersonaTone } from '../types/clinical';
 import {
+  clearVictoriaSessionMemory,
   generateVictoriaExecutiveAnalysis,
   handleVictoriaPatientChat,
   type VictoriaAiEnv,
+  type VictoriaChatReply,
   type VictoriaClinicContext,
 } from './victoriaCore';
 
@@ -278,21 +280,33 @@ export async function handleTelegramCommand(params: {
   hoyVeIso: string;
   loadReport: (periodo: 'hoy' | 'semana' | 'mes') => Promise<InformeCompletoPayload>;
   clinicContext: VictoriaClinicContext;
+  sessionId?: string;
+  maxDailyChat?: number;
+  customGuidelines?: string;
+  botName?: string;
+  personaTone?: VictoriaPersonaTone;
+  onChatReply?: (reply: VictoriaChatReply) => void;
 }): Promise<string> {
   const clean = params.text.trim();
   const cmd = clean.toLowerCase().split(/\s+/)[0];
 
   if (cmd === '/start' || cmd === '/ayuda' || cmd === '/help') {
     return [
-      `🤖 <b>VictorIA • Copiloto Gerencial OdontoSalud</b>`,
+      `🤖 <b>${escapeTgHtml(params.botName || 'VictorIA')} • Copiloto Gerencial OdontoSalud</b>`,
       `Comandos disponibles:`,
       `• /resumen — Cifras de hoy (Ambas Sedes)`,
       `• /semana — Balance y KPIs últimos 7 días`,
       `• /mes — Informe ejecutivo últimos 30 días`,
       `• /deudores — Top saldos pendientes activos`,
       `• /analisis — Dictamen financiero-operativo redactado por VictorIA`,
+      `• /nueva — Reiniciar memoria de la conversación`,
       `También puedes escribir cualquier consulta libre.`,
     ].join('\n');
+  }
+
+  if (cmd === '/nueva' || cmd === '/reset') {
+    await clearVictoriaSessionMemory(params.env.CACHE, 'telegram', params.sessionId);
+    return `🔄 Memoria reiniciada. Empecemos una nueva conversación en OdontoSalud.`;
   }
 
   if (cmd === '/resumen' || cmd === '/hoy') {
@@ -340,7 +354,14 @@ export async function handleTelegramCommand(params: {
     message: clean,
     hoyVeIso: params.hoyVeIso,
     context: params.clinicContext,
+    sessionId: params.sessionId,
+    canal: 'telegram',
+    maxDailyChat: params.maxDailyChat,
+    customGuidelines: params.customGuidelines,
+    botName: params.botName,
+    personaTone: params.personaTone,
   });
+  params.onChatReply?.(chatReply);
   return escapeTgHtml(chatReply.reply);
 }
 

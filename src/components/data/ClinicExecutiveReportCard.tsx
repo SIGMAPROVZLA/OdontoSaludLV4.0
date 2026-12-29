@@ -317,10 +317,8 @@ export const ClinicExecutiveReportCard: React.FC<ClinicExecutiveReportCardProps>
     circumference - (Math.min(100, Math.max(0, barsReady ? animScore : 0)) / 100) * circumference;
 
   return (
-    <section className="rounded-3xl bg-gradient-to-br from-dental-deep-navy via-[#1d1730] to-primary text-white shadow-[0_14px_40px_rgba(15,23,42,0.22)] border border-white/15 overflow-hidden relative">
-      {/* Orbes ambientales glassmorphism */}
-      <div className="pointer-events-none absolute -top-20 -right-16 w-56 h-56 rounded-full bg-vibrant-cyan/15 blur-3xl" />
-      <div className="pointer-events-none absolute -bottom-24 -left-12 w-56 h-56 rounded-full bg-emerald-400/10 blur-3xl" />
+    <section className="rounded-3xl bg-surface-clean-white text-dental-deep-navy shadow-soft-elevated border border-border-subtle overflow-hidden relative">
+      <div className="pointer-events-none absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-primary via-dental-deep-navy to-primary" />
 
       <div className="relative z-10 p-4 sm:p-5 flex flex-col gap-3.5">
         {/* Cabecera destacada + Anillo de Salud Clínica */}
@@ -333,7 +331,8 @@ export const ClinicExecutiveReportCard: React.FC<ClinicExecutiveReportCardProps>
                   cy="32"
                   r="26"
                   fill="none"
-                  stroke="rgba(255,255,255,0.14)"
+                  stroke="currentColor"
+                  strokeOpacity="0.12"
                   strokeWidth="6"
                 />
                 <circle
@@ -350,43 +349,43 @@ export const ClinicExecutiveReportCard: React.FC<ClinicExecutiveReportCardProps>
                 />
               </svg>
               <div className="absolute inset-0 flex flex-col items-center justify-center">
-                <span className="font-display font-black text-lg leading-none tabular-nums">
+                <span className="font-display font-black text-lg leading-none tabular-nums text-dental-deep-navy">
                   {loading ? '--' : animScore}
                 </span>
-                <span className="text-[9px] font-bold uppercase text-white/70">/100</span>
+                <span className="text-[9px] font-bold uppercase text-secondary">/100</span>
               </div>
             </div>
 
             <div className="min-w-0">
               <div className="flex items-center gap-1.5 flex-wrap">
-                <span className="text-[10px] font-black uppercase tracking-widest px-2 py-0.5 rounded-full bg-white/15 border border-white/20 text-vibrant-cyan">
-                  Centro de Informes Gerenciales
+                <span className="text-[10px] font-black uppercase tracking-widest px-2 py-0.5 rounded-full bg-primary/10 border border-primary/20 text-primary">
+                  Informes Gerenciales
                 </span>
                 {report && (
                   <span
                     className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full border ${
                       report.scoreGlobal.estado === 'optimo'
-                        ? 'bg-emerald-500/20 text-emerald-200 border-emerald-400/35'
+                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                         : report.scoreGlobal.estado === 'observacion'
-                        ? 'bg-amber-500/20 text-amber-200 border-amber-400/35'
-                        : 'bg-rose-500/20 text-rose-200 border-rose-400/35'
+                        ? 'bg-amber-50 text-amber-800 border-amber-200'
+                        : 'bg-rose-50 text-rose-700 border-rose-200'
                     }`}
                   >
                     {report.scoreGlobal.etiqueta}
                   </span>
                 )}
                 {kpiDistribution.alerta > 0 && (
-                  <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-rose-500/30 text-rose-100 border border-rose-300/40">
+                  <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200">
                     {kpiDistribution.alerta} KPI en ajuste
                   </span>
                 )}
               </div>
-              <h2 className="font-display font-black text-lg sm:text-xl leading-tight mt-1">
+              <h2 className="font-display font-black text-lg sm:text-xl leading-tight mt-1 text-dental-deep-navy">
                 Informe Integral del Consultorio
               </h2>
-              <p className="text-xs text-white/80 mt-0.5 truncate">
+              <p className="text-[11px] text-secondary mt-0.5 truncate">
                 {report
-                  ? `${report.meta.desde} al ${report.meta.hasta} • BCV ${report.meta.tasaBcv.toFixed(2)} Bs/$ • 12 KPIs de efectividad`
+                  ? `${report.meta.desde} al ${report.meta.hasta} • BCV ${report.meta.tasaBcv.toFixed(2)} Bs/$`
                   : 'Consolidando indicadores financieros, agenda, odontólogos y cartera en D1...'}
               </p>
             </div>
@@ -398,7 +397,7 @@ export const ClinicExecutiveReportCard: React.FC<ClinicExecutiveReportCardProps>
               type="button"
               disabled={loading || !report || analyzingVictoria}
               onClick={() => handleAnalizarConVictoria(false)}
-              className="h-10 px-3 rounded-xl bg-gradient-to-r from-fuchsia-500 to-indigo-500 hover:from-fuchsia-400 hover:to-indigo-400 disabled:opacity-50 text-white font-extrabold text-xs shadow-md active:scale-95 transition-all flex items-center justify-center gap-1.5 cursor-pointer"
+              className="h-10 px-3 rounded-xl bg-primary hover:bg-dental-deep-navy disabled:opacity-50 text-white font-extrabold text-xs shadow-sm active:scale-95 transition-all flex items-center justify-center gap-1.5 cursor-pointer"
             >
               <span className={`material-symbols-outlined text-[17px] ${analyzingVictoria ? 'animate-spin' : ''}`}>
                 {analyzingVictoria ? 'progress_activity' : 'auto_awesome'}
@@ -410,7 +409,7 @@ export const ClinicExecutiveReportCard: React.FC<ClinicExecutiveReportCardProps>
               type="button"
               disabled={loading || !report}
               onClick={handleExportPdf}
-              className="h-10 px-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-dental-deep-navy font-extrabold text-xs shadow-md active:scale-95 transition-all flex items-center justify-center gap-1.5 cursor-pointer"
+              className="h-10 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-extrabold text-xs shadow-sm active:scale-95 transition-all flex items-center justify-center gap-1.5 cursor-pointer"
             >
               <span className="material-symbols-outlined text-[18px]">picture_as_pdf</span>
               <span>PDF</span>
@@ -420,9 +419,9 @@ export const ClinicExecutiveReportCard: React.FC<ClinicExecutiveReportCardProps>
               type="button"
               disabled={loading || !report}
               onClick={() => setExpandedInteractive((v) => !v)}
-              className="h-10 px-3 rounded-xl bg-white/15 hover:bg-white/25 disabled:opacity-50 text-white border border-white/25 font-bold text-xs active:scale-95 transition-all flex items-center justify-center gap-1.5 cursor-pointer"
+              className="h-10 px-3 rounded-xl bg-surface-subtle-ice hover:bg-surface-container disabled:opacity-50 text-dental-deep-navy border border-border-subtle font-bold text-xs active:scale-95 transition-all flex items-center justify-center gap-1.5 cursor-pointer"
             >
-              <span className="material-symbols-outlined text-[18px]">
+              <span className="material-symbols-outlined text-[18px] text-primary">
                 {expandedInteractive ? 'expand_less' : 'analytics'}
               </span>
               <span>{expandedInteractive ? 'Compactar' : 'Interactivo'}</span>
@@ -432,16 +431,16 @@ export const ClinicExecutiveReportCard: React.FC<ClinicExecutiveReportCardProps>
               type="button"
               disabled={loading || !report}
               onClick={handleCopySummary}
-              className="h-10 px-3 rounded-xl bg-white/10 hover:bg-white/20 disabled:opacity-50 text-white border border-white/20 font-bold text-xs active:scale-95 transition-all flex items-center justify-center gap-1.5 cursor-pointer"
+              className="h-10 px-3 rounded-xl bg-surface-subtle-ice hover:bg-surface-container disabled:opacity-50 text-dental-deep-navy border border-border-subtle font-bold text-xs active:scale-95 transition-all flex items-center justify-center gap-1.5 cursor-pointer"
             >
-              <span className="material-symbols-outlined text-[18px]">share</span>
+              <span className="material-symbols-outlined text-[18px] text-primary">share</span>
               <span>Compartir</span>
             </button>
           </div>
         </div>
 
         {/* Filtros de Sede + Período */}
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5 bg-white/8 backdrop-blur-md border border-white/12 rounded-2xl p-2.5">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5 bg-surface-subtle-ice border border-border-subtle rounded-2xl p-2.5">
           <div className="grid grid-cols-3 gap-1.5">
             {(
               [
@@ -456,8 +455,8 @@ export const ClinicExecutiveReportCard: React.FC<ClinicExecutiveReportCardProps>
                 onClick={() => setSede(opt.id)}
                 className={`py-1.5 px-2.5 rounded-xl text-[11px] font-bold transition-all cursor-pointer active:scale-95 ${
                   sede === opt.id
-                    ? 'bg-white text-dental-deep-navy shadow-sm'
-                    : 'bg-white/5 text-white/85 hover:bg-white/15'
+                    ? 'bg-dental-deep-navy text-white shadow-sm'
+                    : 'bg-white text-secondary hover:text-dental-deep-navy border border-border-subtle'
                 }`}
               >
                 {opt.label}
@@ -480,8 +479,8 @@ export const ClinicExecutiveReportCard: React.FC<ClinicExecutiveReportCardProps>
                 onClick={() => setPeriodo(p.id)}
                 className={`py-1.5 px-2.5 rounded-xl text-[11px] font-bold transition-all cursor-pointer active:scale-95 ${
                   periodo === p.id
-                    ? 'bg-vibrant-cyan text-dental-deep-navy shadow-sm'
-                    : 'bg-white/5 text-white/85 hover:bg-white/15'
+                    ? 'bg-primary text-white shadow-sm'
+                    : 'bg-white text-secondary hover:text-dental-deep-navy border border-border-subtle'
                 }`}
               >
                 {p.label}
@@ -492,7 +491,7 @@ export const ClinicExecutiveReportCard: React.FC<ClinicExecutiveReportCardProps>
               type="button"
               onClick={cargarInforme}
               disabled={loading}
-              className="py-1.5 px-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer active:scale-95"
+              className="py-1.5 px-2.5 rounded-xl bg-white hover:bg-surface-container text-dental-deep-navy border border-border-subtle text-[11px] font-bold flex items-center gap-1 cursor-pointer active:scale-95"
               title="Actualizar informe desde D1"
             >
               <span className={`material-symbols-outlined text-[15px] ${loading ? 'animate-spin' : ''}`}>
@@ -503,85 +502,85 @@ export const ClinicExecutiveReportCard: React.FC<ClinicExecutiveReportCardProps>
         </div>
 
         {periodo === 'rango' && (
-          <div className="grid grid-cols-2 gap-2 bg-white/8 border border-white/12 rounded-2xl p-2.5">
-            <label className="flex flex-col gap-1 text-[10px] font-bold text-white/80">
+          <div className="grid grid-cols-2 gap-2 bg-surface-subtle-ice border border-border-subtle rounded-2xl p-2.5">
+            <label className="flex flex-col gap-1 text-[10px] font-bold text-dental-deep-navy">
               <span>Desde</span>
               <input
                 type="date"
                 value={desdeCustom}
                 onChange={(e) => setDesdeCustom(e.target.value)}
-                className="h-9 px-2.5 rounded-xl bg-white/95 text-dental-deep-navy text-xs font-bold"
+                className="h-9 px-2.5 rounded-xl bg-white border border-border-subtle text-dental-deep-navy text-xs font-bold"
               />
             </label>
-            <label className="flex flex-col gap-1 text-[10px] font-bold text-white/80">
+            <label className="flex flex-col gap-1 text-[10px] font-bold text-dental-deep-navy">
               <span>Hasta</span>
               <input
                 type="date"
                 value={hastaCustom}
                 onChange={(e) => setHastaCustom(e.target.value)}
-                className="h-9 px-2.5 rounded-xl bg-white/95 text-dental-deep-navy text-xs font-bold"
+                className="h-9 px-2.5 rounded-xl bg-white border border-border-subtle text-dental-deep-navy text-xs font-bold"
               />
             </label>
           </div>
         )}
 
         {error && (
-          <div className="p-3 rounded-2xl bg-rose-500/20 border border-rose-300/40 text-rose-100 text-xs font-semibold flex items-center justify-between gap-2">
+          <div className="p-3 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold flex items-center justify-between gap-2">
             <span>{error}</span>
             <button
               type="button"
               onClick={cargarInforme}
-              className="px-2.5 py-1 rounded-lg bg-white/20 hover:bg-white/30 text-white text-[11px] font-bold cursor-pointer"
+              className="px-2.5 py-1 rounded-lg bg-white border border-rose-200 text-rose-800 text-[11px] font-bold cursor-pointer"
             >
               Reintentar
             </button>
           </div>
         )}
 
-        {/* 4 Cifras Maestras con Conteo Animado 0 -> Valor */}
+        {/* 4 Cifras Maestras en 1 sola fila */}
         {report && (
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
-            <div className="rounded-2xl bg-white/10 border border-white/15 p-3 backdrop-blur-sm">
-              <span className="text-[10px] font-bold uppercase text-white/75 block">Ingresos Brutos</span>
-              <span className="font-display font-black text-lg sm:text-xl text-emerald-300 block mt-0.5 tabular-nums">
+          <div className="grid grid-cols-4 gap-1.5 sm:gap-2.5">
+            <div className="rounded-xl sm:rounded-2xl bg-surface-subtle-ice border border-border-subtle p-2 sm:p-3 min-w-0">
+              <span className="text-[8.5px] sm:text-[10px] font-bold uppercase text-secondary block truncate">Ingresos</span>
+              <span className="font-display font-black text-xs sm:text-xl text-emerald-700 block mt-0.5 tabular-nums truncate">
                 {formatUsd(animIngresosUsd)}
               </span>
-              <span className="text-[11px] text-white/80 block truncate tabular-nums">
+              <span className="text-[9px] sm:text-[11px] text-secondary block truncate tabular-nums">
                 {formatBs(animIngresosBs)}
               </span>
             </div>
 
-            <div className="rounded-2xl bg-white/10 border border-white/15 p-3 backdrop-blur-sm">
-              <span className="text-[10px] font-bold uppercase text-white/75 block">Egresos Totales</span>
-              <span className="font-display font-black text-lg sm:text-xl text-rose-300 block mt-0.5 tabular-nums">
-                -{formatUsd(animEgresosUsd)}
+            <div className="rounded-xl sm:rounded-2xl bg-surface-subtle-ice border border-border-subtle p-2 sm:p-3 min-w-0">
+              <span className="text-[8.5px] sm:text-[10px] font-bold uppercase text-secondary block truncate">Egresos</span>
+              <span className="font-display font-black text-xs sm:text-xl text-rose-700 block mt-0.5 tabular-nums truncate">
+                {animEgresosUsd > 0 ? `-${formatUsd(animEgresosUsd)}` : formatUsd(0)}
               </span>
-              <span className="text-[11px] text-white/80 block truncate">
-                Fijos {formatUsd(report.resumenFinanciero.egresosFijosUsd)} • Var {formatUsd(report.resumenFinanciero.egresosVariablesUsd)}
+              <span className="text-[9px] sm:text-[11px] text-secondary block truncate">
+                F:{formatUsd(report.resumenFinanciero.egresosFijosUsd)} · V:{formatUsd(report.resumenFinanciero.egresosVariablesUsd)}
               </span>
             </div>
 
-            <div className="rounded-2xl bg-white/10 border border-white/15 p-3 backdrop-blur-sm">
-              <span className="text-[10px] font-bold uppercase text-white/75 block">Balance Neto</span>
+            <div className="rounded-xl sm:rounded-2xl bg-surface-subtle-ice border border-border-subtle p-2 sm:p-3 min-w-0">
+              <span className="text-[8.5px] sm:text-[10px] font-bold uppercase text-secondary block truncate">Neto</span>
               <span
-                className={`font-display font-black text-lg sm:text-xl block mt-0.5 tabular-nums ${
-                  report.resumenFinanciero.balanceNetoUsd >= 0 ? 'text-white' : 'text-rose-300'
+                className={`font-display font-black text-xs sm:text-xl block mt-0.5 tabular-nums truncate ${
+                  report.resumenFinanciero.balanceNetoUsd >= 0 ? 'text-dental-deep-navy' : 'text-rose-700'
                 }`}
               >
                 {formatUsd(animNetoUsd)}
               </span>
-              <span className="text-[11px] text-white/80 block truncate tabular-nums">
-                Margen {animMargenPct.toFixed(1)}% • {report.embudoAgenda.completadas} citas ok
+              <span className="text-[9px] sm:text-[11px] text-secondary block truncate tabular-nums">
+                {animMargenPct.toFixed(0)}% • {report.embudoAgenda.completadas} cit.
               </span>
             </div>
 
-            <div className="rounded-2xl bg-white/10 border border-white/15 p-3 backdrop-blur-sm">
-              <span className="text-[10px] font-bold uppercase text-white/75 block">Por Cobrar</span>
-              <span className="font-display font-black text-lg sm:text-xl text-amber-300 block mt-0.5 tabular-nums">
+            <div className="rounded-xl sm:rounded-2xl bg-surface-subtle-ice border border-border-subtle p-2 sm:p-3 min-w-0">
+              <span className="text-[8.5px] sm:text-[10px] font-bold uppercase text-secondary block truncate">Por Cobrar</span>
+              <span className="font-display font-black text-xs sm:text-xl text-amber-700 block mt-0.5 tabular-nums truncate">
                 {formatUsd(animPorCobrarUsd)}
               </span>
-              <span className="text-[11px] text-white/80 block truncate">
-                {report.carteraDeudores.cantidadDeudores} paciente(s) con saldo
+              <span className="text-[9px] sm:text-[11px] text-secondary block truncate">
+                {report.carteraDeudores.cantidadDeudores} pac. saldo
               </span>
             </div>
           </div>
@@ -589,34 +588,34 @@ export const ClinicExecutiveReportCard: React.FC<ClinicExecutiveReportCardProps>
 
         {/* GRÁFICO COMBINADO EXPLÍCITO DE LOS 12 KPIS + 4 PILARES */}
         {report && (
-          <div className="rounded-2xl bg-white/10 border border-white/15 p-3.5 backdrop-blur-sm flex flex-col gap-3">
+          <div className="rounded-2xl bg-surface-subtle-ice border border-border-subtle p-3.5 flex flex-col gap-3">
             {/* 1. Termómetro Combinado Explícito */}
             <div className="flex flex-col gap-2">
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <div>
-                  <span className="text-[10px] font-black uppercase tracking-wider text-vibrant-cyan block">
+                  <span className="text-[10px] font-black uppercase tracking-wider text-primary block">
                     Termómetro Combinado de Efectividad
                   </span>
-                  <span className="text-[11px] text-white/75">
+                  <span className="text-[11px] text-secondary">
                     Distribución real de los 12 indicadores según cumplimiento de meta
                   </span>
                 </div>
-                <span className="text-[11px] font-mono font-black px-2.5 py-1 rounded-full bg-white/12 border border-white/20 text-white tabular-nums">
+                <span className="text-[11px] font-mono font-black px-2.5 py-1 rounded-full bg-white border border-border-subtle text-dental-deep-navy tabular-nums">
                   Índice: {animScore}/100
                 </span>
               </div>
 
               {/* Barra combinada explícita con etiquetas porcentuales internas */}
               <div className="relative pt-1">
-                <div className="h-7 w-full rounded-xl bg-white/10 overflow-hidden flex gap-1 p-1 border border-white/15 shadow-inner">
+                <div className="h-7 w-full rounded-xl bg-white overflow-hidden flex gap-1 p-1 border border-border-subtle shadow-inner">
                   {kpiDistribution.optimo > 0 && (
                     <div
-                      className="h-full rounded-lg bg-gradient-to-r from-emerald-500 to-teal-400 transition-[width] duration-700 ease-out shadow-[0_0_12px_rgba(52,211,153,0.45)] flex items-center justify-center overflow-hidden px-1"
+                      className="h-full rounded-lg bg-gradient-to-r from-emerald-500 to-teal-400 transition-[width] duration-700 ease-out flex items-center justify-center overflow-hidden px-1"
                       style={{ width: barsReady ? `${kpiDistribution.pctOptimo}%` : '0%' }}
                       title={`Óptimo: ${kpiDistribution.optimo} de 12 KPIs (${Math.round(kpiDistribution.pctOptimo)}%)`}
                     >
                       {kpiDistribution.pctOptimo >= 16 && (
-                        <span className="text-[10px] font-black text-dental-deep-navy whitespace-nowrap tabular-nums">
+                        <span className="text-[10px] font-black text-white whitespace-nowrap tabular-nums">
                           {Math.round(kpiDistribution.pctOptimo)}% ({kpiDistribution.optimo})
                         </span>
                       )}
@@ -624,12 +623,12 @@ export const ClinicExecutiveReportCard: React.FC<ClinicExecutiveReportCardProps>
                   )}
                   {kpiDistribution.observacion > 0 && (
                     <div
-                      className="h-full rounded-lg bg-gradient-to-r from-amber-400 to-yellow-300 transition-[width] duration-700 ease-out shadow-[0_0_12px_rgba(251,191,36,0.4)] flex items-center justify-center overflow-hidden px-1"
+                      className="h-full rounded-lg bg-gradient-to-r from-amber-400 to-yellow-300 transition-[width] duration-700 ease-out flex items-center justify-center overflow-hidden px-1"
                       style={{ width: barsReady ? `${kpiDistribution.pctObservacion}%` : '0%' }}
                       title={`Observar: ${kpiDistribution.observacion} de 12 KPIs (${Math.round(kpiDistribution.pctObservacion)}%)`}
                     >
                       {kpiDistribution.pctObservacion >= 16 && (
-                        <span className="text-[10px] font-black text-dental-deep-navy whitespace-nowrap tabular-nums">
+                        <span className="text-[10px] font-black text-slate-900 whitespace-nowrap tabular-nums">
                           {Math.round(kpiDistribution.pctObservacion)}% ({kpiDistribution.observacion})
                         </span>
                       )}
@@ -637,7 +636,7 @@ export const ClinicExecutiveReportCard: React.FC<ClinicExecutiveReportCardProps>
                   )}
                   {kpiDistribution.alerta > 0 && (
                     <div
-                      className="h-full rounded-lg bg-gradient-to-r from-rose-500 to-pink-400 transition-[width] duration-700 ease-out shadow-[0_0_12px_rgba(244,63,94,0.5)] flex items-center justify-center overflow-hidden px-1"
+                      className="h-full rounded-lg bg-gradient-to-r from-rose-500 to-pink-400 transition-[width] duration-700 ease-out flex items-center justify-center overflow-hidden px-1"
                       style={{ width: barsReady ? `${kpiDistribution.pctAlerta}%` : '0%' }}
                       title={`Ajustar: ${kpiDistribution.alerta} de 12 KPIs (${Math.round(kpiDistribution.pctAlerta)}%)`}
                     >
@@ -650,12 +649,12 @@ export const ClinicExecutiveReportCard: React.FC<ClinicExecutiveReportCardProps>
                   )}
                   {kpiDistribution.sinDatos > 0 && (
                     <div
-                      className="h-full rounded-lg bg-slate-400/75 transition-[width] duration-700 ease-out flex items-center justify-center overflow-hidden px-1"
+                      className="h-full rounded-lg bg-slate-300 transition-[width] duration-700 ease-out flex items-center justify-center overflow-hidden px-1"
                       style={{ width: barsReady ? `${kpiDistribution.pctSinDatos}%` : '0%' }}
                       title={`Sin datos: ${kpiDistribution.sinDatos} de 12 KPIs (${Math.round(kpiDistribution.pctSinDatos)}%)`}
                     >
                       {kpiDistribution.pctSinDatos >= 16 && (
-                        <span className="text-[10px] font-black text-dental-deep-navy whitespace-nowrap tabular-nums">
+                        <span className="text-[10px] font-black text-slate-800 whitespace-nowrap tabular-nums">
                           {Math.round(kpiDistribution.pctSinDatos)}% ({kpiDistribution.sinDatos})
                         </span>
                       )}
@@ -664,7 +663,7 @@ export const ClinicExecutiveReportCard: React.FC<ClinicExecutiveReportCardProps>
                 </div>
 
                 {/* Escala de referencia 0% - 50% - 100% */}
-                <div className="flex justify-between text-[9px] font-mono text-white/60 mt-1 px-0.5">
+                <div className="flex justify-between text-[9px] font-mono text-secondary mt-1 px-0.5">
                   <span>0% Crítico</span>
                   <span>50% En Observación</span>
                   <span>100% Óptimo</span>
@@ -673,28 +672,28 @@ export const ClinicExecutiveReportCard: React.FC<ClinicExecutiveReportCardProps>
 
               {/* Leyenda explícita por estado con conteo y porcentaje */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-[10px]">
-                <div className="flex items-center justify-between px-2 py-1 rounded-lg bg-emerald-500/15 border border-emerald-400/30 text-emerald-200 font-bold">
+                <div className="flex items-center justify-between px-2 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 font-bold">
                   <span className="inline-flex items-center gap-1.5">
-                    <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />
+                    <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
                     Óptimo
                   </span>
                   <span className="font-mono tabular-nums">{kpiDistribution.optimo} ({Math.round(kpiDistribution.pctOptimo)}%)</span>
                 </div>
-                <div className="flex items-center justify-between px-2 py-1 rounded-lg bg-amber-500/15 border border-amber-400/30 text-amber-200 font-bold">
+                <div className="flex items-center justify-between px-2 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 font-bold">
                   <span className="inline-flex items-center gap-1.5">
-                    <span className="w-2 h-2 rounded-full bg-amber-400 shrink-0" />
+                    <span className="w-2 h-2 rounded-full bg-amber-500 shrink-0" />
                     Observar
                   </span>
                   <span className="font-mono tabular-nums">{kpiDistribution.observacion} ({Math.round(kpiDistribution.pctObservacion)}%)</span>
                 </div>
-                <div className="flex items-center justify-between px-2 py-1 rounded-lg bg-rose-500/15 border border-rose-400/30 text-rose-200 font-bold">
+                <div className="flex items-center justify-between px-2 py-1 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 font-bold">
                   <span className="inline-flex items-center gap-1.5">
-                    <span className="w-2 h-2 rounded-full bg-rose-400 shrink-0" />
+                    <span className="w-2 h-2 rounded-full bg-rose-500 shrink-0" />
                     Ajustar
                   </span>
                   <span className="font-mono tabular-nums">{kpiDistribution.alerta} ({Math.round(kpiDistribution.pctAlerta)}%)</span>
                 </div>
-                <div className="flex items-center justify-between px-2 py-1 rounded-lg bg-white/8 border border-white/15 text-slate-200 font-bold">
+                <div className="flex items-center justify-between px-2 py-1 rounded-lg bg-white border border-border-subtle text-secondary font-bold">
                   <span className="inline-flex items-center gap-1.5">
                     <span className="w-2 h-2 rounded-full bg-slate-400 shrink-0" />
                     Sin datos
@@ -705,39 +704,39 @@ export const ClinicExecutiveReportCard: React.FC<ClinicExecutiveReportCardProps>
             </div>
 
             {/* 2. Barras animadas por pilar (Finanzas, Cobranza, Clínica, Operación) */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1 border-t border-white/10">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-border-subtle">
               {[
                 {
                   pilar: 'finanzas' as const,
                   label: 'Finanzas',
                   peso: '35%',
                   score: animSubFinanzas,
-                  bar: 'from-emerald-400 to-cyan-300',
-                  text: 'text-emerald-300',
+                  bar: 'from-emerald-500 to-teal-400',
+                  text: 'text-emerald-700',
                 },
                 {
                   pilar: 'cobranza' as const,
                   label: 'Cobranza',
                   peso: '25%',
                   score: animSubCobranza,
-                  bar: 'from-violet-400 to-fuchsia-400',
-                  text: 'text-fuchsia-300',
+                  bar: 'from-primary to-dental-deep-navy',
+                  text: 'text-primary',
                 },
                 {
                   pilar: 'clinica' as const,
                   label: 'Clínica',
                   peso: '25%',
                   score: animSubClinica,
-                  bar: 'from-sky-400 to-indigo-400',
-                  text: 'text-sky-300',
+                  bar: 'from-sky-500 to-cyan-400',
+                  text: 'text-sky-700',
                 },
                 {
                   pilar: 'operacion' as const,
                   label: 'Operación',
                   peso: '15%',
                   score: animSubOperacion,
-                  bar: 'from-amber-400 to-orange-400',
-                  text: 'text-amber-300',
+                  bar: 'from-amber-500 to-orange-400',
+                  text: 'text-amber-700',
                 },
               ].map((item) => (
                 <button
@@ -747,15 +746,15 @@ export const ClinicExecutiveReportCard: React.FC<ClinicExecutiveReportCardProps>
                     setPilarFilter(item.pilar);
                     setExpandedInteractive(true);
                   }}
-                  className="text-left rounded-xl bg-white/6 hover:bg-white/12 border border-white/10 p-2 transition-all active:scale-95 cursor-pointer"
+                  className="text-left rounded-xl bg-white hover:bg-surface-container border border-border-subtle p-2 transition-all active:scale-95 cursor-pointer"
                 >
                   <div className="flex items-center justify-between text-[10px] font-bold gap-1">
-                    <span className="text-white/90 truncate">
-                      {item.label} <span className="text-white/55 font-normal">({item.peso})</span>
+                    <span className="text-dental-deep-navy truncate">
+                      {item.label} <span className="text-secondary font-normal">({item.peso})</span>
                     </span>
                     <span className={`font-mono font-black tabular-nums shrink-0 ${item.text}`}>{item.score}%</span>
                   </div>
-                  <div className="h-2 w-full rounded-full bg-white/15 overflow-hidden mt-1.5">
+                  <div className="h-2 w-full rounded-full bg-surface-subtle-ice overflow-hidden mt-1.5">
                     <div
                       className={`h-full rounded-full bg-gradient-to-r ${item.bar} transition-[width] duration-700 ease-out`}
                       style={{ width: barsReady ? `${Math.min(100, Math.max(4, item.score))}%` : '0%' }}
@@ -769,21 +768,21 @@ export const ClinicExecutiveReportCard: React.FC<ClinicExecutiveReportCardProps>
 
         {/* Vista previa rápida del Diagnóstico + Botón expandir móvil interactivo */}
         {report && !expandedInteractive && (
-          <div className="rounded-2xl bg-white/10 border border-white/15 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div className="rounded-2xl bg-surface-subtle-ice border border-border-subtle p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
             <div className="min-w-0">
-              <span className="text-[10px] font-black uppercase tracking-wider text-vibrant-cyan block">
+              <span className="text-[10px] font-black uppercase tracking-wider text-primary block">
                 {report.diagnosticoBase.fuente === 'victoria_ai'
                   ? '✨ Dictamen redactado por VictorIA (Edge AI)'
                   : 'Lectura Gerencial Rápida • Toca «VictorIA» para redactar análisis IA'}
               </span>
-              <p className="text-xs text-white/90 mt-0.5 leading-relaxed line-clamp-2">
+              <p className="text-xs text-dental-deep-navy mt-0.5 leading-relaxed line-clamp-2">
                 {report.diagnosticoBase.resumenEjecutivo}
               </p>
             </div>
             <button
               type="button"
               onClick={() => setExpandedInteractive(true)}
-              className="shrink-0 py-2 px-3.5 rounded-xl bg-white text-dental-deep-navy font-extrabold text-xs hover:bg-vibrant-cyan transition-all active:scale-95 cursor-pointer flex items-center justify-center gap-1"
+              className="shrink-0 py-2 px-3.5 rounded-xl bg-dental-deep-navy text-white font-extrabold text-xs hover:bg-primary transition-all active:scale-95 cursor-pointer flex items-center justify-center gap-1"
             >
               <span>Abrir Informe Móvil</span>
               <span className="material-symbols-outlined text-[16px]">arrow_forward</span>

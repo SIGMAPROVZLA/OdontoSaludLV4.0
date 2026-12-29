@@ -8,6 +8,7 @@ import { PulsoDetailModal, PulsoKpiType } from './PulsoDetailModal';
 import { OdontologaPerformanceCard } from './OdontologaPerformanceCard';
 import { PulsoPerformanceMotionDial } from './PulsoPerformanceMotionDial';
 import { PortalReservaAdminCard } from './PortalReservaAdminCard';
+import { VictoriaTelegramCard } from './VictoriaTelegramCard';
 import {
   EVENT_SESION_ACTUALIZADA,
   getActiveSessionUser,
@@ -284,6 +285,9 @@ export const DesktopDashboardView: React.FC<DesktopDashboardViewProps> = ({
         sedeActualId={sedeId}
         tasaBcv={tasaBcv}
       />
+
+      {/* 2B-2. Tarjeta de Comandos Telegram + Barra Resumida Animada */}
+      <VictoriaTelegramCard onNavigateTab={onNavigateTab} />
 
       {/* 2C. Control y Difusión Oficial del Portal de Reserva (QR & WhatsApp) */}
       <PortalReservaAdminCard />

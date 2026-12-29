@@ -62,12 +62,12 @@ export const HigienistasProductivityCard: React.FC<HigienistasProductivityCardPr
 
   return (
     <section className="bg-surface-clean-white rounded-3xl p-4 sm:p-5 border border-border-subtle shadow-soft-elevated flex flex-col gap-4 relative overflow-hidden">
-      <div className="pointer-events-none absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-teal-500 via-primary to-indigo-500" />
+      <div className="pointer-events-none absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-primary via-dental-deep-navy to-primary" />
 
       {/* Encabezado y controles */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
-          <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-teal-600 to-primary text-white flex items-center justify-center shrink-0 shadow-sm">
+          <div className="w-10 h-10 rounded-2xl bg-primary text-surface-clean-white flex items-center justify-center shrink-0 shadow-sm">
             <span className="material-symbols-outlined text-[21px]">diversity_3</span>
           </div>
           <div className="min-w-0">

@@ -781,6 +781,8 @@ export interface InformeCompletoPayload {
   diagnosticoBase: InformeDiagnosticoEjecutivo;
 }
 
+export type VictoriaPersonaTone = 'calido_venezolano' | 'ejecutivo_directo' | 'clinico_formal';
+
 export interface VictoriaRuntimeConfig {
   enabled: boolean;
   webChatEnabled: boolean;
@@ -789,6 +791,9 @@ export interface VictoriaRuntimeConfig {
   whatsappEnabled: boolean;
   maxDailyChatAi: number;
   maxDailyReportAi: number;
+  botName?: string;
+  personaTone?: VictoriaPersonaTone;
+  welcomeMessage?: string;
   customGuidelines?: string;
   updatedAt?: string;
   updatedBy?: string;

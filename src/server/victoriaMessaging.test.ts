@@ -149,4 +149,62 @@ describe('victoriaMessaging (Fase 3: Telegram & WhatsApp)', () => {
     expect(out).toContain('$80.00 USD');
     expect(out).toContain('950.00 Bs/$');
   });
+
+  it('mantiene memoria conversacional en Telegram por sessionId y la reinicia con /nueva', async () => {
+    const store = new Map<string, string>();
+    const kv = {
+      get: async (k: string) => store.get(k) ?? null,
+      put: async (k: string, v: string) => {
+        store.set(k, v);
+      },
+      delete: async (k: string) => {
+        store.delete(k);
+      },
+    } as unknown as KVNamespace;
+
+    const clinicContext = {
+      sedeNombre: 'OdontoSalud La Victoria',
+      sedeDireccion: 'C.C. Marquez del Toro',
+      sedeTelefono: '+58 412-8365687',
+      tasaBcv: 950,
+      odontologosNombres: ['Dra. María'],
+      tratamientosDestacados: [{ nombre: 'Endodoncia Molar', costoUsd: 160 }],
+    };
+
+    await handleTelegramCommand({
+      env: { CACHE: kv },
+      text: 'cuanto sale una endodoncia en La Victoria?',
+      hoyVeIso: '2026-12-29',
+      sessionId: 'tg_999',
+      loadReport: async () => ({} as any),
+      clinicContext,
+    });
+
+    let capturedReply: any = null;
+    const out2 = await handleTelegramCommand({
+      env: { CACHE: kv },
+      text: 'y como se puede pagar?',
+      hoyVeIso: '2026-12-29',
+      sessionId: 'tg_999',
+      loadReport: async () => ({} as any),
+      clinicContext,
+      onChatReply: (r) => {
+        capturedReply = r;
+      },
+    });
+    expect(capturedReply?.usedContext).toBe(true);
+    expect(out2).toContain('La Victoria');
+    expect(out2).toContain('Endodoncia');
+
+    const resetMsg = await handleTelegramCommand({
+      env: { CACHE: kv },
+      text: '/nueva',
+      hoyVeIso: '2026-12-29',
+      sessionId: 'tg_999',
+      loadReport: async () => ({} as any),
+      clinicContext,
+    });
+    expect(resetMsg).toContain('Memoria reiniciada');
+    expect(store.has('victoria_mem:telegram:tg_999')).toBe(false);
+  });
 });

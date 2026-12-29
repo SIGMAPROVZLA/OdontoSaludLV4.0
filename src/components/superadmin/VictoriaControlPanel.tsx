@@ -4,6 +4,7 @@ import { ToothLoadingOverlay, type ToothOverlayStatus } from '../booking/ToothLo
 import type {
   VictoriaAdminStatusPayload,
   VictoriaChatAuditReport,
+  VictoriaPersonaTone,
   VictoriaRuntimeConfig,
 } from '../../types/clinical';
 
@@ -18,6 +19,9 @@ export const VictoriaControlPanel: React.FC<VictoriaControlPanelProps> = ({ onAu
 
   const [chatCapInput, setChatCapInput] = useState<number>(250);
   const [reportCapInput, setReportCapInput] = useState<number>(40);
+  const [botNameInput, setBotNameInput] = useState<string>('VictorIA');
+  const [personaToneInput, setPersonaToneInput] = useState<VictoriaPersonaTone>('calido_venezolano');
+  const [welcomeMsgInput, setWelcomeMsgInput] = useState<string>('');
   const [guidelinesInput, setGuidelinesInput] = useState<string>('');
   const [auditReport, setAuditReport] = useState<VictoriaChatAuditReport | null>(null);
   const [isAuditing, setIsAuditing] = useState(false);
@@ -54,6 +58,9 @@ export const VictoriaControlPanel: React.FC<VictoriaControlPanelProps> = ({ onAu
       setStatus(res.data);
       setChatCapInput(res.data.config.maxDailyChatAi);
       setReportCapInput(res.data.config.maxDailyReportAi);
+      setBotNameInput(res.data.config.botName || 'VictorIA');
+      setPersonaToneInput(res.data.config.personaTone || 'calido_venezolano');
+      setWelcomeMsgInput(res.data.config.welcomeMessage || '');
       setGuidelinesInput(res.data.config.customGuidelines || '');
     } else {
       setError(res.error || 'No se pudo cargar el tablero de control de VictorIA.');
@@ -152,15 +159,15 @@ export const VictoriaControlPanel: React.FC<VictoriaControlPanelProps> = ({ onAu
   return (
     <section className="flex flex-col gap-4 animate-in fade-in duration-200">
       {/* Cabecera Hero + Interruptor Maestro ON/OFF */}
-      <div className="rounded-3xl bg-gradient-to-br from-dental-deep-navy via-[#24163b] to-primary text-white p-5 shadow-xl border border-white/15 relative overflow-hidden">
-        <div className="pointer-events-none absolute -top-16 -right-16 w-48 h-48 rounded-full bg-fuchsia-400/20 blur-3xl" />
+      <div className="rounded-3xl bg-gradient-to-br from-dental-deep-navy to-primary text-white p-5 shadow-xl border border-white/15 relative overflow-hidden">
+        <div className="pointer-events-none absolute -top-16 -right-16 w-48 h-48 rounded-full bg-white/15 blur-3xl" />
 
         <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="flex items-center gap-3.5 min-w-0">
             <div
               className={`w-13 h-13 rounded-2xl flex items-center justify-center shrink-0 border shadow-md ${
                 cfg?.enabled
-                  ? 'bg-fuchsia-500/30 border-fuchsia-300/40 text-fuchsia-100'
+                  ? 'bg-white/20 border-white/35 text-vibrant-cyan'
                   : 'bg-rose-500/25 border-rose-300/40 text-rose-100'
               }`}
             >
@@ -498,7 +505,7 @@ export const VictoriaControlPanel: React.FC<VictoriaControlPanelProps> = ({ onAu
                 </div>
                 <div className="h-2.5 rounded-full bg-surface-subtle-ice overflow-hidden border border-border-subtle">
                   <div
-                    className="h-full rounded-full bg-gradient-to-r from-primary to-fuchsia-500 transition-all duration-500"
+                    className="h-full rounded-full bg-gradient-to-r from-dental-deep-navy to-primary transition-all duration-500"
                     style={{ width: `${Math.max(2, chatPct)}%` }}
                   />
                 </div>
@@ -581,6 +588,97 @@ export const VictoriaControlPanel: React.FC<VictoriaControlPanelProps> = ({ onAu
             >
               <span className="material-symbols-outlined text-[17px]">save</span>
               <span>Guardar Topes de Cuota</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Personalización de VictorIA (Nombre, Tono y Bienvenida) */}
+      {cfg && (
+        <div className="bg-surface-clean-white rounded-3xl p-5 border border-border-subtle shadow-soft-elevated flex flex-col gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle pb-2.5">
+            <div>
+              <h3 className="font-display font-extrabold text-sm text-dental-deep-navy">
+                Personalización de {cfg.botName || 'VictorIA'} (Identidad, Tono &amp; Saludo)
+              </h3>
+              <p className="text-[11px] text-secondary">
+                Configura cómo se presenta y conversa en Web, Telegram y WhatsApp
+              </p>
+            </div>
+            <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-primary/10 text-primary border border-primary/20">
+              Activo en todos los canales
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
+            <label className="md:col-span-4 flex flex-col gap-1 text-[11px] font-bold text-dental-deep-navy">
+              <span>Nombre del Asistente</span>
+              <input
+                type="text"
+                maxLength={32}
+                value={botNameInput}
+                onChange={(e) => setBotNameInput(e.target.value)}
+                placeholder="VictorIA"
+                className="h-10 px-3 rounded-xl bg-surface-subtle-ice border border-border-subtle text-xs font-bold text-dental-deep-navy focus:outline-none focus:ring-2 focus:ring-primary"
+              />
+            </label>
+
+            <div className="md:col-span-8 flex flex-col gap-1 text-[11px] font-bold text-dental-deep-navy">
+              <span>Personalidad / Tono de Respuesta</span>
+              <div className="grid grid-cols-3 gap-1.5">
+                {[
+                  { id: 'calido_venezolano' as const, label: 'Cálido Venezolano' },
+                  { id: 'ejecutivo_directo' as const, label: 'Ejecutivo Directo' },
+                  { id: 'clinico_formal' as const, label: 'Clínico Formal' },
+                ].map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setPersonaToneInput(opt.id)}
+                    className={`h-10 px-2 rounded-xl text-[11px] font-bold border transition-all cursor-pointer active:scale-95 ${
+                      personaToneInput === opt.id
+                        ? 'bg-dental-deep-navy text-white border-dental-deep-navy shadow-xs'
+                        : 'bg-surface-subtle-ice text-secondary border-border-subtle hover:text-dental-deep-navy'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <label className="flex flex-col gap-1 text-[11px] font-bold text-dental-deep-navy">
+            <div className="flex items-center justify-between">
+              <span>Mensaje de Bienvenida (Chat Web)</span>
+              <span className="font-mono text-[10px] text-secondary">{welcomeMsgInput.length}/240</span>
+            </div>
+            <textarea
+              rows={2}
+              maxLength={240}
+              value={welcomeMsgInput}
+              onChange={(e) => setWelcomeMsgInput(e.target.value)}
+              className="w-full p-2.5 rounded-xl bg-surface-subtle-ice border border-border-subtle text-xs text-dental-deep-navy focus:outline-none focus:ring-2 focus:ring-primary resize-none"
+            />
+          </label>
+
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={() =>
+                applyConfigPatch(
+                  {
+                    botName: botNameInput,
+                    personaTone: personaToneInput,
+                    welcomeMessage: welcomeMsgInput,
+                  },
+                  'Guardando personalización de VictorIA...'
+                )
+              }
+              className="h-9 px-4 rounded-xl bg-primary hover:bg-dental-deep-navy text-white font-bold text-xs shadow-xs active:scale-95 transition-all flex items-center gap-1.5 cursor-pointer"
+            >
+              <span className="material-symbols-outlined text-[16px]">auto_fix_high</span>
+              <span>Guardar Personalización</span>
             </button>
           </div>
         </div>
@@ -835,7 +933,7 @@ export const VictoriaControlPanel: React.FC<VictoriaControlPanelProps> = ({ onAu
                 type="button"
                 disabled={isAuditing}
                 onClick={() => handleAuditChats(Boolean(auditReport))}
-                className="h-9 px-3.5 rounded-xl bg-gradient-to-r from-primary to-fuchsia-600 text-white font-bold text-xs shadow-sm active:scale-95 transition-transform flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                className="h-9 px-3.5 rounded-xl bg-primary hover:bg-dental-deep-navy text-white font-bold text-xs shadow-sm active:scale-95 transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
               >
                 <span className={`material-symbols-outlined text-[16px] ${isAuditing ? 'animate-spin' : ''}`}>
                   {isAuditing ? 'progress_activity' : 'auto_awesome'}
@@ -856,7 +954,7 @@ export const VictoriaControlPanel: React.FC<VictoriaControlPanelProps> = ({ onAu
                   <span className="font-extrabold text-dental-deep-navy">
                     Muestra: {auditReport.muestraAnalizada} chats (7d)
                   </span>
-                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-fuchsia-50 text-fuchsia-700 border border-fuchsia-200">
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-primary/10 text-primary border border-primary/20">
                     {auditReport.modelo} {auditReport.cached ? '• Caché' : ''}
                   </span>
                 </div>
