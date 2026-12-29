@@ -10,7 +10,7 @@ import { computeSha256Hex, generateForensicSeal } from '../src/utils/forensicHas
 import { validateNuevoPacienteForm } from '../src/utils/bookingValidation';
 import { resolveGoogleMapsEmbedUrl } from '../src/utils/publicPortalUrl';
 import { buildPdfFromJpeg } from '../src/utils/pdfFromJpeg';
-import app, { type Bindings } from '../src/server/index';
+import { app, type Bindings } from '../src/server/index';
 
 describe('dateNormalization', () => {
   it('convierte DD/MM/YYYY y YYYY/M/D a formato ISO YYYY-MM-DD', () => {

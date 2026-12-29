@@ -1445,6 +1445,20 @@ export const LandingView: React.FC = () => {
           </div>
         </div>
       </footer>
+
+      {/* Botón Flotante de VictorIA Chat en Landing */}
+      <button
+        type="button"
+        onClick={() => window.dispatchEvent(new CustomEvent('open-victoria-assistant'))}
+        aria-label="Abrir asistente virtual VictorIA"
+        className="fixed bottom-5 right-5 z-40 inline-flex items-center gap-2.5 pl-3 pr-4 h-12 rounded-full bg-[#0F172A]/90 backdrop-blur-md text-white border border-white/20 shadow-xl hover:scale-105 active:scale-95 transition-transform cursor-pointer"
+      >
+        <span className="relative flex items-center justify-center w-7 h-7 rounded-full bg-gradient-to-br from-fuchsia-500 to-teal-400 text-white shrink-0">
+          <span className="material-symbols-outlined text-[18px]">smart_toy</span>
+          <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-400 border-2 border-[#0F172A] animate-pulse" />
+        </span>
+        <span className="text-xs font-extrabold tracking-tight">Pregúntale a VictorIA</span>
+      </button>
     </div>
   );
 };

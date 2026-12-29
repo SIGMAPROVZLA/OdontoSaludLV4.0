@@ -819,6 +819,11 @@ export interface VictoriaAdminStatusPayload {
     tasaAutoservicioPct: number;
     tasaEscalamientoPct: number;
     resolucionNivel0Pct: number;
+    continuidadMemoriaPct?: number;
+    tasaRepeticionFallbackPct?: number;
+    turnosPromedioSesion?: number;
+    satisfaccionPositivaPct?: number;
+    totalFeedback?: number;
     porCanal: { web: number; telegram: number; whatsapp: number };
     topIntenciones: Array<{ intencion: string; total: number }>;
     ultimasInteracciones: Array<{
@@ -829,9 +834,47 @@ export interface VictoriaAdminStatusPayload {
       nivel: string;
       modelo: string;
       requiereHumano: boolean;
+      usedContext?: boolean;
+      isRepeatFallback?: boolean;
+      turnIndex?: number;
+      feedback?: number;
       createdAt: string;
     }>;
   };
+}
+
+export type HigienistaProductividadPeriodo = 'hoy' | 'semana' | 'mes' | 'todo';
+
+export interface HigienistaProductividadItem {
+  id: string;
+  nombres: string;
+  cargo: string;
+  sedeId: string;
+  estado: string;
+  cobrosCount: number;
+  presupuestosCount: number;
+  cobradoUsd: number;
+  cobradoBs: number;
+  presupuestadoUsd: number;
+  participacionPct: number;
+  ultimaActividad: string | null;
+}
+
+export interface HigienistasProductividadPayload {
+  periodo: HigienistaProductividadPeriodo;
+  sede: InformeSedeFiltro;
+  desde: string | null;
+  hasta: string;
+  resumen: {
+    totalHigienistas: number;
+    totalCobrosAsignados: number;
+    totalCobradoUsd: number;
+    totalCobradoBs: number;
+    sinAsignarCobros: number;
+    sinAsignarUsd: number;
+    coberturaEtiquetadoPct: number;
+  };
+  items: HigienistaProductividadItem[];
 }
 
 

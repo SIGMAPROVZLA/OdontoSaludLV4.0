@@ -271,6 +271,55 @@ export const VictoriaControlPanel: React.FC<VictoriaControlPanelProps> = ({ onAu
             </div>
           </div>
         )}
+
+        {/* Métricas de Memoria y Calidad Conversacional */}
+        {ef && (
+          <div className="relative z-10 grid grid-cols-1 sm:grid-cols-3 gap-2.5 mt-2.5">
+            <div className="p-2.5 rounded-2xl bg-teal-500/15 border border-teal-300/30 flex items-center justify-between gap-2">
+              <div>
+                <span className="text-[10px] uppercase font-bold text-teal-100 block">
+                  Continuidad / Memoria
+                </span>
+                <span className="text-[10px] text-white/80">Turnos usando contexto previo</span>
+              </div>
+              <span className="font-display font-black text-xl text-teal-200 tabular-nums shrink-0">
+                {(ef.continuidadMemoriaPct ?? 0).toFixed(1)}%
+              </span>
+            </div>
+
+            <div className="p-2.5 rounded-2xl bg-amber-500/15 border border-amber-300/30 flex items-center justify-between gap-2">
+              <div>
+                <span className="text-[10px] uppercase font-bold text-amber-100 block">
+                  Repetición / Fallback
+                </span>
+                <span className="text-[10px] text-white/80">Meta operativa: &lt; 10%</span>
+              </div>
+              <span
+                className={`font-display font-black text-xl tabular-nums shrink-0 ${
+                  (ef.tasaRepeticionFallbackPct ?? 0) <= 10 ? 'text-emerald-300' : 'text-rose-300'
+                }`}
+              >
+                {(ef.tasaRepeticionFallbackPct ?? 0).toFixed(1)}%
+              </span>
+            </div>
+
+            <div className="p-2.5 rounded-2xl bg-indigo-500/20 border border-indigo-300/30 flex items-center justify-between gap-2">
+              <div>
+                <span className="text-[10px] uppercase font-bold text-indigo-100 block">
+                  Profundidad &amp; Satisfacción
+                </span>
+                <span className="text-[10px] text-white/80">
+                  {ef.totalFeedback && ef.totalFeedback > 0
+                    ? `${(ef.satisfaccionPositivaPct ?? 0).toFixed(0)}% 👍 (${ef.totalFeedback} votos)`
+                    : 'Sin votos 👍/👎 aún'}
+                </span>
+              </div>
+              <span className="font-display font-black text-xl text-indigo-200 tabular-nums shrink-0">
+                {(ef.turnosPromedioSesion ?? 0).toFixed(1)}t
+              </span>
+            </div>
+          </div>
+        )}
       </div>
 
       {error && (
@@ -547,6 +596,10 @@ export const VictoriaControlPanel: React.FC<VictoriaControlPanelProps> = ({ onAu
                     </div>
                     <span className="text-[10px] text-secondary block truncate mt-0.5">
                       {row.nivel} • {row.modelo}
+                      {row.turnIndex && row.turnIndex > 1 ? ` • T${row.turnIndex}` : ''}
+                      {row.usedContext ? ' • Memoria' : ''}
+                      {row.isRepeatFallback ? ' • Repetida' : ''}
+                      {row.feedback === 1 ? ' • 👍' : row.feedback === -1 ? ' • 👎' : ''}
                     </span>
                   </div>
                   <span className="text-[10px] font-mono text-secondary shrink-0">

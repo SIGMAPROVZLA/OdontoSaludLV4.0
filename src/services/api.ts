@@ -15,6 +15,8 @@ import {
   TasaCambioInfo,
   OdontologoItem,
   HigienistaItem,
+  HigienistasProductividadPayload,
+  HigienistaProductividadPeriodo,
   TratamientoItem,
   PacienteItem,
   CondicionMedicaItem,
@@ -1761,13 +1763,18 @@ export class ApiClient {
   static async enviarMensajeVictoria(params: {
     message: string;
     sedeId: SedeId;
+    sessionId?: string;
     history?: Array<{ sender: 'user' | 'ai'; text: string }>;
   }): Promise<{
     success: boolean;
+    traceId?: string;
+    sessionId?: string;
     reply?: string;
     level?: string;
     modelUsed?: string;
     requiresHuman?: boolean;
+    usedContext?: boolean;
+    turnIndex?: number;
     quickActions?: string[];
     error?: string;
   }> {
@@ -1784,6 +1791,22 @@ export class ApiClient {
       return data;
     } catch (err: any) {
       return { success: false, error: err?.message || 'Error de conexión con VictorIA.' };
+    }
+  }
+
+  static async enviarFeedbackVictoria(params: {
+    traceId: string;
+    feedback: 1 | -1;
+  }): Promise<{ ok: boolean }> {
+    try {
+      const res = await fetch(`${API_BASE_URL}/public/victoria/feedback`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(params),
+      });
+      return { ok: res.ok };
+    } catch {
+      return { ok: false };
     }
   }
 
@@ -1843,6 +1866,26 @@ export class ApiClient {
       return data;
     } catch (err: any) {
       return { ok: false, error: err?.message || 'Error de conexión al probar VictorIA.' };
+    }
+  }
+
+  static async getHigienistasProductividad(params: {
+    periodo: HigienistaProductividadPeriodo;
+    sede: InformeSedeFiltro;
+  }): Promise<{ data: HigienistasProductividadPayload | null; error?: string }> {
+    try {
+      const qs = new URLSearchParams({ periodo: params.periodo, sede: params.sede });
+      const res = await fetch(`${API_BASE_URL}/analytics/higienistas-productividad?${qs.toString()}`, {
+        method: 'GET',
+        headers: this.getHeaders(),
+      });
+      const data = (await res.json().catch(() => ({}))) as any;
+      if (!res.ok || !data?.ok) {
+        return { data: null, error: data?.error || 'No se pudieron consultar métricas de higienistas.' };
+      }
+      return { data: data as HigienistasProductividadPayload };
+    } catch (err: any) {
+      return { data: null, error: err?.message || 'Error de red consultando métricas de higienistas.' };
     }
   }
 }

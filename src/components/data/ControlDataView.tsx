@@ -8,6 +8,7 @@ import { compressImage } from '../../utils/imageCompression';
 import { SquarePhotoAdjusterModal } from '../common/SquarePhotoAdjusterModal';
 import { ToothLoadingOverlay, type ToothOverlayState } from '../booking/ToothLoadingOverlay';
 import { ClinicExecutiveReportCard } from './ClinicExecutiveReportCard';
+import { HigienistasProductivityCard } from './HigienistasProductivityCard';
 import { emitSessionUpdated, getActiveSessionUser } from '../../utils/userSession';
 import {
   DIAS_SEMANA_CLINICOS,
@@ -2318,6 +2319,8 @@ export const ControlDataView: React.FC = () => {
         laboratoriosPendientesCount={laboratorios.filter((l) => l.estado !== 'instalado_al_paciente').length}
         onNotify={showToast}
       />
+
+      <HigienistasProductivityCard onNotify={showToast} />
 
       {/* =====================================================================
           PANEL EJECUTIVO COMBINADO EN 3 COLUMNAS • KPIS VISUALES Y ACCIONABLES

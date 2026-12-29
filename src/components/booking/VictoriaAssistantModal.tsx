@@ -8,6 +8,27 @@ interface VictoriaMessage {
   text: string;
   timestamp: string;
   badge?: string;
+  traceId?: string;
+  usedContext?: boolean;
+  feedback?: 1 | -1 | 0;
+}
+
+const SESSION_STORAGE_KEY = 'victoria_web_session_id';
+
+function createSessionId(): string {
+  return `web_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function getOrCreateSessionId(): string {
+  try {
+    const existing = sessionStorage.getItem(SESSION_STORAGE_KEY);
+    if (existing) return existing;
+    const created = createSessionId();
+    sessionStorage.setItem(SESSION_STORAGE_KEY, created);
+    return created;
+  } catch {
+    return createSessionId();
+  }
 }
 
 export const VictoriaAssistantModal: React.FC = () => {
@@ -15,13 +36,14 @@ export const VictoriaAssistantModal: React.FC = () => {
   const [isOpen, setIsOpen] = useState(false);
   const [inputText, setInputText] = useState('');
   const [isTyping, setIsTyping] = useState(false);
+  const [sessionId, setSessionId] = useState<string>(() => getOrCreateSessionId());
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
   const [quickQuestions, setQuickQuestions] = useState<string[]>([
     '¿Qué incluye la evaluación?',
-    '¿Qué hacer en caso de dolor agudo?',
-    '¿Cuáles son los métodos de pago?',
-    'Ubicación exacta de la sede',
+    'Precios referenciales',
+    '¿Cómo reservo una cita?',
+    'Ubicación de la sede',
   ]);
 
   useEffect(() => {
@@ -34,9 +56,9 @@ export const VictoriaAssistantModal: React.FC = () => {
     {
       id: '1',
       sender: 'ai',
-      text: `¡Hola! Soy VictorIA, tu asistente clínica de OdontoSalud para ${sedeActiva.nombre}. Puedo orientarte sobre dolor agudo, tarifas a tasa BCV del día, métodos de pago o cómo reservar tu cita.`,
+      text: `¡Hola! Soy VictorIA, asistente de OdontoSalud (La Victoria y Colonia Tovar). Con mucho gusto te ayudo con tratamientos, precios, ubicación o para cuadrar tu cita. ¿En qué te puedo ayudar hoy?`,
       timestamp: 'Ahora',
-      badge: 'VictorIA Edge',
+      badge: 'VictorIA',
     },
   ]);
 
@@ -45,6 +67,29 @@ export const VictoriaAssistantModal: React.FC = () => {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
   }, [messages, isTyping, isOpen]);
+
+  const handleResetChat = () => {
+    const nextId = createSessionId();
+    setSessionId(nextId);
+    try {
+      sessionStorage.setItem(SESSION_STORAGE_KEY, nextId);
+    } catch {}
+    setMessages([
+      {
+        id: String(Date.now()),
+        sender: 'ai',
+        text: `¡Listo! Empecemos una nueva conversación en OdontoSalud (La Victoria y Colonia Tovar). ¿En qué te puedo ayudar hoy?`,
+        timestamp: 'Ahora',
+        badge: 'Nueva sesión',
+      },
+    ]);
+  };
+
+  const handleFeedback = async (msg: VictoriaMessage, feedback: 1 | -1) => {
+    if (!msg.traceId || msg.feedback === feedback) return;
+    setMessages((prev) => prev.map((m) => (m.id === msg.id ? { ...m, feedback } : m)));
+    await ApiClient.enviarFeedbackVictoria({ traceId: msg.traceId, feedback });
+  };
 
   const handleSend = async (textToSend?: string) => {
     const text = (textToSend ?? inputText).trim();
@@ -58,7 +103,8 @@ export const VictoriaAssistantModal: React.FC = () => {
       timestamp: nowTime,
     };
 
-    const nextHistory = [...messages, userMsg].slice(-6).map((m) => ({
+    // Enviar historial previo real (sin incluir aún el mensaje actual para evitar duplicados)
+    const priorHistory = messages.slice(-8).map((m) => ({
       sender: m.sender,
       text: m.text,
     }));
@@ -71,7 +117,8 @@ export const VictoriaAssistantModal: React.FC = () => {
       const res = await ApiClient.enviarMensajeVictoria({
         message: text,
         sedeId: sedeActiva.id,
-        history: nextHistory,
+        sessionId,
+        history: priorHistory,
       });
 
       const badgeLabel =
@@ -97,6 +144,9 @@ export const VictoriaAssistantModal: React.FC = () => {
           text: replyText,
           timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
           badge: badgeLabel,
+          traceId: res.traceId,
+          usedContext: Boolean(res.usedContext),
+          feedback: 0,
         },
       ]);
 
@@ -131,18 +181,29 @@ export const VictoriaAssistantModal: React.FC = () => {
                   </h4>
                   <p className="text-[11px] text-status-success flex items-center gap-1 font-semibold">
                     <span className="w-1.5 h-1.5 rounded-full bg-status-success animate-pulse" />
-                    Conectada a D1 • {sedeActiva.nombre}
+                    La Victoria &amp; Colonia Tovar
                   </p>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => setIsOpen(false)}
-                className="w-8 h-8 rounded-full bg-surface-container flex items-center justify-center text-secondary hover:text-dental-deep-navy transition-colors cursor-pointer"
-                aria-label="Cerrar VictorIA"
-              >
-                <span className="material-symbols-outlined text-[18px]">close</span>
-              </button>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={handleResetChat}
+                  className="h-8 px-2.5 rounded-full bg-surface-container flex items-center gap-1 text-[10px] font-bold text-secondary hover:text-dental-deep-navy transition-colors cursor-pointer"
+                  title="Iniciar nueva conversación"
+                >
+                  <span className="material-symbols-outlined text-[15px]">restart_alt</span>
+                  <span className="hidden sm:inline">Nueva charla</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsOpen(false)}
+                  className="w-8 h-8 rounded-full bg-surface-container flex items-center justify-center text-secondary hover:text-dental-deep-navy transition-colors cursor-pointer"
+                  aria-label="Cerrar VictorIA"
+                >
+                  <span className="material-symbols-outlined text-[18px]">close</span>
+                </button>
+              </div>
             </div>
 
             {/* Historial de Mensajes */}
@@ -161,12 +222,41 @@ export const VictoriaAssistantModal: React.FC = () => {
                   >
                     {m.text}
                   </div>
-                  <div className="flex items-center gap-1.5 mt-0.5 px-1">
+                  <div className="flex items-center gap-1.5 mt-0.5 px-1 flex-wrap">
                     <span className="text-[10px] text-secondary">{m.timestamp}</span>
                     {m.badge && (
                       <span className="text-[9px] font-bold px-1.5 py-0.2 rounded-full bg-fuchsia-50 text-fuchsia-700 border border-fuchsia-200">
                         {m.badge}
                       </span>
+                    )}
+                    {m.usedContext && (
+                      <span className="text-[9px] font-bold px-1.5 py-0.2 rounded-full bg-teal-50 text-teal-700 border border-teal-200">
+                        Con contexto
+                      </span>
+                    )}
+                    {m.sender === 'ai' && m.traceId && (
+                      <div className="inline-flex items-center gap-0.5 ml-1">
+                        <button
+                          type="button"
+                          onClick={() => handleFeedback(m, 1)}
+                          className={`text-[11px] px-1 rounded transition-opacity cursor-pointer ${
+                            m.feedback === 1 ? 'opacity-100 scale-110' : 'opacity-50 hover:opacity-100'
+                          }`}
+                          aria-label="Respuesta útil"
+                        >
+                          👍
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleFeedback(m, -1)}
+                          className={`text-[11px] px-1 rounded transition-opacity cursor-pointer ${
+                            m.feedback === -1 ? 'opacity-100 scale-110' : 'opacity-50 hover:opacity-100'
+                          }`}
+                          aria-label="Respuesta mejorable"
+                        >
+                          👎
+                        </button>
+                      </div>
                     )}
                   </div>
                 </div>
@@ -181,8 +271,19 @@ export const VictoriaAssistantModal: React.FC = () => {
               )}
             </div>
 
-            {/* Chips de Preguntas Frecuentes */}
-            <div className="flex gap-1.5 overflow-x-auto pb-1 no-scrollbar shrink-0">
+            {/* Chips de Preguntas Frecuentes + Acceso directo a Agendar */}
+            <div className="flex gap-1.5 overflow-x-auto pb-1 no-scrollbar shrink-0 items-center">
+              <button
+                type="button"
+                onClick={() => {
+                  setIsOpen(false);
+                  window.location.hash = 'reserva';
+                }}
+                className="shrink-0 text-left text-[11px] bg-emerald-600 hover:bg-emerald-700 text-white px-2.5 py-1.5 rounded-lg font-bold transition-all active:scale-95 cursor-pointer flex items-center gap-1 shadow-xs"
+              >
+                <span className="material-symbols-outlined text-[14px]">calendar_month</span>
+                <span>Agendar cita</span>
+              </button>
               {quickQuestions.map((q, idx) => (
                 <button
                   key={idx}

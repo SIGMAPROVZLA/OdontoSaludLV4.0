@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import app, {
+import {
+  app,
   enmascararNombrePaciente,
   enmascararTelefonoPaciente,
   signAuthJwt,

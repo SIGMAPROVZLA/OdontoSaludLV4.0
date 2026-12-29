@@ -28,6 +28,10 @@ import {
   timingSafeStringEqual,
   verifyMetaWebhookSignature,
 } from './victoriaMessaging';
+import {
+  getBackupCursorStatus,
+  runProgressiveD1BackupToR2,
+} from './scheduledBackup';
 import type { InformeSedeFiltro, SedeId } from '../types/clinical';
 
 export type RolUsuarioSistema =
@@ -71,6 +75,7 @@ export type Bindings = {
   WHATSAPP_PHONE_NUMBER_ID?: string;
   WHATSAPP_VERIFY_TOKEN?: string;
   WHATSAPP_APP_SECRET?: string;
+  BACKUP_ENCRYPTION_KEY?: string;
 };
 
 type Variables = {
@@ -7214,21 +7219,34 @@ app.post('/api/public/victoria/chat', async (c) => {
   if (!message) {
     return c.json({ success: false, error: 'Escribe un mensaje para VictorIA.' }, 400);
   }
+  if (message.length > 500) {
+    return c.json({ success: false, error: 'Tu mensaje es muy largo (máximo 500 caracteres).' }, 400);
+  }
 
   const sedeId: SedeId = body.sedeId === 'tovar' ? 'tovar' : 'victoria';
-  await ensureControlDataTables(db);
+  const sessionIdRaw = String(body.sessionId || '').trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+  const sessionId = sessionIdRaw || `web_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 
-  const [tasaInfo, sedeRow, docsRes, tratsRes]: any = await Promise.all([
-    getOrFetchBcvRate(db, cache, false),
-    db.prepare(`SELECT nombre, direccion, telefono FROM sedes WHERE id = ?`).bind(sedeId).first(),
-    db
-      .prepare(`SELECT nombres FROM staff_odontologos WHERE estado = 'activo' AND (sede_id = ? OR sede_id = 'ambas') LIMIT 6`)
-      .bind(sedeId)
-      .all(),
-    db
-      .prepare(`SELECT nombre, costo_usd FROM catalogo_tratamientos WHERE activo = 1 ORDER BY costo_usd ASC LIMIT 6`)
-      .all(),
-  ]);
+  // Rate limit adicional por sesión (15 mensajes cada 5 min) para frenar abuso con rotación de IP
+  if (cache && sessionIdRaw) {
+    try {
+      const sKey = `rl:victoria_sess:${sessionIdRaw}`;
+      const sCur = parseInt((await cache.get(sKey)) || '0', 10) || 0;
+      if (sCur >= 15) {
+        return c.json(
+          {
+            success: false,
+            error: 'Has enviado muchos mensajes en esta sesión. Espera unos minutos o escríbenos por WhatsApp.',
+          },
+          429
+        );
+      }
+      await cache.put(sKey, String(sCur + 1), { expirationTtl: 300 });
+    } catch {}
+  }
+
+  const clinicContext = await loadVictoriaClinicContextFromD1(c.env, sedeId);
+  const traceId = `VIC-${Date.now()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
 
   const hoyVe = getFechaHoyVenezuelaIso();
   const reply = await handleVictoriaPatientChat({
@@ -7237,20 +7255,12 @@ app.post('/api/public/victoria/chat', async (c) => {
     history: Array.isArray(body.history) ? body.history : [],
     hoyVeIso: hoyVe,
     maxDailyChat: vCfg.maxDailyChatAi,
-    context: {
-      sedeNombre: sedeRow?.nombre || (sedeId === 'tovar' ? 'OdontoSalud Colonia Tovar' : 'OdontoSalud La Victoria'),
-      sedeDireccion: sedeRow?.direccion || 'Centro Profesional, Aragua',
-      sedeTelefono: sedeRow?.telefono || '+58 412-9876543',
-      tasaBcv: Number(tasaInfo?.tasa || 0) || 1,
-      odontologosNombres: ((docsRes?.results || []) as any[]).map((d) => String(d.nombres || '')).filter(Boolean),
-      tratamientosDestacados: ((tratsRes?.results || []) as any[]).map((t) => ({
-        nombre: String(t.nombre || ''),
-        costoUsd: Number(t.costo_usd || 0),
-      })),
-    },
+    sessionId,
+    canal: 'web',
+    context: clinicContext,
   });
 
-  // Registro resumido no-PHI para métricas de atención VictorIA
+  // Registro resumido no-PHI para métricas de atención y memoria VictorIA
   try {
     await db
       .prepare(
@@ -7266,50 +7276,135 @@ app.post('/api/public/victoria/chat', async (c) => {
         )`
       )
       .run();
+    try { await db.prepare(`ALTER TABLE victoria_conversaciones ADD COLUMN session_id TEXT`).run(); } catch {}
+    try { await db.prepare(`ALTER TABLE victoria_conversaciones ADD COLUMN turn_index INTEGER DEFAULT 1`).run(); } catch {}
+    try { await db.prepare(`ALTER TABLE victoria_conversaciones ADD COLUMN used_context INTEGER DEFAULT 0`).run(); } catch {}
+    try { await db.prepare(`ALTER TABLE victoria_conversaciones ADD COLUMN is_repeat_fallback INTEGER DEFAULT 0`).run(); } catch {}
+    try { await db.prepare(`ALTER TABLE victoria_conversaciones ADD COLUMN feedback INTEGER DEFAULT 0`).run(); } catch {}
+
     await db
       .prepare(
-        `INSERT INTO victoria_conversaciones (id, canal, sede_id, intencion, nivel_resolucion, modelo_usado, requiere_humano)
-         VALUES (?, 'web', ?, ?, ?, ?, ?)`
+        `INSERT INTO victoria_conversaciones (
+          id, canal, sede_id, intencion, nivel_resolucion, modelo_usado, requiere_humano,
+          session_id, turn_index, used_context, is_repeat_fallback, feedback
+        ) VALUES (?, 'web', ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`
       )
       .bind(
-        `VIC-${Date.now()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`,
+        traceId,
         sedeId,
         reply.intent,
         reply.level,
         reply.modelUsed,
-        reply.requiresHuman ? 1 : 0
+        reply.requiresHuman ? 1 : 0,
+        sessionId,
+        reply.turnIndex || 1,
+        reply.usedContext ? 1 : 0,
+        reply.isRepeatFallback ? 1 : 0
       )
       .run();
   } catch {}
 
-  return c.json({ success: true, ...reply });
+  return c.json({ success: true, traceId, ...reply });
+});
+
+// Feedback rápido 👍 / 👎 sobre una respuesta de VictorIA (sin PII, 1 voto por traza, rate-limited)
+app.post('/api/public/victoria/feedback', async (c) => {
+  const ip = c.req.header('cf-connecting-ip') || c.req.header('x-forwarded-for') || 'local';
+  if (c.env.CACHE) {
+    try {
+      const rlKey = `rl:victoria_fb:${ip}`;
+      const cur = parseInt((await c.env.CACHE.get(rlKey)) || '0', 10) || 0;
+      if (cur >= 20) {
+        return c.json({ ok: false, error: 'Demasiados votos en pocos minutos.' }, 429);
+      }
+      await c.env.CACHE.put(rlKey, String(cur + 1), { expirationTtl: 300 });
+    } catch {}
+  }
+
+  const body = (await c.req.json().catch(() => ({}))) as Record<string, any>;
+  const traceId = String(body.traceId || '').trim();
+  const feedback = body.feedback === 1 || body.feedback === -1 ? body.feedback : 0;
+  if (!/^VIC-\d{10,16}-[A-Z0-9]{4,8}$/.test(traceId) || feedback === 0) {
+    return c.json({ ok: false, error: 'Parámetros de feedback inválidos.' }, 400);
+  }
+  try {
+    await c.env.DB.prepare(
+      `UPDATE victoria_conversaciones SET feedback = ? WHERE id = ? AND COALESCE(feedback, 0) = 0`
+    )
+      .bind(feedback, traceId)
+      .run();
+    return c.json({ ok: true });
+  } catch {
+    return c.json({ ok: false, error: 'No se pudo registrar feedback.' }, 500);
+  }
 });
 
 // Helper compartido para construir contexto clínico vivo de VictorIA desde D1
+// Fuente de la verdad: `configuraciones_sedes`, `catalogo_tratamientos` y `staff_odontologos` (Data)
 async function loadVictoriaClinicContextFromD1(env: Bindings, sedeId: SedeId) {
   const db = env.DB;
   const cache = env.CACHE;
   await ensureControlDataTables(db);
-  const [tasaInfo, sedeRow, docsRes, tratsRes]: any = await Promise.all([
+  const [tasaInfo, configSedesRes, legacySedesRes, docsRes, tratsRes]: any = await Promise.all([
     getOrFetchBcvRate(db, cache, false),
-    db.prepare(`SELECT nombre, direccion, telefono FROM sedes WHERE id = ?`).bind(sedeId).first(),
     db
-      .prepare(`SELECT nombres FROM staff_odontologos WHERE estado = 'activo' AND (sede_id = ? OR sede_id = 'ambas') LIMIT 6`)
-      .bind(sedeId)
-      .all(),
+      .prepare(
+        `SELECT id, nombre, direccion, telefono, whatsapp, horario_apertura, horario_cierre, dias_atencion, google_maps_url, instagram_url
+         FROM configuraciones_sedes ORDER BY id ASC`
+      )
+      .all()
+      .catch(() => ({ results: [] })),
+    db.prepare(`SELECT id, nombre, direccion, telefono FROM sedes ORDER BY id ASC`).all().catch(() => ({ results: [] })),
     db
-      .prepare(`SELECT nombre, costo_usd FROM catalogo_tratamientos WHERE activo = 1 ORDER BY costo_usd ASC LIMIT 6`)
-      .all(),
+      .prepare(
+        `SELECT nombres, especialidad, sede_id, estado, dias_victoria, dias_tovar
+         FROM staff_odontologos WHERE estado IN ('activo', 'en_guardia') ORDER BY nombres ASC LIMIT 16`
+      )
+      .all()
+      .catch(() => ({ results: [] })),
+    db
+      .prepare(`SELECT nombre, categoria, costo_usd FROM catalogo_tratamientos WHERE activo = 1 ORDER BY costo_usd ASC LIMIT 40`)
+      .all()
+      .catch(() => ({ results: [] })),
   ]);
 
+  const rawSedes =
+    Array.isArray(configSedesRes?.results) && configSedesRes.results.length > 0
+      ? configSedesRes.results
+      : legacySedesRes?.results || [];
+
+  const sedesList = (rawSedes as any[]).map((s) => ({
+    id: String(s.id || ''),
+    nombre: String(s.nombre || ''),
+    direccion: String(s.direccion || ''),
+    telefono: String(s.whatsapp || s.telefono || ''),
+    telefonoFijo: String(s.telefono || ''),
+    horario:
+      s.horario_apertura && s.horario_cierre
+        ? `${s.horario_apertura} a ${s.horario_cierre}${s.dias_atencion ? ` (${s.dias_atencion})` : ''}`
+        : String(s.dias_atencion || 'Lunes a Sábado Previa Cita'),
+  }));
+  const sedeRow = sedesList.find((s) => s.id === sedeId) || sedesList[0];
+
+  const staffDetalle = ((docsRes?.results || []) as any[]).map((d) => ({
+    nombres: String(d.nombres || ''),
+    especialidad: String(d.especialidad || ''),
+    sedeId: String(d.sede_id || 'ambas'),
+    diasVictoria: String(d.dias_victoria || ''),
+    diasTovar: String(d.dias_tovar || ''),
+  })).filter((d) => d.nombres);
+
   return {
-    sedeNombre: sedeRow?.nombre || (sedeId === 'tovar' ? 'OdontoSalud Colonia Tovar' : 'OdontoSalud La Victoria'),
-    sedeDireccion: sedeRow?.direccion || 'Centro Profesional, Aragua',
-    sedeTelefono: sedeRow?.telefono || '+58 412-9876543',
+    sedeNombre: sedeRow?.nombre || 'OdontoSalud La Victoria & Colonia Tovar',
+    sedeDireccion: sedeRow?.direccion || 'Centro Comercial Marquez del Toro, La Victoria, Aragua',
+    sedeTelefono: sedeRow?.telefono || '+58 412-8365687',
+    sedesInfo: sedesList,
     tasaBcv: Number(tasaInfo?.tasa || 0) || 1,
-    odontologosNombres: ((docsRes?.results || []) as any[]).map((d) => String(d.nombres || '')).filter(Boolean),
+    odontologosNombres: staffDetalle.map((d) => d.nombres),
+    staffDetalle,
     tratamientosDestacados: ((tratsRes?.results || []) as any[]).map((t) => ({
       nombre: String(t.nombre || ''),
+      categoria: String(t.categoria || ''),
       costoUsd: Number(t.costo_usd || 0),
     })),
   };
@@ -7547,14 +7642,22 @@ app.get('/api/victoria/status', async (c) => {
   const cache = c.env.CACHE;
   const db = c.env.DB;
 
-  const [config, chatQuotaRaw, informesQuotaRaw] = await Promise.all([
+  const [config, chatQuotaRaw, informesQuotaRaw, d1QuotaRows] = await Promise.all([
     getVictoriaRuntimeConfig(cache),
     cache ? cache.get(`victoria_quota:chat:${hoyVe}`).catch(() => null) : Promise.resolve(null),
     cache ? cache.get(`victoria_quota:informes:${hoyVe}`).catch(() => null) : Promise.resolve(null),
+    db
+      .prepare(`SELECT bucket, count FROM victoria_daily_quotas WHERE fecha_ve = ?`)
+      .bind(hoyVe)
+      .all()
+      .then((r) => (r?.results || []) as Array<{ bucket: string; count: number }>)
+      .catch(() => [] as Array<{ bucket: string; count: number }>),
   ]);
 
-  const chatUsado = parseInt(chatQuotaRaw || '0', 10) || 0;
-  const informesUsado = parseInt(informesQuotaRaw || '0', 10) || 0;
+  const d1ChatRow = d1QuotaRows.find((r) => r.bucket === 'chat');
+  const d1InfRow = d1QuotaRows.find((r) => r.bucket === 'informes');
+  const chatUsado = d1ChatRow ? Number(d1ChatRow.count || 0) : parseInt(chatQuotaRaw || '0', 10) || 0;
+  const informesUsado = d1InfRow ? Number(d1InfRow.count || 0) : parseInt(informesQuotaRaw || '0', 10) || 0;
   // Estimado conservador: ~26 Neurons por chat 8B + ~135 Neurons por informe 70B
   const neuronsEstimadosHoy = chatUsado * 26 + informesUsado * 135;
 
@@ -7562,6 +7665,11 @@ app.get('/api/victoria/status', async (c) => {
   let conversacionesHoy = 0;
   let escalamientos = 0;
   let nivel0Count = 0;
+  let conContextoCount = 0;
+  let repeatFallbackCount = 0;
+  let turnosPromedioSesion = 0;
+  let totalFeedback = 0;
+  let feedbackPositivo = 0;
   const porCanal = { web: 0, telegram: 0, whatsapp: 0 };
   let topIntenciones: Array<{ intencion: string; total: number }> = [];
   let ultimasInteracciones: Array<{
@@ -7572,6 +7680,10 @@ app.get('/api/victoria/status', async (c) => {
     nivel: string;
     modelo: string;
     requiereHumano: boolean;
+    usedContext?: boolean;
+    isRepeatFallback?: boolean;
+    turnIndex?: number;
+    feedback?: number;
     createdAt: string;
   }> = [];
 
@@ -7590,6 +7702,11 @@ app.get('/api/victoria/status', async (c) => {
         )`
       )
       .run();
+    try { await db.prepare(`ALTER TABLE victoria_conversaciones ADD COLUMN session_id TEXT`).run(); } catch {}
+    try { await db.prepare(`ALTER TABLE victoria_conversaciones ADD COLUMN turn_index INTEGER DEFAULT 1`).run(); } catch {}
+    try { await db.prepare(`ALTER TABLE victoria_conversaciones ADD COLUMN used_context INTEGER DEFAULT 0`).run(); } catch {}
+    try { await db.prepare(`ALTER TABLE victoria_conversaciones ADD COLUMN is_repeat_fallback INTEGER DEFAULT 0`).run(); } catch {}
+    try { await db.prepare(`ALTER TABLE victoria_conversaciones ADD COLUMN feedback INTEGER DEFAULT 0`).run(); } catch {}
 
     const [aggRow, canalRes, intRes, recentRes]: any = await Promise.all([
       db
@@ -7598,7 +7715,12 @@ app.get('/api/victoria/status', async (c) => {
             COUNT(*) AS total,
             SUM(CASE WHEN DATE(created_at, '-4 hours') = ? THEN 1 ELSE 0 END) AS hoy,
             SUM(CASE WHEN requiere_humano = 1 THEN 1 ELSE 0 END) AS escalados,
-            SUM(CASE WHEN nivel_resolucion = 'nivel_0_d1' THEN 1 ELSE 0 END) AS nivel0
+            SUM(CASE WHEN nivel_resolucion = 'nivel_0_d1' THEN 1 ELSE 0 END) AS nivel0,
+            SUM(CASE WHEN COALESCE(used_context, 0) = 1 THEN 1 ELSE 0 END) AS con_contexto,
+            SUM(CASE WHEN COALESCE(is_repeat_fallback, 0) = 1 THEN 1 ELSE 0 END) AS repeat_fb,
+            COUNT(DISTINCT NULLIF(session_id, '')) AS sesiones_unicas,
+            SUM(CASE WHEN COALESCE(feedback, 0) != 0 THEN 1 ELSE 0 END) AS total_fb,
+            SUM(CASE WHEN COALESCE(feedback, 0) = 1 THEN 1 ELSE 0 END) AS fb_pos
           FROM victoria_conversaciones`
         )
         .bind(hoyVe)
@@ -7617,7 +7739,12 @@ app.get('/api/victoria/status', async (c) => {
         .all(),
       db
         .prepare(
-          `SELECT id, canal, sede_id, intencion, nivel_resolucion, modelo_usado, requiere_humano, created_at
+          `SELECT id, canal, sede_id, intencion, nivel_resolucion, modelo_usado, requiere_humano,
+                  COALESCE(used_context, 0) AS used_context,
+                  COALESCE(is_repeat_fallback, 0) AS is_repeat_fallback,
+                  COALESCE(turn_index, 1) AS turn_index,
+                  COALESCE(feedback, 0) AS feedback,
+                  created_at
           FROM victoria_conversaciones
           ORDER BY created_at DESC
           LIMIT 6`
@@ -7629,6 +7756,13 @@ app.get('/api/victoria/status', async (c) => {
     conversacionesHoy = Number(aggRow?.hoy || 0);
     escalamientos = Number(aggRow?.escalados || 0);
     nivel0Count = Number(aggRow?.nivel0 || 0);
+    conContextoCount = Number(aggRow?.con_contexto || 0);
+    repeatFallbackCount = Number(aggRow?.repeat_fb || 0);
+    const sesionesUnicas = Number(aggRow?.sesiones_unicas || 0);
+    turnosPromedioSesion =
+      sesionesUnicas > 0 ? Number((totalConversaciones / sesionesUnicas).toFixed(1)) : totalConversaciones > 0 ? 1 : 0;
+    totalFeedback = Number(aggRow?.total_fb || 0);
+    feedbackPositivo = Number(aggRow?.fb_pos || 0);
 
     for (const row of (canalRes?.results || []) as any[]) {
       const k = String(row.canal || '');
@@ -7650,6 +7784,10 @@ app.get('/api/victoria/status', async (c) => {
       nivel: String(r.nivel_resolucion || 'nivel_0_d1'),
       modelo: String(r.modelo_usado || 'd1'),
       requiereHumano: Boolean(r.requiere_humano),
+      usedContext: Boolean(r.used_context),
+      isRepeatFallback: Boolean(r.is_repeat_fallback),
+      turnIndex: Number(r.turn_index || 1),
+      feedback: Number(r.feedback || 0),
       createdAt: String(r.created_at || ''),
     }));
   } catch {}
@@ -7660,6 +7798,12 @@ app.get('/api/victoria/status', async (c) => {
     totalConversaciones > 0 ? Number((100 - tasaEscalamientoPct).toFixed(1)) : 100;
   const resolucionNivel0Pct =
     totalConversaciones > 0 ? Number(((nivel0Count / totalConversaciones) * 100).toFixed(1)) : 100;
+  const continuidadMemoriaPct =
+    totalConversaciones > 0 ? Number(((conContextoCount / totalConversaciones) * 100).toFixed(1)) : 0;
+  const tasaRepeticionFallbackPct =
+    totalConversaciones > 0 ? Number(((repeatFallbackCount / totalConversaciones) * 100).toFixed(1)) : 0;
+  const satisfaccionPositivaPct =
+    totalFeedback > 0 ? Number(((feedbackPositivo / totalFeedback) * 100).toFixed(1)) : 0;
 
   return c.json({
     ok: true,
@@ -7689,6 +7833,11 @@ app.get('/api/victoria/status', async (c) => {
       tasaAutoservicioPct,
       tasaEscalamientoPct,
       resolucionNivel0Pct,
+      continuidadMemoriaPct,
+      tasaRepeticionFallbackPct,
+      turnosPromedioSesion,
+      satisfaccionPositivaPct,
+      totalFeedback,
       porCanal,
       topIntenciones,
       ultimasInteracciones,
@@ -7740,4 +7889,268 @@ app.post('/api/victoria/test-ping', async (c) => {
   });
 });
 
-export default app;
+// =========================================================================
+// ANALYTICS: PRODUCTIVIDAD DE HIGIENISTAS / ASISTENTES (desde pagos/presupuestos)
+// =========================================================================
+app.get('/api/analytics/higienistas-productividad', async (c) => {
+  const denied = requireRoles(c, ['superadmin', 'directora_clinica', 'odontologo', 'recepcion']);
+  if (denied) return denied;
+
+  const db = c.env.DB;
+  await ensureControlDataTables(db);
+
+  const periodoRaw = String(c.req.query('periodo') || 'mes').toLowerCase();
+  const periodo =
+    periodoRaw === 'hoy' || periodoRaw === 'semana' || periodoRaw === 'mes' || periodoRaw === 'todo'
+      ? periodoRaw
+      : 'mes';
+  const sedeRaw = String(c.req.query('sede') || 'ambas').toLowerCase();
+  const sede: InformeSedeFiltro =
+    sedeRaw === 'victoria' || sedeRaw === 'tovar' ? sedeRaw : 'ambas';
+
+  const hoyVe = getFechaHoyVenezuelaIso();
+  let desde: string | null = null;
+  if (periodo === 'hoy') {
+    desde = hoyVe;
+  } else if (periodo === 'semana') {
+    const d = new Date(`${hoyVe}T12:00:00Z`);
+    d.setUTCDate(d.getUTCDate() - 6);
+    desde = d.toISOString().slice(0, 10);
+  } else if (periodo === 'mes') {
+    desde = `${hoyVe.slice(0, 7)}-01`;
+  }
+
+  const higQuery =
+    sede === 'ambas'
+      ? db.prepare(`SELECT id, nombres, cargo, sede_id, estado FROM staff_higienistas ORDER BY nombres ASC`)
+      : db
+          .prepare(
+            `SELECT id, nombres, cargo, sede_id, estado FROM staff_higienistas WHERE sede_id = ? OR sede_id = 'ambas' ORDER BY nombres ASC`
+          )
+          .bind(sede);
+
+  const pagosWhere: string[] = [`COALESCE(pg.estado, 'confirmado') != 'anulado'`];
+  const pagosParams: string[] = [];
+  if (desde) {
+    pagosWhere.push(`DATE(pg.created_at, '-4 hours') >= ?`);
+    pagosParams.push(desde);
+  }
+  if (sede !== 'ambas') {
+    pagosWhere.push(`COALESCE(pr.sede_id, 'victoria') = ?`);
+    pagosParams.push(sede);
+  }
+
+  const presWhere: string[] = [`1=1`];
+  const presParams: string[] = [];
+  if (desde) {
+    presWhere.push(`DATE(created_at, '-4 hours') >= ?`);
+    presParams.push(desde);
+  }
+  if (sede !== 'ambas') {
+    presWhere.push(`sede_id = ?`);
+    presParams.push(sede);
+  }
+
+  const [higRes, pagosAggRes, presAggRes]: any = await Promise.all([
+    higQuery.all(),
+    db
+      .prepare(
+        `SELECT
+          COALESCE(NULLIF(TRIM(pg.higienista_id), ''), NULLIF(TRIM(pr.higienista_id), '')) AS hig_id,
+          COALESCE(NULLIF(TRIM(pg.higienista_nombre), ''), NULLIF(TRIM(pr.higienista_nombre), '')) AS hig_nombre,
+          COUNT(*) AS cobros_count,
+          ROUND(SUM(COALESCE(pg.monto_usd, 0)), 2) AS cobrado_usd,
+          ROUND(SUM(COALESCE(pg.monto_bs, 0)), 2) AS cobrado_bs,
+          MAX(pg.created_at) AS ultima_actividad
+        FROM pagos pg
+        LEFT JOIN presupuestos pr ON pg.presupuesto_id = pr.id
+        WHERE ${pagosWhere.join(' AND ')}
+        GROUP BY hig_id, hig_nombre`
+      )
+      .bind(...pagosParams)
+      .all(),
+    db
+      .prepare(
+        `SELECT
+          NULLIF(TRIM(higienista_id), '') AS hig_id,
+          COUNT(*) AS presupuestos_count,
+          ROUND(SUM(COALESCE(total_usd, 0)), 2) AS presupuestado_usd
+        FROM presupuestos
+        WHERE ${presWhere.join(' AND ')}
+        GROUP BY hig_id`
+      )
+      .bind(...presParams)
+      .all(),
+  ]);
+
+  const mapById = new Map<
+    string,
+    {
+      id: string;
+      nombres: string;
+      cargo: string;
+      sedeId: string;
+      estado: string;
+      cobrosCount: number;
+      presupuestosCount: number;
+      cobradoUsd: number;
+      cobradoBs: number;
+      presupuestadoUsd: number;
+      ultimaActividad: string | null;
+    }
+  >();
+
+  for (const h of (higRes?.results || []) as any[]) {
+    const id = String(h.id);
+    mapById.set(id, {
+      id,
+      nombres: String(h.nombres || 'Asistente Clínica'),
+      cargo: String(h.cargo || 'Higienista / Asistente'),
+      sedeId: String(h.sede_id || 'ambas'),
+      estado: String(h.estado || 'activo'),
+      cobrosCount: 0,
+      presupuestosCount: 0,
+      cobradoUsd: 0,
+      cobradoBs: 0,
+      presupuestadoUsd: 0,
+      ultimaActividad: null,
+    });
+  }
+
+  let sinAsignarCobros = 0;
+  let sinAsignarUsd = 0;
+  let totalCobrosAsignados = 0;
+  let totalCobradoUsd = 0;
+  let totalCobradoBs = 0;
+
+  for (const row of (pagosAggRes?.results || []) as any[]) {
+    const higId = row.hig_id ? String(row.hig_id) : '';
+    const count = Number(row.cobros_count || 0);
+    const usd = Number(row.cobrado_usd || 0);
+    const bs = Number(row.cobrado_bs || 0);
+    const last = row.ultima_actividad ? String(row.ultima_actividad) : null;
+
+    if (!higId) {
+      sinAsignarCobros += count;
+      sinAsignarUsd += usd;
+      continue;
+    }
+
+    totalCobrosAsignados += count;
+    totalCobradoUsd += usd;
+    totalCobradoBs += bs;
+
+    const existing = mapById.get(higId);
+    if (existing) {
+      existing.cobrosCount += count;
+      existing.cobradoUsd = Number((existing.cobradoUsd + usd).toFixed(2));
+      existing.cobradoBs = Number((existing.cobradoBs + bs).toFixed(2));
+      if (last && (!existing.ultimaActividad || last > existing.ultimaActividad)) {
+        existing.ultimaActividad = last;
+      }
+    } else {
+      mapById.set(higId, {
+        id: higId,
+        nombres: String(row.hig_nombre || 'Asistente Registrada'),
+        cargo: 'Higienista / Asistente',
+        sedeId: sede,
+        estado: 'activo',
+        cobrosCount: count,
+        presupuestosCount: 0,
+        cobradoUsd: Number(usd.toFixed(2)),
+        cobradoBs: Number(bs.toFixed(2)),
+        presupuestadoUsd: 0,
+        ultimaActividad: last,
+      });
+    }
+  }
+
+  for (const row of (presAggRes?.results || []) as any[]) {
+    const higId = row.hig_id ? String(row.hig_id) : '';
+    if (!higId) continue;
+    const existing = mapById.get(higId);
+    if (existing) {
+      existing.presupuestosCount += Number(row.presupuestos_count || 0);
+      existing.presupuestadoUsd = Number(
+        (existing.presupuestadoUsd + Number(row.presupuestado_usd || 0)).toFixed(2)
+      );
+    }
+  }
+
+  const totalCobrosPeriodo = totalCobrosAsignados + sinAsignarCobros;
+  const coberturaEtiquetadoPct =
+    totalCobrosPeriodo > 0
+      ? Number(((totalCobrosAsignados / totalCobrosPeriodo) * 100).toFixed(1))
+      : 0;
+
+  const items = Array.from(mapById.values())
+    .map((item) => ({
+      ...item,
+      participacionPct:
+        totalCobradoUsd > 0
+          ? Number(((item.cobradoUsd / totalCobradoUsd) * 100).toFixed(1))
+          : totalCobrosAsignados > 0
+          ? Number(((item.cobrosCount / totalCobrosAsignados) * 100).toFixed(1))
+          : 0,
+    }))
+    .sort((a, b) => b.cobradoUsd - a.cobradoUsd || b.cobrosCount - a.cobrosCount || a.nombres.localeCompare(b.nombres));
+
+  return c.json({
+    ok: true,
+    periodo,
+    sede,
+    desde,
+    hasta: hoyVe,
+    resumen: {
+      totalHigienistas: items.length,
+      totalCobrosAsignados,
+      totalCobradoUsd: Number(totalCobradoUsd.toFixed(2)),
+      totalCobradoBs: Number(totalCobradoBs.toFixed(2)),
+      sinAsignarCobros,
+      sinAsignarUsd: Number(sinAsignarUsd.toFixed(2)),
+      coberturaEtiquetadoPct,
+    },
+    items,
+  });
+});
+
+// Estado del Respaldo Progresivo Nativo Cron (D1 -> R2) para SuperAdmin
+app.get('/api/system/backup-status', async (c) => {
+  const denied = requireRoles(c, ['superadmin']);
+  if (denied) return denied;
+
+  const status = await getBackupCursorStatus(c.env.CACHE);
+  return c.json({
+    ok: true,
+    encryptionKeyConfigured: Boolean(String(c.env.BACKUP_ENCRYPTION_KEY || '').trim().length >= 16),
+    status: status || {
+      status: 'idle',
+      runDate: getFechaHoyVenezuelaIso(),
+      tableIndex: 0,
+      offset: 0,
+      partNumber: 1,
+      tablesProcessed: [],
+      rowsExported: 0,
+      chunksUploaded: 0,
+      updatedAt: new Date().toISOString(),
+    },
+  });
+});
+
+export { app };
+
+export default {
+  fetch: app.fetch,
+  async scheduled(_event: ScheduledEvent, env: Bindings, ctx: ExecutionContext) {
+    ctx.waitUntil(
+      runProgressiveD1BackupToR2(env).catch((err) => {
+        console.error(
+          JSON.stringify({
+            event: 'scheduled_d1_backup_error',
+            error: err instanceof Error ? err.message : String(err),
+          })
+        );
+      })
+    );
+  },
+};

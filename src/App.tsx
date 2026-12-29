@@ -104,6 +104,16 @@ const ViewFallback: React.FC = () => {
   );
 };
 
+const LANDING_SECTION_ANCHORS = new Set([
+  'top',
+  'especialidades',
+  'equipo',
+  'sedes',
+  'testimonios',
+  'preguntas',
+  'contacto',
+]);
+
 const parseTabFromLocation = (): TabId => {
   if (typeof window === 'undefined') return 'dashboard';
   const cleanHash = window.location.hash.replace(/^#\/?/, '').split('?')[0].replace(/\/+$/, '').toLowerCase();
@@ -111,7 +121,7 @@ const parseTabFromLocation = (): TabId => {
   const target = cleanHash || cleanPath;
 
   if (target === 'reserva' || target === 'autoregistro' || target === 'citas' || target === 'cita') return 'reserva';
-  if (target === 'landing' || target === 'inicio-web' || target === 'web') return 'landing';
+  if (target === 'landing' || target === 'inicio-web' || target === 'web' || LANDING_SECTION_ANCHORS.has(target)) return 'landing';
   if (target === 'login' || target === 'auth' || target === 'acceso' || target === 'logueo' || target === 'identificacion') return 'login';
   if (target === 'coordinacion' || target === 'triaje') return 'coordinacion';
   if (target === 'agenda') return 'agenda';
@@ -304,6 +314,7 @@ export const AppContent: React.FC = () => {
     return (
       <Suspense fallback={<ViewFallback />}>
         <LandingView />
+        <VictoriaAssistantModal />
       </Suspense>
     );
   }

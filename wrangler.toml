@@ -21,3 +21,6 @@ bucket_name = "odontosalud-radiografias"
 
 [ai]
 binding = "AI"
+
+[triggers]
+crons = ["*/30 * * * *"]
